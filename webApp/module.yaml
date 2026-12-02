@@ -1,0 +1,10 @@
+product: wasm-js/app
+
+dependencies:
+  - //shared
+  - $compose.runtime
+  - $compose.ui
+  - $libs.kotlinx.browser
+
+settings:
+  compose: enabled: true

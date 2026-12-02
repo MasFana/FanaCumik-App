@@ -1,0 +1,29 @@
+package com.masfana.fanacumik
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.flow.Flow
+import okio.Path.Companion.toPath
+
+internal fun createFileSettingsStore(filePath: String, scope: CoroutineScope): SettingsStore =
+    DataStoreSettingsStore(
+        PreferenceDataStoreFactory.createWithPath(
+            scope = CoroutineScope(scope.coroutineContext + Dispatchers.IO),
+            produceFile = { filePath.toPath() },
+        ),
+    )
+
+private class DataStoreSettingsStore(
+    private val store: DataStore<Preferences>,
+) : SettingsStore {
+    override val data: Flow<Preferences> get() = store.data
+
+    override suspend fun edit(block: (MutablePreferences) -> Unit) {
+        store.updateData { prefs -> prefs.toMutablePreferences().apply(block) }
+    }
+}

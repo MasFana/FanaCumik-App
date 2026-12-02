@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Fana Cumik — Manga &amp; Webtoon Reader</title>
+  <meta name="description" content="Fast, minimalist Kotlin Multiplatform manga &amp; webtoon reader for Android and Desktop." />
+  <link rel="icon" type="image/svg+xml" href="../FanaCumik-Mascot-Vector.svg" />
+  <style>
+    :root {
+      --night-ink: #101115;
+      --paper-ivory: #F4EFE7;
+      --ember-orange: #FF693C;
+      --panel-charcoal: #25252C;
+      --muted: #B9B4AC;
+      --border: #363640;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      background: var(--night-ink);
+      color: var(--paper-ivory);
+      line-height: 1.55;
+    }
+    a { color: var(--ember-orange); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 48px 20px 72px; }
+    .hero {
+      display: flex; flex-direction: column; align-items: center; text-align: center;
+      gap: 16px; margin-bottom: 48px;
+    }
+    .mascot { width: 112px; height: 112px; border-radius: 26px; }
+    h1 { margin: 0; font-size: clamp(2rem, 4vw, 3rem); letter-spacing: -0.02em; }
+    .sub { max-width: 620px; color: var(--muted); margin: 0; font-size: 1.05rem; }
+    .cta-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 8px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 12px 20px; border-radius: 999px; font-weight: 600;
+      border: 1px solid var(--border); background: var(--panel-charcoal); color: var(--paper-ivory);
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    .btn:hover { text-decoration: none; transform: translateY(-1px); border-color: var(--ember-orange); }
+    .btn-primary {
+      background: var(--ember-orange); color: var(--night-ink); border-color: var(--ember-orange);
+    }
+    h2 { font-size: 1.35rem; margin: 44px 0 16px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+    .grid-5 { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 14px; }
+    .card {
+      background: var(--panel-charcoal); border: 1px solid var(--border);
+      border-radius: 16px; padding: 12px; text-align: center;
+    }
+    .card img { width: 100%; height: auto; border-radius: 10px; display: block; }
+    .card span { display: block; margin-top: 8px; font-size: 0.88rem; color: var(--muted); }
+    .dl-table {
+      width: 100%; border-collapse: collapse; background: var(--panel-charcoal);
+      border-radius: 14px; overflow: hidden; border: 1px solid var(--border);
+    }
+    .dl-table th, .dl-table td { padding: 12px 16px; text-align: left; border-bottom: 1px solid var(--border); }
+    .dl-table th { color: var(--muted); font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .dl-table tr:last-child td { border-bottom: none; }
+    footer { margin-top: 56px; text-align: center; color: var(--muted); font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header class="hero">
+      <img class="mascot" src="https://raw.githubusercontent.com/MasFana/FanaCumik-App/main/FanaCumik-Mascot-Vector.svg" alt="Fana Cumik Mascot" />
+      <h1>Fana Cumik</h1>
+      <p class="sub">Minimalist Kotlin Multiplatform manga &amp; webtoon reader for Android and Desktop, powered by <a href="https://github.com/MasFana/FanaCumik-API">MasFana/FanaCumik-API</a>.</p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://app.fmo.qzz.io">Open Web App</a>
+        <a class="btn" href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-android-release.apk">Download Android APK</a>
+        <a class="btn" href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-desktop.jar">Download Desktop JAR</a>
+        <a class="btn" href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-linux-x64.tar.xz">Linux x64 Bundle</a>
+        <a class="btn" href="https://github.com/MasFana/FanaCumik-App/releases/latest">All Latest Releases &rarr;</a>
+      </div>
+    </header>
+
+    <h2>Web (app.fmo.qzz.io)</h2>
+    <section class="grid-2">
+      <div class="card">
+        <img src="screenshots/web-desktop.png" alt="Web build on desktop" />
+        <span>Wasm build served by Cloudflare Pages</span>
+      </div>
+      <div class="card">
+        <img src="screenshots/web-reader.png" alt="Web reader at phone width" />
+        <span>Reader at phone width in the browser</span>
+      </div>
+    </section>
+
+    <h2>Desktop Showcase</h2>
+    <section class="grid-2">
+      <div class="card">
+        <img src="screenshots/desktop-browse.png" alt="Desktop Browse" />
+        <span>Catalog Grid &amp; Source Search</span>
+      </div>
+      <div class="card">
+        <img src="screenshots/desktop-reader.png" alt="Desktop Reader" />
+        <span>HD Webtoon Reader &amp; Chapter Dock</span>
+      </div>
+    </section>
+
+    <h2>Mobile Flow</h2>
+    <section class="grid-5">
+      <div class="card"><img src="screenshots/mobile-sources.png" alt="Sources" /><span>Sources &amp; Continue</span></div>
+      <div class="card"><img src="screenshots/mobile-browse.png" alt="Browse" /><span>Browse Grid</span></div>
+      <div class="card"><img src="screenshots/mobile-details.png" alt="Details" /><span>Details &amp; Chapters</span></div>
+      <div class="card"><img src="screenshots/mobile-reader.png" alt="Reader" /><span>HD Webtoon Reader</span></div>
+      <div class="card"><img src="screenshots/mobile-history.png" alt="History" /><span>Compacted History</span></div>
+    </section>
+
+    <h2>Latest Release Downloads</h2>
+    <table class="dl-table">
+      <thead><tr><th>Target</th><th>Asset</th><th>Link</th></tr></thead>
+      <tbody>
+        <tr><td>Android 7.0+</td><td>Signed Release APK</td><td><a href="download/?target=android">Redirect to Latest APK</a></td></tr>
+        <tr><td>Android App Bundle</td><td>Signed Release AAB</td><td><a href="download/?target=aab">Redirect to Latest AAB</a></td></tr>
+        <tr><td>Desktop (Java 21+)</td><td>Stripped Executable JAR</td><td><a href="download/?target=jar">Redirect to Latest JAR</a></td></tr>
+        <tr><td>Linux x64</td><td>Self-Contained Bundle (.tar.xz)</td><td><a href="download/?target=linux">Redirect to Latest Bundle</a></td></tr>
+        <tr><td>Release Notes &amp; SHA-256</td><td>GitHub Latest Release</td><td><a href="download/">Open Latest Release Page</a></td></tr>
+      </tbody>
+    </table>
+
+    <footer>
+      <a href="https://app.fmo.qzz.io">Web App</a> &middot;
+      <a href="https://github.com/MasFana/FanaCumik-App">GitHub Repository</a> &middot;
+      <a href="https://github.com/MasFana/FanaCumik-API">FanaCumik-API</a> &middot;
+      MIT License &copy; 2026 MasFana
+    </footer>
+  </main>
+</body>
+</html>

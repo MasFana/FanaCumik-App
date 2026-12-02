@@ -1,0 +1,45 @@
+package com.masfana.fanacumik
+
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
+import com.masfana.fanacumik.resources.Res
+import com.masfana.fanacumik.resources.fana_mascot
+import org.jetbrains.compose.resources.painterResource
+import java.awt.Taskbar
+import javax.imageio.ImageIO
+
+fun main() = application {
+    val windowState = rememberWindowState()
+    var closeRequest by remember { mutableIntStateOf(0) }
+    val windowIcon = painterResource(Res.drawable.fana_mascot)
+    LaunchedEffect(Unit) {
+        if (Taskbar.isTaskbarSupported()) {
+            val taskbar = Taskbar.getTaskbar()
+            if (taskbar.isSupported(Taskbar.Feature.ICON_IMAGE)) {
+                Thread.currentThread().contextClassLoader
+                    ?.getResourceAsStream("icon.png")
+                    ?.use { stream ->
+                        runCatching { taskbar.iconImage = ImageIO.read(stream) }
+                    }
+            }
+        }
+    }
+    Window(
+        onCloseRequest = { closeRequest += 1 },
+        state = windowState,
+        title = "Fana Cumik",
+        icon = windowIcon,
+    ) {
+        DesktopApp(
+            windowState = windowState,
+            closeRequest = closeRequest,
+            onReadyToClose = ::exitApplication,
+        )
+    }
+}

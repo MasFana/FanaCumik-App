@@ -1,0 +1,28 @@
+product: android/app
+
+dependencies:
+  - //shared
+  - $libs.androidx.activity.compose
+  - $compose.preview
+  - $compose.uiTooling
+
+settings:
+  compose: enabled
+  android:
+    applicationId: com.masfana.fanacumik
+    namespace: com.masfana.fanacumik
+    versionCode: 1
+    versionName: "1.0.0"
+    signing:
+      enabled: true
+      propertiesFile: keystore.properties
+    resourcePackaging:
+      excludes:
+        - "DebugProbesKt.bin"
+        - "META-INF/INDEX.LIST"
+        - "META-INF/AL2.0"
+        - "META-INF/LGPL2.1"
+        - "META-INF/LICENSE*"
+        - "META-INF/NOTICE*"
+        - "META-INF/*.version"
+        - "kotlin-tooling-metadata.json"

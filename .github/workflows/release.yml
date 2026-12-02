@@ -1,0 +1,117 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Cache Kotlin Toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/JetBrains/Kotlin
+          key: kotlin-toolchain-${{ runner.os }}-${{ hashFiles('kotlin', 'libs.versions.toml', '**/module.yaml') }}
+          restore-keys: kotlin-toolchain-${{ runner.os }}-
+
+      - name: Run shared tests
+        run: ./kotlin test -m shared
+
+      - name: Configure Android release signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > androidApp/release.keystore
+            cat > androidApp/keystore.properties <<EOF
+          storeFile=release.keystore
+          storePassword=${KEYSTORE_PASS}
+          keyAlias=${KEY_ALIAS:-fanacumik}
+          keyPassword=${KEY_PASS:-$KEYSTORE_PASS}
+          EOF
+          else
+            echo "No ANDROID_KEYSTORE_BASE64 secret configured; generating ephemeral CI keystore."
+            cat > androidApp/keystore.properties <<EOF
+          storeFile=release.keystore
+          storePassword=ci-ephemeral-release
+          keyAlias=fanacumik
+          keyPassword=ci-ephemeral-release
+          EOF
+            ./kotlin tool generate-keystore \
+              --properties-file androidApp/keystore.properties \
+              --dn "CN=Fana Cumik CI,O=MasFana"
+            if [ -f release.keystore ] && [ ! -f androidApp/release.keystore ]; then
+              mv release.keystore androidApp/release.keystore
+            fi
+            sed -i 's|^storeFile=.*|storeFile=release.keystore|' androidApp/keystore.properties
+          fi
+
+      - name: Build stripped release packages
+        run: ./scripts/release.sh
+
+      - name: Prepare Release Notes
+        env:
+          TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          cat > release-notes.md <<'EOF'
+          ## Fana Cumik — Release
+
+          Minimalist Kotlin Multiplatform manga & webtoon reader for **Android** and **Desktop**, backed by [`MasFana/FanaCumik-API`](https://github.com/MasFana/FanaCumik-API).
+
+          ### Direct Latest Downloads
+          - **Android APK (API 24+):** [`fana-cumik-android-release.apk`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-android-release.apk)
+          - **Android App Bundle:** [`fana-cumik-android-release.aab`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-android-release.aab)
+          - **Desktop JAR (Java 21+):** [`fana-cumik-desktop.jar`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-desktop.jar)
+          - **Desktop Linux x64 Bundle:** [`fana-cumik-linux-x64.tar.xz`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-linux-x64.tar.xz)
+
+          ### Screenshot Demo
+          | Desktop Browse | Desktop Webtoon Reader |
+          | :---: | :---: |
+          | ![Desktop Browse](https://raw.githubusercontent.com/MasFana/FanaCumik-App/main/docs/screenshots/desktop-browse.png) | ![Desktop Reader](https://raw.githubusercontent.com/MasFana/FanaCumik-App/main/docs/screenshots/desktop-reader.png) |
+
+          | Sources | Browse | Details | Webtoon Reader | History |
+          | :---: | :---: | :---: | :---: | :---: |
+          | ![Sources](https://raw.githubusercontent.com/MasFana/FanaCumik-App/main/docs/screenshots/mobile-sources.png) | ![Browse](https://raw.githubusercontent.com/MasFana/FanaCumik-App/main/docs/screenshots/mobile-browse.png) | ![Details](https://raw.githubusercontent.com/MasFana/FanaCumik-App/main/docs/screenshots/mobile-details.png) | ![Reader](https://raw.githubusercontent.com/MasFana/FanaCumik-App/main/docs/screenshots/mobile-reader.png) | ![History](https://raw.githubusercontent.com/MasFana/FanaCumik-App/main/docs/screenshots/mobile-history.png) |
+
+          See [`CHANGELOG.md`](https://github.com/MasFana/FanaCumik-App/blob/main/CHANGELOG.md) for full details and [`SHA256SUMS.txt`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/SHA256SUMS.txt) for checksums.
+          EOF
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: Fana Cumik ${{ github.event.inputs.tag || github.ref_name }}
+          body_path: release-notes.md
+          generate_release_notes: true
+          files: |
+            dist/release/fana-cumik-android-release.apk
+            dist/release/fana-cumik-android-release.aab
+            dist/release/fana-cumik-desktop.jar
+            dist/release/fana-cumik-linux-x64.tar.xz
+            dist/release/SHA256SUMS.txt

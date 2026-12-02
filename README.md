@@ -1,0 +1,207 @@
+<div align="center">
+
+<img src="FanaCumik-Mascot-Vector.svg" width="136" alt="Fana Cumik Mascot" />
+
+# Fana Cumik
+
+**Fast, minimalist Kotlin Multiplatform manga & webtoon reader for Android and Desktop.**
+
+[![Latest Release](https://img.shields.io/github/v/release/MasFana/FanaCumik-App?display_name=tag&style=for-the-badge&color=FF693C&labelColor=101115)](https://github.com/MasFana/FanaCumik-App/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/MasFana/FanaCumik-App/total?style=for-the-badge&color=25252C&labelColor=101115)](https://github.com/MasFana/FanaCumik-App/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/MasFana/FanaCumik-App/ci.yml?branch=main&style=for-the-badge&label=CI&color=FF693C&labelColor=101115)](https://github.com/MasFana/FanaCumik-App/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/MasFana/FanaCumik-App?style=for-the-badge&color=25252C&labelColor=101115)](LICENSE)
+
+[![Kotlin Multiplatform](https://img.shields.io/badge/Kotlin_Multiplatform-2.4-101115?style=flat-square&logo=kotlin&logoColor=FF693C)](https://kotlinlang.org/docs/multiplatform.html)
+[![Compose Multiplatform](https://img.shields.io/badge/Compose_Multiplatform-1.12-25252C?style=flat-square&logo=jetpackcompose&logoColor=F4EFE7)](https://www.jetbrains.com/compose-multiplatform/)
+[![Android](https://img.shields.io/badge/Android-API_24%2B-101115?style=flat-square&logo=android&logoColor=FF693C)](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-android-release.apk)
+[![Desktop JVM](https://img.shields.io/badge/Desktop-Java_21%2B-25252C?style=flat-square&logo=openjdk&logoColor=F4EFE7)](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-desktop.jar)
+[![Web](https://img.shields.io/badge/Web-app.fmo.qzz.io-FF693C?style=flat-square&labelColor=101115)](https://app.fmo.qzz.io)
+[![FanaCumik-API](https://img.shields.io/badge/API-MasFana%2FFanaCumik--API-25252C?style=flat-square&labelColor=101115)](https://github.com/MasFana/FanaCumik-API)
+
+**[Open Web App](https://app.fmo.qzz.io)** · [Download Latest](https://github.com/MasFana/FanaCumik-App/releases/latest) · [Release Showcase](https://masfana.github.io/FanaCumik-App/) · [Direct Redirect](https://masfana.github.io/FanaCumik-App/download/) · [API Repo](https://github.com/MasFana/FanaCumik-API) · [Changelog](CHANGELOG.md)
+
+</div>
+
+---
+
+## Download
+
+All download links below redirect straight to the **latest published GitHub Release** via GitHub's `/releases/latest/download/` endpoint.
+
+| Platform | Package | Requirements | Direct Download |
+|---|---|---|---|
+| **Android** | Signed Release APK | Android 7.0+ (API 24) | [Download `fana-cumik-android-release.apk`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-android-release.apk) |
+| **Android (Play Bundle)** | Signed Release AAB | Play Console / bundletool | [Download `fana-cumik-android-release.aab`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-android-release.aab) |
+| **Desktop (Cross-Platform)** | Stripped Executable JAR | Java 21+ | [Download `fana-cumik-desktop.jar`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-desktop.jar) |
+| **Desktop (Linux x64)** | Self-Contained App Bundle | Linux x64 (no JDK needed) | [Download `fana-cumik-linux-x64.tar.xz`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-linux-x64.tar.xz) |
+| **Web (Browser)** | Cloudflare Pages (`wasmJs`) | Chrome / Edge / Firefox / Safari (WebAssembly) | **[app.fmo.qzz.io](https://app.fmo.qzz.io)** · [fana-cumik-c7t.pages.dev](https://fana-cumik-c7t.pages.dev) |
+| **All Releases & Checksums** | `SHA256SUMS.txt` & Notes | — | [Open Latest Release Page](https://github.com/MasFana/FanaCumik-App/releases/latest) |
+
+<details>
+<summary>Quick Launch Commands</summary>
+
+```bash
+# Desktop executable JAR (Java 21+)
+java -jar fana-cumik-desktop.jar
+
+# Desktop Linux x64 portable bundle
+tar -xf fana-cumik-linux-x64.tar.xz
+"./Fana Cumik/bin/Fana Cumik"
+```
+
+</details>
+
+---
+
+## Screenshots
+
+### Web (Wasm, served from `app.fmo.qzz.io`)
+
+| Web · Phone Width | Web · Reader | Web · Desktop |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/web-browse.png" alt="Web browse at phone width" width="180" /> | <img src="docs/screenshots/web-reader.png" alt="Web webtoon reader" width="180" /> | <img src="docs/screenshots/web-desktop.png" alt="Web browse on desktop" width="440" /> |
+
+### Desktop (Browse & Docked Reader)
+
+| Catalog Grid | Webtoon Reader & Chapter Dock |
+| :---: | :---: |
+| <img src="docs/screenshots/desktop-browse.png" alt="Desktop Catalog Browse" width="520" /> | <img src="docs/screenshots/desktop-reader.png" alt="Desktop Webtoon Reader" width="520" /> |
+
+### Mobile (Sources → Browse → Details → Reader → History)
+
+| Sources | Browse | Details | Webtoon Reader | History |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/mobile-sources.png" alt="Mobile Sources" width="190" /> | <img src="docs/screenshots/mobile-browse.png" alt="Mobile Browse" width="190" /> | <img src="docs/screenshots/mobile-details.png" alt="Mobile Manga Details" width="190" /> | <img src="docs/screenshots/mobile-reader.png" alt="Mobile Webtoon Reader" width="190" /> | <img src="docs/screenshots/mobile-history.png" alt="Mobile Reading History" width="190" /> |
+
+---
+
+## Key Features
+
+- **Clean Two-Step Source Catalog**: Start on `Sources` with a **Continue reading** card, jump into any live source on [`FanaCumik-API`](https://github.com/MasFana/FanaCumik-API), or search titles with 350 ms debounced input and incremental paging.
+- **HD Long-Strip Webtoon Rendering**:
+  - Unlimited chapter-to-chapter scrolling with inline **Chapter Transition Dividers** (glide straight through when `Auto-next` is on, or tap to advance).
+  - Tall webtoon strips (such as 900×16000 px scans) are sliced into GPU-safe `<=2048px` **HD `ImageBitmap` tiles** from Coil's disk cache (`BitmapRegionDecoder` on Android, Skia `Surface` on Desktop) to prevent blurry texture downscaling.
+- **Paged RTL / LTR & Seamless Hero**:
+  - `WEBTOON`, `PAGED_RTL`, and `PAGED_LTR` modes saved per manga, with `2x` zoom/pan, jump-to-page dialog, and a 220 ms `sharedBounds` title transition without duplicate image decodes.
+  - Scroll-driven chrome auto-hide (`48dp` forward hide / `32dp` backward reveal), timed auto-scroll that stops immediately on any pointer or scroll interaction, and true immersive fullscreen on Android & Desktop.
+- **Tachiyomi-Style Compacted History & Checkpoints**:
+  - SQLite (`reading_history`) persists exact page indices and fractional Webtoon scroll offsets (`2s` periodic + `750ms` settle + background/close flush).
+  - History list compacts multiple chapters into one latest-read row per manga with side covers, source badges, and per-manga deletion, while Details keeps per-chapter progress and chapter-aware **`Resume Ch. X`** actions.
+- **Bounded Caching & Low Resource Footprint**:
+  - Single shared Ktor `HttpClient`, Coil `ImageLoader` (`48 MiB` RAM, `512 MiB` disk `images-v1`), metadata disk cache (`16 MiB` `metadata-v1`) + `32`-entry RAM LRU, and `7`-day offline/stale fallback on connection/5xx errors.
+  - Up to `2` concurrent image jobs (`1` speculative max) with automatic metered-network prefetch suppression on Android.
+
+---
+
+## Reader Controls & Shortcuts
+
+| Action | Gesture / Mouse | Keyboard (Desktop / Hardware) |
+|---|---|---|
+| Toggle Chrome | Center tap / click | `Tab` (show) · `Escape` (hide / back) |
+| Page Turn (Paged) | Left / right tap zones or swipe | `ArrowLeft` / `ArrowRight` (visual direction) |
+| Scroll (Webtoon) | Vertical drag / wheel | `PageUp` / `PageDown` / `ArrowUp` / `ArrowDown` |
+| Cycle Reader Mode | Settings / Mode | `M` |
+| Toggle Fullscreen | Chrome `Full` button | `F` / `F11` |
+| Stop Auto-Scroll | Any tap, drag, scroll, or wheel | `Escape` / chapter switch |
+
+---
+
+## Color Palette
+
+| Token | Hex | Swatch | Role |
+|---|---|---|---|
+| **Night Ink** | `#101115` | ![#101115](https://img.shields.io/badge/-%23101115-101115?style=flat-square) | Dark background, reader canvas, splash & icon backdrop |
+| **Paper Ivory** | `#F4EFE7` | ![#F4EFE7](https://img.shields.io/badge/-%23F4EFE7-F4EFE7?style=flat-square) | Light background, dark-mode primary typography & mascot |
+| **Ember Orange** | `#FF693C` | ![#FF693C](https://img.shields.io/badge/-%23FF693C-FF693C?style=flat-square) | Primary actions, progress indicators & mascot accents |
+| **Panel Charcoal** | `#25252C` | ![#25252C](https://img.shields.io/badge/-%2325252C-25252C?style=flat-square) | Cards, pills, docks, sheets & elevated surfaces |
+
+---
+
+## Architecture
+
+```
+MasFana/FanaCumik-App
+├── shared/                      # KMP shared UI, state, networking, cache & SQLite
+│   ├── src/
+│   │   ├── App.kt               # Theme, SharedTransitionLayout, LaunchSplashOverlay
+│   │   ├── MangaApi.kt          # Ktor client targeting https://api.fmo.qzz.io/
+│   │   ├── MangaRepository.kt   # In-flight coalescing, RAM LRU, 16 MiB metadata cache
+│   │   ├── MangaAppViewModel.kt # Navigation stack, pagination, checkpoints, auto-next
+│   │   ├── ReaderImages.kt      # Single page image owner, 2-job scheduler, HD tile trigger
+│   │   ├── ReaderBehavior.kt    # Chrome tracker, Webtoon auto-scroll, chapter dividers
+│   │   ├── ReadingHistory.kt    # Bundled SQLite store (compacted listRecent + deleteManga)
+│   │   ├── ReaderPreferences.kt # DataStore settings persistence
+│   │   ├── CatalogScreen.kt     # Sources, Browse, Details & History screens
+│   │   └── ReaderScreen.kt      # Webtoon & Paged viewports, chrome, chapter sheet/dock
+│   ├── src@android/             # Connectivity callback, window insets, BitmapRegionDecoder
+│   ├── src@jvm/                 # DesktopApp window fullscreen/close & Skia tile decoder
+│   └── test@jvm/                # Unit & integration tests (API, cache, image reuse, SQLite)
+├── androidApp/                  # Android launcher, manifest, splash theme, R8 & signing
+├── desktopApp/                  # Desktop JVM launcher, window/taskbar icon & Logback
+├── webApp/                      # Wasm browser app (ComposeViewport + branded index.html)
+├── functions/                   # Cloudflare Pages Functions: /api and /img same-origin proxies
+├── docs/                        # GitHub Pages demo showcase, download redirect & screenshots
+├── scripts/release.sh           # Stripped & compressed Android + Desktop release packager
+├── scripts/build-web.sh         # Wasm bundle + Cloudflare Pages output (dist/web)
+└── .github/workflows/           # CI, tagged GitHub Releases & Cloudflare Pages deploy
+```
+
+### API Backend
+
+Powered by [`MasFana/FanaCumik-API`](https://github.com/MasFana/FanaCumik-API) deployed at **`https://api.fmo.qzz.io`**:
+- `GET /sources` · `GET /sources/:source/latest` · `GET /sources/:source/search` · `GET /sources/:source/manga` · `GET /sources/:source/pages`
+
+---
+
+## Build & Release from Source
+
+Built with the self-bootstrapping [Kotlin Toolchain](https://kotlin-toolchain.org/) (`./kotlin` / `kotlin.bat`, no separate Gradle install needed) and **Java 21+**.
+
+```bash
+# Run shared unit & integration tests (JVM + Android)
+./kotlin test -m shared
+
+# Run Desktop app (or with Compose Hot Reload)
+./kotlin run -m desktopApp
+./kotlin run -m desktopApp --compose-hot-reload
+
+# Build & run Android debug
+./kotlin run -m androidApp
+
+# Build the web (wasmJs) bundle into dist/web
+./scripts/build-web.sh
+
+# Serve it locally with the same-origin API/image proxy behaviour
+npx wrangler pages dev --compatibility-date=2026-12-01
+```
+
+### Web Deployment (Cloudflare Pages)
+
+The browser build is deployed to **`https://app.fmo.qzz.io`**. Everything is static except two Pages Functions that proxy the API and cover/page images, because upstream sends no CORS headers:
+
+- `functions/api/[[path]].js` → `https://api.fmo.qzz.io/*`
+- `functions/img.js` → `?u=<https image url>` (validated, image-only, cached at the edge)
+
+`.github/workflows/deploy-web.yml` deploys `dist/web` on every push to `main`. See [`docs/WEB_DEPLOY.md`](docs/WEB_DEPLOY.md) for project creation, secrets and custom-domain setup.
+
+### Stripped Release Builds
+
+1. Copy `androidApp/keystore.properties.example` to `androidApp/keystore.properties` (gitignored) or generate a keystore:
+   ```bash
+   ./kotlin tool generate-keystore \
+     --properties-file androidApp/keystore.properties \
+     --keystore-file androidApp/release.keystore
+   ```
+2. Run the release packager:
+   ```bash
+   ./scripts/release.sh
+   ```
+   Outputs signed, R8-shrunk Android artifacts (`dist/android/`), a stripped/recompressed Desktop fat JAR (`dist/desktop/fana-cumik-1.0.0.jar`), and a stripped `jlink` + `jpackage` Linux bundle (`dist/desktop/fana-cumik-1.0.0-linux-x64.tar.xz`), plus version-neutral release assets and `SHA256SUMS.txt` under `dist/release/`.
+
+See [`docs/RELEASE_PLAN.md`](docs/RELEASE_PLAN.md) for the GitHub Release publishing checklist and CI secrets setup.
+
+---
+
+## License
+
+MIT License — see [`LICENSE`](LICENSE).
