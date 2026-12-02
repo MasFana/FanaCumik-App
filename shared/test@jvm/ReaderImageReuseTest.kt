@@ -120,11 +120,8 @@ class ReaderImageReuseTest {
                 nextChapterFirstPageUrl = null,
             )
             gate.complete(Unit)
-            repeat(50) {
-                if (controller.pageStates.value[ReaderImageKey(url1, targetSize.width, targetSize.height)] is PageImageState.Ready) {
-                    return@repeat
-                }
-                delay(20)
+            awaitCondition("promoted foreground page becomes ready") {
+                controller.pageStates.value[ReaderImageKey(url1, targetSize.width, targetSize.height)] is PageImageState.Ready
             }
             val key = ReaderImageKey(url1, targetSize.width, targetSize.height)
             assertIs<PageImageState.Ready>(controller.pageStates.value[key])
@@ -216,11 +213,8 @@ class ReaderImageReuseTest {
                 nextChapterId = null,
                 nextChapterFirstPageUrl = null,
             )
-            repeat(50) {
-                if (controller.pageStates.value[ReaderImageKey(expiredUrl, webtoonSize.width, webtoonSize.height)] is PageImageState.Error) {
-                    return@repeat
-                }
-                delay(20)
+            awaitCondition("expired page reports an error") {
+                controller.pageStates.value[ReaderImageKey(expiredUrl, webtoonSize.width, webtoonSize.height)] is PageImageState.Error
             }
             val errState = controller.pageStates.value[ReaderImageKey(expiredUrl, webtoonSize.width, webtoonSize.height)]
             assertIs<PageImageState.Error>(errState)
@@ -239,11 +233,8 @@ class ReaderImageReuseTest {
             )
             assertEquals(1, refreshCount.get())
 
-            repeat(50) {
-                if (controller.pageStates.value[ReaderImageKey(freshUrl, webtoonSize.width, webtoonSize.height)] is PageImageState.Ready) {
-                    return@repeat
-                }
-                delay(20)
+            awaitCondition("refreshed page becomes ready") {
+                controller.pageStates.value[ReaderImageKey(freshUrl, webtoonSize.width, webtoonSize.height)] is PageImageState.Ready
             }
             val ready = controller.pageStates.value[ReaderImageKey(freshUrl, webtoonSize.width, webtoonSize.height)]
             assertIs<PageImageState.Ready>(ready)
@@ -284,11 +275,8 @@ class ReaderImageReuseTest {
                 nextChapterId = null,
                 nextChapterFirstPageUrl = null,
             )
-            repeat(20) {
-                if (prodController.pageStates.value[ReaderImageKey(freshUrl, webtoonSize.width, webtoonSize.height)] is PageImageState.Error) {
-                    return@repeat
-                }
-                delay(10)
+            awaitCondition("insecure http page is rejected") {
+                prodController.pageStates.value[ReaderImageKey(freshUrl, webtoonSize.width, webtoonSize.height)] is PageImageState.Error
             }
             val rejected = prodController.pageStates.value[ReaderImageKey(freshUrl, webtoonSize.width, webtoonSize.height)]
             assertIs<PageImageState.Error>(rejected)

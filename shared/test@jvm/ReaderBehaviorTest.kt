@@ -190,11 +190,8 @@ class ReaderBehaviorTest {
                 nextChapterFirstPageUrl = next,
             )
 
-            repeat(40) {
-                if (controller.pageStates.value[ReaderImageKey(p1, targetSize.width, targetSize.height)] is PageImageState.Ready) {
-                    return@repeat
-                }
-                delay(20)
+            awaitCondition("visible page 1 becomes ready") {
+                controller.pageStates.value[ReaderImageKey(p1, targetSize.width, targetSize.height)] is PageImageState.Ready
             }
             delay(80)
 
@@ -214,9 +211,8 @@ class ReaderBehaviorTest {
                 nextChapterId = "ch2",
                 nextChapterFirstPageUrl = next,
             )
-            repeat(50) {
-                if (p2Hits.get() >= 1 && nextHits.get() >= 1) return@repeat
-                delay(20)
+            awaitCondition("speculative page 2 and next-chapter page 1 requested") {
+                p2Hits.get() >= 1 && nextHits.get() >= 1
             }
             assertTrue(p2Hits.get() >= 1)
             assertTrue(nextHits.get() >= 1)
