@@ -52,30 +52,30 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > androidApp/release.keystore
-            cat > androidApp/keystore.properties <<EOF
-          storeFile=release.keystore
-          storePassword=${KEYSTORE_PASS}
-          keyAlias=${KEY_ALIAS:-fanacumik}
-          keyPassword=${KEY_PASS:-$KEYSTORE_PASS}
-          EOF
+          set -euo pipefail
+          ALIAS="${KEY_ALIAS:-fanacumik}"
+          PASS="${KEYSTORE_PASS:-ci-ephemeral-release}"
+          KEYPASS="${KEY_PASS:-$PASS}"
+          # storeFile is resolved relative to the properties file (androidApp/).
+          write_props() {
+            printf 'storeFile=release.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$PASS" "$ALIAS" "$KEYPASS" > androidApp/keystore.properties
+          }
+          write_props
+          if [ -n "${KEYSTORE_B64:-}" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > androidApp/release.keystore
           else
-            echo "No ANDROID_KEYSTORE_BASE64 secret configured; generating ephemeral CI keystore."
-            cat > androidApp/keystore.properties <<EOF
-          storeFile=release.keystore
-          storePassword=ci-ephemeral-release
-          keyAlias=fanacumik
-          keyPassword=ci-ephemeral-release
-          EOF
+            echo "No ANDROID_KEYSTORE_BASE64 secret; generating an ephemeral CI keystore."
             ./kotlin tool generate-keystore \
               --properties-file androidApp/keystore.properties \
               --dn "CN=Fana Cumik CI,O=MasFana"
+            # generate-keystore writes relative to the working directory.
             if [ -f release.keystore ] && [ ! -f androidApp/release.keystore ]; then
               mv release.keystore androidApp/release.keystore
             fi
-            sed -i 's|^storeFile=.*|storeFile=release.keystore|' androidApp/keystore.properties
+            write_props
           fi
+          ls -l androidApp/release.keystore androidApp/keystore.properties
 
       - name: Build stripped release packages
         run: ./scripts/release.sh
