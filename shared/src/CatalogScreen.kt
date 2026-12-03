@@ -1,6 +1,7 @@
 package com.masfana.fanacumik
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -9,8 +10,10 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -69,6 +72,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,13 +80,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -380,6 +389,34 @@ internal fun BrowseScreen(
     val sourceName = remember(state.sources, sourceId) {
         state.sources.firstOrNull { it.id == sourceId }?.name ?: sourceId
     }
+    val density = LocalDensity.current
+    val chromeTracker = remember(sourceId) { ChromeVisibilityTracker() }
+    var headerVisible by remember(sourceId) { mutableStateOf(true) }
+    val latestSearchExpanded by rememberUpdatedState(state.searchExpanded)
+
+    LaunchedEffect(gridState.canScrollBackward, state.searchExpanded) {
+        if (!gridState.canScrollBackward || state.searchExpanded) {
+            headerVisible = true
+            if (state.searchExpanded) chromeTracker.reset()
+        }
+    }
+
+    val nestedScroll = remember(sourceId, density) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y != 0f) {
+                    headerVisible = chromeTracker.onWebtoonScrollDelta(
+                        deltaPx = -available.y,
+                        density = density.density,
+                        autoHideEnabled = true,
+                        suspended = latestSearchExpanded,
+                        currentlyVisible = headerVisible,
+                    )
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     LaunchedEffect(gridState.firstVisibleItemIndex, gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index, items.size) {
         val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@LaunchedEffect
@@ -388,28 +425,42 @@ internal fun BrowseScreen(
         }
     }
 
+    val showHeader = headerVisible || state.searchExpanded || state.items.isEmpty()
     Scaffold(
-        modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+        modifier = Modifier
+            .fillMaxSize()
+            .safeDrawingPadding()
+            .nestedScroll(nestedScroll),
         topBar = {
-            MinimalHeaderBar(
-                title = sourceName,
-                reduceMotion = reduceMotion,
-                onBack = onBackToSources,
-                searchExpanded = state.searchExpanded,
-                searchQuery = state.searchQuery,
-                searchPlaceholder = "Search $sourceName…",
-                onSearchExpandedChange = onSearchExpandChange,
-                onSearchQueryChange = onSearchChange,
-                onSearchSubmit = onSearchSubmit,
+            AnimatedVisibility(
+                visible = showHeader,
+                enter = if (reduceMotion) EnterTransition.None else expandVertically(
+                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+                ) + fadeIn(tween(150)),
+                exit = if (reduceMotion) ExitTransition.None else shrinkVertically(
+                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+                ) + fadeOut(tween(120)),
             ) {
-                IconButton(onClick = { onSearchExpandChange(true) }, modifier = Modifier.size(48.dp)) {
-                    Icon(AppIcons.Search, contentDescription = "Search", tint = MaterialTheme.colorScheme.onSurface)
-                }
-                IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
-                    Icon(AppIcons.Refresh, contentDescription = "Refresh", tint = MaterialTheme.colorScheme.onSurface)
-                }
-                IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
-                    Icon(AppIcons.Settings, contentDescription = "Settings", tint = MaterialTheme.colorScheme.onSurface)
+                MinimalHeaderBar(
+                    title = sourceName,
+                    reduceMotion = reduceMotion,
+                    onBack = onBackToSources,
+                    searchExpanded = state.searchExpanded,
+                    searchQuery = state.searchQuery,
+                    searchPlaceholder = "Search $sourceName…",
+                    onSearchExpandedChange = onSearchExpandChange,
+                    onSearchQueryChange = onSearchChange,
+                    onSearchSubmit = onSearchSubmit,
+                ) {
+                    IconButton(onClick = { onSearchExpandChange(true) }, modifier = Modifier.size(48.dp)) {
+                        Icon(AppIcons.Search, contentDescription = "Search", tint = MaterialTheme.colorScheme.onSurface)
+                    }
+                    IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
+                        Icon(AppIcons.Refresh, contentDescription = "Refresh", tint = MaterialTheme.colorScheme.onSurface)
+                    }
+                    IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
+                        Icon(AppIcons.Settings, contentDescription = "Settings", tint = MaterialTheme.colorScheme.onSurface)
+                    }
                 }
             }
         },
@@ -1251,6 +1302,8 @@ internal fun SettingsSheet(
     onFullscreenChange: (Boolean) -> Unit,
     onReaderModeChange: (ReaderMode) -> Unit,
     onClearCaches: () -> Unit,
+    onCacheEnabledChange: (Boolean) -> Unit = {},
+    onMaxCacheSizeMbChange: (Int) -> Unit = {},
 ) {
     if (!sheetState.open) return
     var confirmClearCache by remember { mutableStateOf(false) }
@@ -1344,6 +1397,28 @@ internal fun SettingsSheet(
                 Spacer(Modifier.height(8.dp))
                 SettingsSectionHeader("Storage & Network")
                 SettingToggleRow("Prefetch", "Warm upcoming pages and next chapter", settings.prefetch, onPrefetchChange)
+                SettingToggleRow("Cache", "Store metadata and images on disk", settings.cacheEnabled, onCacheEnabledChange)
+                Spacer(Modifier.height(4.dp))
+                Text("Max cache size", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    text = "${settings.maxCacheSizeMb} MB",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    for (choice in ReaderSettings.MAX_CACHE_SIZE_CHOICES) {
+                        FilterChip(
+                            selected = settings.maxCacheSizeMb == choice,
+                            onClick = { onMaxCacheSizeMbChange(choice) },
+                            label = { Text("$choice MB") },
+                            modifier = Modifier.height(48.dp),
+                        )
+                    }
+                }
                 Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),

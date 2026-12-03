@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Fana Cumik — Manga &amp; Webtoon Reader</title>
-  <meta name="description" content="Fast, minimalist Kotlin Multiplatform manga &amp; webtoon reader for Android and Desktop." />
+  <title>Fana Cumik: Manga &amp; Webtoon Reader</title>
+  <meta name="description" content="Kotlin Multiplatform manga and webtoon reader for Android, Desktop, and Web." />
   <link rel="icon" type="image/png" href="mascot.png" />
   <style>
     :root {
@@ -38,11 +38,17 @@
       display: inline-flex; align-items: center; gap: 8px;
       padding: 12px 20px; border-radius: 999px; font-weight: 600;
       border: 1px solid var(--border); background: var(--panel-charcoal); color: var(--paper-ivory);
+      cursor: pointer;
       transition: transform 0.15s ease, border-color 0.15s ease;
     }
     .btn:hover { text-decoration: none; transform: translateY(-1px); border-color: var(--ember-orange); }
+    .btn:focus-visible, a:focus-visible { outline: 2px solid var(--ember-orange); outline-offset: 3px; }
     .btn-primary {
       background: var(--ember-orange); color: var(--night-ink); border-color: var(--ember-orange);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .btn { transition: none; }
+      .btn:hover { transform: none; }
     }
     h2 { font-size: 1.35rem; margin: 44px 0 16px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
     .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
@@ -66,27 +72,27 @@
 <body>
   <main class="wrap">
     <header class="hero">
-      <img class="mascot" src="mascot.png" alt="Fana Cumik Mascot" />
+      <img class="mascot" src="mascot.png" width="112" height="112" fetchpriority="high" alt="Fana Cumik Mascot" />
       <h1>Fana Cumik</h1>
-      <p class="sub">Minimalist Kotlin Multiplatform manga &amp; webtoon reader for Android and Desktop, powered by <a href="https://github.com/MasFana/FanaCumik-API">MasFana/FanaCumik-API</a>.</p>
-      <div class="cta-row">
+      <p class="sub">Kotlin Multiplatform manga and webtoon reader for Android, Desktop, and Web, backed by <a href="https://github.com/MasFana/FanaCumik-API">MasFana/FanaCumik-API</a>.</p>
+      <nav class="cta-row" aria-label="Primary downloads">
         <a class="btn btn-primary" href="https://fana-cumik-c7t.pages.dev">Open Web App</a>
         <a class="btn" href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-android-release.apk">Download Android APK</a>
         <a class="btn" href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-desktop.jar">Download Desktop JAR</a>
         <a class="btn" href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-linux-x64.tar.xz">Linux x64 Bundle</a>
-        <a class="btn" href="https://github.com/MasFana/FanaCumik-App/releases/latest">All Latest Releases &rarr;</a>
-      </div>
+        <a class="btn" href="https://github.com/MasFana/FanaCumik-App/releases/latest">All Latest Releases</a>
+      </nav>
     </header>
 
     <h2>Web (app.fmo.qzz.io)</h2>
     <p class="sub" style="margin-top:-8px">Served now from <a href="https://fana-cumik-c7t.pages.dev">fana-cumik-c7t.pages.dev</a> until the <code>app.fmo.qzz.io</code> DNS record lands.</p>
     <section class="grid-2">
       <div class="card">
-        <img src="screenshots/web-desktop.png" alt="Web build on desktop" />
+        <img src="screenshots/web-desktop.png" width="1280" height="720" loading="lazy" alt="Web build on desktop" />
         <span>Wasm build served by Cloudflare Pages</span>
       </div>
       <div class="card">
-        <img src="screenshots/web-reader.png" alt="Web reader at phone width" />
+        <img src="screenshots/web-reader.png" width="390" height="844" loading="lazy" alt="Web reader at phone width" />
         <span>Reader at phone width in the browser</span>
       </div>
     </section>
@@ -94,22 +100,22 @@
     <h2>Desktop Showcase</h2>
     <section class="grid-2">
       <div class="card">
-        <img src="screenshots/desktop-browse.png" alt="Desktop Browse" />
+        <img src="screenshots/desktop-browse.png" width="1280" height="800" loading="lazy" alt="Desktop Browse" />
         <span>Catalog Grid &amp; Source Search</span>
       </div>
       <div class="card">
-        <img src="screenshots/desktop-reader.png" alt="Desktop Reader" />
+        <img src="screenshots/desktop-reader.png" width="1280" height="800" loading="lazy" alt="Desktop Reader" />
         <span>HD Webtoon Reader &amp; Chapter Dock</span>
       </div>
     </section>
 
     <h2>Mobile Flow</h2>
     <section class="grid-5">
-      <div class="card"><img src="screenshots/mobile-sources.png" alt="Sources" /><span>Sources &amp; Continue</span></div>
-      <div class="card"><img src="screenshots/mobile-browse.png" alt="Browse" /><span>Browse Grid</span></div>
-      <div class="card"><img src="screenshots/mobile-details.png" alt="Details" /><span>Details &amp; Chapters</span></div>
-      <div class="card"><img src="screenshots/mobile-reader.png" alt="Reader" /><span>HD Webtoon Reader</span></div>
-      <div class="card"><img src="screenshots/mobile-history.png" alt="History" /><span>Compacted History</span></div>
+      <div class="card"><img src="screenshots/mobile-sources.png" width="390" height="844" loading="lazy" alt="Sources" /><span>Sources &amp; Continue</span></div>
+      <div class="card"><img src="screenshots/mobile-browse.png" width="390" height="844" loading="lazy" alt="Browse" /><span>Browse Grid</span></div>
+      <div class="card"><img src="screenshots/mobile-details.png" width="390" height="844" loading="lazy" alt="Details" /><span>Details &amp; Chapters</span></div>
+      <div class="card"><img src="screenshots/mobile-reader.png" width="390" height="844" loading="lazy" alt="Reader" /><span>HD Webtoon Reader</span></div>
+      <div class="card"><img src="screenshots/mobile-history.png" width="390" height="844" loading="lazy" alt="History" /><span>Compacted History</span></div>
     </section>
 
     <h2>Latest Release Downloads</h2>

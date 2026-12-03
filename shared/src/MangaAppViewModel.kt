@@ -1953,6 +1953,14 @@ internal class MangaAppViewModel(
         viewModelScope.launch { services.preferences.setFullscreen(enabled) }
     }
 
+    fun setCacheEnabled(enabled: Boolean) {
+        viewModelScope.launch { services.preferences.setCacheEnabled(enabled) }
+    }
+
+    fun setMaxCacheSizeMb(sizeMb: Int) {
+        viewModelScope.launch { services.preferences.setMaxCacheSizeMb(sizeMb) }
+    }
+
     fun toggleFullscreenFromShortcut() {
         if (_backStack.value.lastOrNull() !is AppRoute.Reader) return
         setFullscreen(!_settings.value.fullscreen)

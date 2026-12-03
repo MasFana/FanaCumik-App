@@ -6,6 +6,7 @@ import coil3.Image
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.network.HttpException
+import coil3.request.CachePolicy
 import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -117,6 +118,7 @@ internal class ReaderImageController(
     private var generation: Long = 0L
 
     private val _pageStates = MutableStateFlow<Map<ReaderImageKey, PageImageState>>(emptyMap())
+    private var cacheEnabled: Boolean = true
     val pageStates: StateFlow<Map<ReaderImageKey, PageImageState>> = _pageStates.asStateFlow()
 
     suspend fun updatePlan(
@@ -128,7 +130,9 @@ internal class ReaderImageController(
         prefetchEnabled: Boolean,
         nextChapterId: String?,
         nextChapterFirstPageUrl: String?,
+        cacheEnabled: Boolean = true,
     ) {
+        this.cacheEnabled = cacheEnabled
         val tasks = ArrayList<PlannedTask>()
         val seenKeys = HashSet<ReaderImageKey>()
 
@@ -387,8 +391,9 @@ internal class ReaderImageController(
                     continue
                 }
                 states[task.key] = PageImageState.Loading
+                val useCache = cacheEnabled
                 val job = scope.launch {
-                    runImageRequest(task.key, gen)
+                    runImageRequest(task.key, gen, useCache)
                 }
                 activeJobs[task.key] = RunningJob(
                     key = task.key,
@@ -401,15 +406,18 @@ internal class ReaderImageController(
         }
     }
 
-    private suspend fun runImageRequest(key: ReaderImageKey, startGen: Long) {
+    private suspend fun runImageRequest(key: ReaderImageKey, startGen: Long, cacheEnabled: Boolean) {
         var outcome: PageImageState? = null
         try {
+            val cachePolicy = if (cacheEnabled) CachePolicy.ENABLED else CachePolicy.DISABLED
             val request = ImageRequest.Builder(platformContext)
                 .data(ImageUrls.resolve(key.url))
                 .size(key.targetWidth, key.targetHeight)
                 .scale(Scale.FIT)
                 .precision(Precision.INEXACT)
                 .memoryCacheKey(key.memoryCacheKey())
+                .diskCachePolicy(cachePolicy)
+                .memoryCachePolicy(cachePolicy)
                 .build()
             outcome = when (val result = imageLoader.execute(request)) {
                 is SuccessResult -> {

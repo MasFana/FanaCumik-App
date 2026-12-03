@@ -787,7 +787,7 @@ private fun PagedReaderViewport(
                             is PageImageState.Ready -> {
                                 val scale = if (state.zoomActive) 2f else 1f
                                 Image(
-                                    painter = imgState.image.asPainter(platformContext),
+                                    painter = imgState.image.asPainter(platformContext, filterQuality = FilterQuality.High),
                                     contentDescription = "Page ${index + 1} of ${pages.size}",
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier
@@ -1276,71 +1276,65 @@ private fun WebtoonReaderViewport(
                     is WebtoonFlatItem.Page -> {
                         val key = ReaderImageKey(item.url, targetSize.width, targetSize.height)
                         val imgState = pageStates[key] ?: PageImageState.Idle
-                        val aspect = if (imgState is PageImageState.Ready) {
-                            imgState.widthPx.toFloat() / imgState.heightPx.toFloat().coerceAtLeast(1f)
-                        } else {
-                            2f / 3f
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(aspect)
-                                .background(Color(0xFF1B1B22)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            when (imgState) {
-                                PageImageState.Idle, PageImageState.Loading -> {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        CircularProgressIndicator(color = Color.White)
-                                        Text(
-                                            text = "Page ${item.pageIndex + 1} / ${item.pageCount}",
-                                            color = Color.White.copy(alpha = 0.7f),
-                                            style = MaterialTheme.typography.labelMedium,
+                        if (imgState is PageImageState.Ready) {
+                            if (imgState.hdTiles.isNotEmpty()) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    imgState.hdTiles.forEachIndexed { tileIdx, tile ->
+                                        Image(
+                                            bitmap = tile,
+                                            contentDescription = if (tileIdx == 0) "Page ${item.pageIndex + 1} of ${item.pageCount}" else null,
+                                            contentScale = ContentScale.FillWidth,
+                                            filterQuality = FilterQuality.High,
+                                            modifier = Modifier.fillMaxWidth(),
                                         )
                                     }
                                 }
-                                is PageImageState.Error -> {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                                        modifier = Modifier.padding(16.dp),
-                                    ) {
-                                        Text(imgState.message, color = Color.White)
-                                        Button(
-                                            onClick = { onRetryPageSlot(ReaderPageSlot(item.chapter.id, item.pageIndex)) },
-                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            } else {
+                                Image(
+                                    painter = imgState.image.asPainter(platformContext, filterQuality = FilterQuality.High),
+                                    contentDescription = "Page ${item.pageIndex + 1} of ${item.pageCount}",
+                                    contentScale = ContentScale.FillWidth,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(2f / 3f)
+                                    .background(Color(0xFF1B1B22)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                when (imgState) {
+                                    PageImageState.Idle, PageImageState.Loading -> {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            Text("Retry page ${item.pageIndex + 1}")
+                                            CircularProgressIndicator(color = Color.White)
+                                            Text(
+                                                text = "Page ${item.pageIndex + 1} / ${item.pageCount}",
+                                                color = Color.White.copy(alpha = 0.7f),
+                                                style = MaterialTheme.typography.labelMedium,
+                                            )
                                         }
                                     }
-                                }
-                                is PageImageState.Ready -> {
-                                    if (imgState.hdTiles.isNotEmpty()) {
-                                        Column(modifier = Modifier.fillMaxSize()) {
-                                            imgState.hdTiles.forEachIndexed { tileIdx, tile ->
-                                                Image(
-                                                    bitmap = tile,
-                                                    contentDescription = if (tileIdx == 0) "Page ${item.pageIndex + 1} of ${item.pageCount}" else null,
-                                                    contentScale = ContentScale.FillWidth,
-                                                    filterQuality = FilterQuality.High,
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .aspectRatio(tile.width.toFloat() / tile.height.toFloat()),
-                                                )
+                                    is PageImageState.Error -> {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                                            modifier = Modifier.padding(16.dp),
+                                        ) {
+                                            Text(imgState.message, color = Color.White)
+                                            Button(
+                                                onClick = { onRetryPageSlot(ReaderPageSlot(item.chapter.id, item.pageIndex)) },
+                                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                            ) {
+                                                Text("Retry page ${item.pageIndex + 1}")
                                             }
                                         }
-                                    } else {
-                                        Image(
-                                            painter = imgState.image.asPainter(platformContext),
-                                            contentDescription = "Page ${item.pageIndex + 1} of ${item.pageCount}",
-                                            contentScale = ContentScale.FillWidth,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
                                     }
+                                    is PageImageState.Ready -> Unit
                                 }
                             }
                         }

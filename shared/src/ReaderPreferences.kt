@@ -25,9 +25,12 @@ internal data class ReaderSettings(
     val keepScreenOn: Boolean = true,
     val fullscreen: Boolean = false,
     val lastSourceId: String? = null,
+    val cacheEnabled: Boolean = true,
+    val maxCacheSizeMb: Int = 512,
 ) {
     companion object {
         val AUTO_SCROLL_CHOICES = listOf(5, 8, 12, 20, 30)
+        val MAX_CACHE_SIZE_CHOICES = listOf(128, 256, 512, 1024)
     }
 }
 
@@ -45,6 +48,8 @@ internal class ReaderPreferences(
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val FULLSCREEN = booleanPreferencesKey("fullscreen")
         val LAST_SOURCE_ID = stringPreferencesKey("last_source_id")
+        val CACHE_ENABLED = booleanPreferencesKey("cache_enabled")
+        val MAX_CACHE_SIZE_MB = intPreferencesKey("max_cache_size_mb")
     }
 
     private val safeData: Flow<Preferences> = store.data.catch { error ->
@@ -59,6 +64,9 @@ internal class ReaderPreferences(
         val speed = prefs[Keys.AUTO_SCROLL_SECONDS]
             ?.takeIf { it in ReaderSettings.AUTO_SCROLL_CHOICES }
             ?: 12
+        val maxCacheSizeMb = prefs[Keys.MAX_CACHE_SIZE_MB]
+            ?.takeIf { it in ReaderSettings.MAX_CACHE_SIZE_CHOICES }
+            ?: 512
         ReaderSettings(
             autoNext = prefs[Keys.AUTO_NEXT] ?: false,
             prefetch = prefs[Keys.PREFETCH] ?: true,
@@ -68,6 +76,8 @@ internal class ReaderPreferences(
             keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: defaultKeepScreenOn,
             fullscreen = prefs[Keys.FULLSCREEN] ?: defaultFullscreen,
             lastSourceId = prefs[Keys.LAST_SOURCE_ID],
+            cacheEnabled = prefs[Keys.CACHE_ENABLED] ?: true,
+            maxCacheSizeMb = maxCacheSizeMb,
         )
     }
 
@@ -110,6 +120,15 @@ internal class ReaderPreferences(
 
     suspend fun setLastSourceId(sourceId: String) {
         store.edit { it[Keys.LAST_SOURCE_ID] = sourceId }
+    }
+
+    suspend fun setCacheEnabled(enabled: Boolean) {
+        store.edit { it[Keys.CACHE_ENABLED] = enabled }
+    }
+
+    suspend fun setMaxCacheSizeMb(sizeMb: Int) {
+        val clamped = if (sizeMb in ReaderSettings.MAX_CACHE_SIZE_CHOICES) sizeMb else 512
+        store.edit { it[Keys.MAX_CACHE_SIZE_MB] = clamped }
     }
 
     suspend fun setReaderMode(mangaKey: MangaKey, mode: ReaderMode) {

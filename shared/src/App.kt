@@ -317,6 +317,8 @@ fun App() {
             onKeepScreenOnChange = vm::setKeepScreenOn,
             onFullscreenChange = vm::setFullscreen,
             onReaderModeChange = vm::setReaderMode,
+            onCacheEnabledChange = vm::setCacheEnabled,
+            onMaxCacheSizeMbChange = vm::setMaxCacheSizeMb,
             onClearCaches = vm::clearCaches,
         )
         LaunchSplashOverlay(reduceMotion = settings.reduceMotion)

@@ -4,7 +4,7 @@
 
 # Fana Cumik
 
-**Fast, minimalist Kotlin Multiplatform manga & webtoon reader for Android and Desktop.**
+**Kotlin Multiplatform manga and webtoon reader for Android, Desktop, and Web.**
 
 [![Latest Release](https://img.shields.io/github/v/release/MasFana/FanaCumik-App?display_name=tag&style=for-the-badge&color=FF693C&labelColor=101115)](https://github.com/MasFana/FanaCumik-App/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/MasFana/FanaCumik-App/total?style=for-the-badge&color=25252C&labelColor=101115)](https://github.com/MasFana/FanaCumik-App/releases/latest)
@@ -35,7 +35,7 @@ All download links below redirect straight to the **latest published GitHub Rele
 | **Desktop (Cross-Platform)** | Stripped Executable JAR | Java 21+ | [Download `fana-cumik-desktop.jar`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-desktop.jar) |
 | **Desktop (Linux x64)** | Self-Contained App Bundle | Linux x64 (no JDK needed) | [Download `fana-cumik-linux-x64.tar.xz`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-linux-x64.tar.xz) |
 | **Web (Browser)** | Cloudflare Pages (`wasmJs`) | Chrome / Edge / Firefox / Safari (WebAssembly) | **[app.fmo.qzz.io](https://app.fmo.qzz.io)** · [fana-cumik-c7t.pages.dev](https://fana-cumik-c7t.pages.dev) |
-| **All Releases & Checksums** | `SHA256SUMS.txt` & Notes | — | [Open Latest Release Page](https://github.com/MasFana/FanaCumik-App/releases/latest) |
+| **All Releases & Checksums** | `SHA256SUMS.txt` and Notes | All platforms | [Open Latest Release Page](https://github.com/MasFana/FanaCumik-App/releases/latest) |
 
 <details>
 <summary>Quick Launch Commands</summary>
@@ -67,7 +67,7 @@ tar -xf fana-cumik-linux-x64.tar.xz
 | :---: | :---: |
 | <img src="docs/screenshots/desktop-browse.png" alt="Desktop Catalog Browse" width="520" /> | <img src="docs/screenshots/desktop-reader.png" alt="Desktop Webtoon Reader" width="520" /> |
 
-### Mobile (Sources → Browse → Details → Reader → History)
+### Mobile Flow (Sources, Browse, Details, Reader, History)
 
 | Sources | Browse | Details | Webtoon Reader | History |
 | :---: | :---: | :---: | :---: | :---: |
@@ -77,7 +77,7 @@ tar -xf fana-cumik-linux-x64.tar.xz
 
 ## Key Features
 
-- **Clean Two-Step Source Catalog**: Start on `Sources` with a **Continue reading** card, jump into any live source on [`FanaCumik-API`](https://github.com/MasFana/FanaCumik-API), or search titles with 350 ms debounced input and incremental paging.
+- **Two-Step Source Catalog**: Start on `Sources` with a **Continue reading** card, jump into any live source on [`FanaCumik-API`](https://github.com/MasFana/FanaCumik-API), or search titles with 350 ms debounced input, incremental paging, and an auto-hiding browse header on scroll.
 - **HD Long-Strip Webtoon Rendering**:
   - Unlimited chapter-to-chapter scrolling with inline **Chapter Transition Dividers** (glide straight through when `Auto-next` is on, or tap to advance).
   - Tall webtoon strips (such as 900×16000 px scans) are sliced into GPU-safe `<=2048px` **HD `ImageBitmap` tiles** from Coil's disk cache (`BitmapRegionDecoder` on Android, Skia `Surface` on Desktop) to prevent blurry texture downscaling.
@@ -88,7 +88,7 @@ tar -xf fana-cumik-linux-x64.tar.xz
   - SQLite (`reading_history`) persists exact page indices and fractional Webtoon scroll offsets (`2s` periodic + `750ms` settle + background/close flush).
   - History list compacts multiple chapters into one latest-read row per manga with side covers, source badges, and per-manga deletion, while Details keeps per-chapter progress and chapter-aware **`Resume Ch. X`** actions.
 - **Bounded Caching & Low Resource Footprint**:
-  - Single shared Ktor `HttpClient`, Coil `ImageLoader` (`48 MiB` RAM, `512 MiB` disk `images-v1`), metadata disk cache (`16 MiB` `metadata-v1`) + `32`-entry RAM LRU, and `7`-day offline/stale fallback on connection/5xx errors.
+  - Single shared Ktor `HttpClient`, Coil `ImageLoader` (`48 MiB` RAM, configurable `128–1024 MB` disk cache with enable/disable toggle), metadata disk cache (`16 MiB` `metadata-v1`) + `32`-entry RAM LRU, and `7`-day offline/stale fallback on connection/5xx errors.
   - Up to `2` concurrent image jobs (`1` speculative max) with automatic metered-network prefetch suppression on Android.
 
 ---
@@ -179,8 +179,8 @@ npx wrangler pages dev --compatibility-date=2026-12-01
 
 The browser build is deployed to **`https://app.fmo.qzz.io`**. Everything is static except two Pages Functions that proxy the API and cover/page images, because upstream sends no CORS headers:
 
-- `functions/api/[[path]].js` → `https://api.fmo.qzz.io/*`
-- `functions/img.js` → `?u=<https image url>` (validated, image-only, cached at the edge)
+- `functions/api/[[path]].js` proxies `https://api.fmo.qzz.io/*`
+- `functions/img.js` proxies `?u=<https image url>` (validated, image-only, cached at the edge)
 
 `.github/workflows/deploy-web.yml` deploys `dist/web` on every push to `main`. See [`docs/WEB_DEPLOY.md`](docs/WEB_DEPLOY.md) for project creation, secrets and custom-domain setup.
 
@@ -204,4 +204,4 @@ See [`docs/RELEASE_PLAN.md`](docs/RELEASE_PLAN.md) for the GitHub Release publis
 
 ## License
 
-MIT License — see [`LICENSE`](LICENSE).
+MIT License. See [`LICENSE`](LICENSE).

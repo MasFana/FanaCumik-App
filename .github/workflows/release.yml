@@ -85,9 +85,9 @@ jobs:
           TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
           cat > release-notes.md <<'EOF'
-          ## Fana Cumik — Release
+          ## Fana Cumik Release
 
-          Minimalist Kotlin Multiplatform manga & webtoon reader for **Android** and **Desktop**, backed by [`MasFana/FanaCumik-API`](https://github.com/MasFana/FanaCumik-API).
+          Kotlin Multiplatform manga and webtoon reader for **Android** and **Desktop**, backed by [`MasFana/FanaCumik-API`](https://github.com/MasFana/FanaCumik-API).
 
           ### Direct Latest Downloads
           - **Android APK (API 24+):** [`fana-cumik-android-release.apk`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-android-release.apk)
