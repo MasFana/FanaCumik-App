@@ -13,3 +13,4 @@ xcuserdata
 **/keystore.properties
 *.keystore
 *.jks
+/.articles/
