@@ -53,7 +53,7 @@ internal sealed interface PageImageState {
 }
 
 internal expect suspend fun decodeHdWebtoonTiles(
-    filePath: String,
+    source: String,
     maxWidthPx: Int,
     currentRenderedWidthPx: Int,
     maxSingleHeightPx: Int,
@@ -429,16 +429,13 @@ internal class ReaderImageController(
                         } else {
                             null
                         }
-                        if (filePath != null) {
-                            decodeHdWebtoonTiles(
-                                filePath = filePath,
-                                maxWidthPx = key.targetWidth,
-                                currentRenderedWidthPx = img.width,
-                                maxSingleHeightPx = key.targetHeight,
-                            )
-                        } else {
-                            emptyList()
-                        }
+                        // Web has no disk cache, so the URL is the only way back to the encoded strip.
+                        decodeHdWebtoonTiles(
+                            source = filePath ?: ImageUrls.resolve(key.url),
+                            maxWidthPx = key.targetWidth,
+                            currentRenderedWidthPx = img.width,
+                            maxSingleHeightPx = key.targetHeight,
+                        )
                     } else {
                         emptyList()
                     }

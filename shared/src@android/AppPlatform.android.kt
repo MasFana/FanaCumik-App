@@ -224,14 +224,14 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 internal actual suspend fun decodeHdWebtoonTiles(
-    filePath: String,
+    source: String,
     maxWidthPx: Int,
     currentRenderedWidthPx: Int,
     maxSingleHeightPx: Int,
 ): List<ImageBitmap> = withContext(Dispatchers.IO) {
     runCatching {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(filePath, bounds)
+        BitmapFactory.decodeFile(source, bounds)
         val origW = bounds.outWidth
         val origH = bounds.outHeight
         if (origW <= 0 || origH <= 0) return@withContext emptyList()
@@ -242,7 +242,7 @@ internal actual suspend fun decodeHdWebtoonTiles(
         }
 
         @Suppress("DEPRECATION")
-        val decoder = BitmapRegionDecoder.newInstance(filePath, false)
+        val decoder = BitmapRegionDecoder.newInstance(source, false)
         try {
             val scale = targetW.toFloat() / origW.toFloat()
             val sliceOrigH = (2048f / scale).toInt().coerceIn(256, origH)

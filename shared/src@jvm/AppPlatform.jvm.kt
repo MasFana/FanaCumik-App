@@ -204,13 +204,13 @@ fun DesktopApp(
 }
 
 internal actual suspend fun decodeHdWebtoonTiles(
-    filePath: String,
+    source: String,
     maxWidthPx: Int,
     currentRenderedWidthPx: Int,
     maxSingleHeightPx: Int,
 ): List<ImageBitmap> = withContext(Dispatchers.IO) {
     runCatching {
-        val bytes = File(filePath).readBytes()
+        val bytes = File(source).readBytes()
         if (bytes.isEmpty()) return@runCatching emptyList()
         val skiaImg = org.jetbrains.skia.Image.makeFromEncoded(bytes)
         try {

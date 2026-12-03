@@ -92,7 +92,7 @@ To iterate on UI only, `./kotlin build -m webApp` is incremental; only the first
 
 ## Known web limitations
 
-- **No HD strip tiling**: web has no Coil disk cache, so tall webtoon strips render at the bucketed request size (`decodeHdWebtoonTiles` returns an empty list). Android/Desktop still slice full-resolution strips.
+- **HD strip tiling re-fetches**: web has no Coil disk cache, so tall webtoon strips are fetched again through `/img` (edge-cached, immutable) and sliced in Skia, the same as Android/Desktop. Source strips above the proxy's 20 MiB cap fall back to the bucketed request size.
 - **Storage is `localStorage`**: reading history and reader settings persist per browser (≈5 MB quota), not in SQLite.
 - **Image proxy traffic** counts against the Pages Functions quota; edge caching keeps repeat reads free.
 - `wrangler pages dev` does not apply the `_headers` file — local runs skip the cross-origin isolation headers (the app still boots).
