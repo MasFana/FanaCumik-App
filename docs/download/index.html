@@ -1,42 +1,20 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="ink">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Downloading Fana Cumik: Latest Release</title>
   <meta id="meta-refresh" http-equiv="refresh" content="1; url=https://github.com/MasFana/FanaCumik-App/releases/latest" />
-  <style>
-    :root {
-      --night-ink: #101115;
-      --paper-ivory: #F4EFE7;
-      --ember-orange: #FF693C;
-      --panel-charcoal: #25252C;
-      --muted: #B9B4AC;
-      --border: #363640;
-    }
-    body {
-      margin: 0; min-height: 100vh; display: grid; place-items: center;
-      font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
-      background: var(--night-ink); color: var(--paper-ivory); padding: 24px;
-    }
-    .box {
-      max-width: 520px; width: 100%; background: var(--panel-charcoal);
-      border: 1px solid var(--border); border-radius: 20px; padding: 28px; text-align: center;
-    }
-    h1 { margin: 0 0 8px; font-size: 1.5rem; }
-    p { margin: 0 0 20px; color: var(--muted); }
-    .links { display: grid; gap: 10px; }
-    a {
-      display: block; padding: 11px 16px; border-radius: 12px; font-weight: 600;
-      text-decoration: none; border: 1px solid var(--border); cursor: pointer;
-      background: var(--night-ink); color: var(--paper-ivory);
-    }
-    a.primary { background: var(--ember-orange); color: var(--night-ink); border-color: var(--ember-orange); }
-    a:hover { border-color: var(--ember-orange); }
-    a:focus-visible { outline: 2px solid var(--ember-orange); outline-offset: 3px; }
-  </style>
+  <link rel="icon" type="image/png" href="../mascot.png" />
   <script>
     (function () {
+      try {
+        var saved = localStorage.getItem("fc-theme");
+        var prefersLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
+        var theme = saved === "paper" || saved === "ink" ? saved : (prefersLight ? "paper" : "ink");
+        document.documentElement.setAttribute("data-theme", theme);
+      } catch (e) {}
+
       var base = "https://github.com/MasFana/FanaCumik-App/releases/latest";
       var map = {
         android: base + "/download/fana-cumik-android-release.apk",
@@ -54,18 +32,70 @@
       window.location.replace(dest);
     })();
   </script>
+  <style>
+    :root,
+    html[data-theme="ink"] {
+      --bg: #101115;
+      --surface: #18181E;
+      --panel: #25252C;
+      --ink: #F4EFE7;
+      --muted: #B9B4AC;
+      --accent: #FF693C;
+      --on-accent: #101115;
+      --border: #363640;
+    }
+    html[data-theme="paper"] {
+      --bg: #F4EFE7;
+      --surface: #EDE6DC;
+      --panel: #E7E0D5;
+      --ink: #101115;
+      --muted: #4B4A50;
+      --accent: #C23F16;
+      --on-accent: #FFFFFF;
+      --border: #C8BFB1;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--ink); padding: 24px;
+    }
+    .box {
+      max-width: 520px; width: 100%; background: var(--surface);
+      border: 1px solid var(--border); border-radius: 6px; padding: 26px;
+    }
+    .head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+    .head img { width: 40px; height: 40px; border-radius: 6px; display: block; }
+    h1 { margin: 0; font-size: 1.35rem; letter-spacing: -0.02em; }
+    p { margin: 0 0 18px; color: var(--muted); font-size: 0.94rem; }
+    .links { display: grid; gap: 8px; }
+    a {
+      display: flex; align-items: center; justify-content: space-between;
+      min-height: 44px; padding: 10px 14px; border-radius: 6px; font-weight: 600;
+      text-decoration: none; border: 1px solid var(--border); cursor: pointer;
+      background: var(--panel); color: var(--ink); font-size: 0.92rem;
+    }
+    a.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+    a:hover { border-color: var(--accent); }
+    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .back { margin-top: 16px; display: inline-block; background: none; border: 0; padding: 4px 0; color: var(--accent); font-size: 0.88rem; }
+  </style>
 </head>
 <body>
-  <div class="box">
-    <h1>Redirecting to Latest Release&hellip;</h1>
-    <p>If your download does not start automatically, pick your platform below:</p>
-    <div class="links">
+  <main class="box">
+    <div class="head">
+      <img src="../mascot.png" width="40" height="40" alt="Fana Cumik" />
+      <h1>Redirecting to Latest Release&hellip;</h1>
+    </div>
+    <p>If your download does not start automatically, pick a platform below:</p>
+    <nav class="links" aria-label="Latest release downloads">
       <a class="primary" href="https://github.com/MasFana/FanaCumik-App/releases/latest">Open Latest Release Page</a>
       <a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-android-release.apk">Android Release APK</a>
       <a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-android-release.aab">Android Release AAB</a>
       <a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-desktop.jar">Desktop Executable JAR (Java 21+)</a>
       <a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-linux-x64.tar.xz">Desktop Linux x64 Bundle (.tar.xz)</a>
-    </div>
-  </div>
+    </nav>
+    <a class="back" href="../">Back to showcase</a>
+  </main>
 </body>
 </html>
