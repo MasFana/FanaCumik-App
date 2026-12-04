@@ -484,6 +484,7 @@
     }
     .mode-shot:hover { border-color: var(--accent); }
     .mode-shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
+    .mode-shot.is-phone { aspect-ratio: 390 / 844; }
 
     /* Mascot Cut-in + Shortcuts Strip */
     .cutin-card {
@@ -912,7 +913,7 @@
                 <li>Jump-to-page scrubber and 220ms shared title bounds transition</li>
               </ul>
             </div>
-            <button type="button" class="mode-shot" data-shot="web-reader" aria-label="Inspect Web Reader overlay controls">
+            <button type="button" class="mode-shot is-phone" data-shot="web-reader" aria-label="Inspect Web Reader overlay controls">
               <img src="screenshots/web-reader.png" width="390" height="844" loading="lazy" decoding="async" alt="Reader screen with page scrubber and mode switcher" />
             </button>
           </div>
@@ -927,7 +928,7 @@
                 <li>Press M at any time to cycle Webtoon, RTL, and LTR</li>
               </ul>
             </div>
-            <button type="button" class="mode-shot" data-shot="mobile-reader" aria-label="Inspect Mobile Reader">
+            <button type="button" class="mode-shot is-phone" data-shot="mobile-reader" aria-label="Inspect Mobile Reader">
               <img src="screenshots/mobile-reader.png" width="520" height="1125" loading="lazy" decoding="async" alt="Mobile reader view" />
             </button>
           </div>
@@ -944,7 +945,7 @@
                 <li>Offline chapter downloads for reading without a connection</li>
               </ul>
             </div>
-            <button type="button" class="mode-shot" data-shot="mobile-history" aria-label="Inspect Compacted Reading History">
+            <button type="button" class="mode-shot is-phone" data-shot="mobile-history" aria-label="Inspect Compacted Reading History">
               <img src="screenshots/mobile-history.png" width="520" height="1125" loading="lazy" decoding="async" alt="Compacted reading history list" />
             </button>
           </div>

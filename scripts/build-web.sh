@@ -26,7 +26,12 @@ if command -v wasm-opt >/dev/null 2>&1; then
   echo "==> Optimizing wasm bundles with wasm-opt..."
   for f in "$OUT_DIR"/*.wasm; do
     [ -f "$f" ] || continue
-    { wasm-opt -Oz --enable-gc --enable-reference-types --enable-exception-handling --enable-simd -o "$f.opt" "$f" && mv "$f.opt" "$f"; } || rm -f "$f.opt"
+    if wasm-opt -Oz --all-features -o "$f.opt" "$f" 2>/dev/null; then
+      mv "$f.opt" "$f"
+    else
+      rm -f "$f.opt"
+      echo "wasm-opt failed for $(basename "$f"), keeping original" >&2
+    fi
   done
 fi
 
