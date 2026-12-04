@@ -26,11 +26,15 @@ if command -v wasm-opt >/dev/null 2>&1; then
   echo "==> Optimizing wasm bundles with wasm-opt..."
   for f in "$OUT_DIR"/*.wasm; do
     [ -f "$f" ] || continue
-    if wasm-opt -Oz --all-features -o "$f.opt" "$f" 2>/dev/null; then
+    # --all-features also turns on experimental proposals (compact imports, custom descriptors)
+    # that no shipping engine accepts; the node compile below keeps a future feature from shipping.
+    if wasm-opt -Oz --all-features --disable-compact-imports --disable-custom-descriptors \
+         -o "$f.opt" "$f" 2>/dev/null &&
+       node -e 'WebAssembly.compile(require("fs").readFileSync(process.argv[1])).then(() => 0, e => { console.error(e.message); process.exit(1) })' "$f.opt"; then
       mv "$f.opt" "$f"
     else
       rm -f "$f.opt"
-      echo "wasm-opt failed for $(basename "$f"), keeping original" >&2
+      echo "wasm-opt output rejected for $(basename "$f"), keeping original" >&2
     fi
   done
 fi
