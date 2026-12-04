@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  build-linux-android:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -77,12 +77,85 @@ jobs:
           fi
           ls -l androidApp/release.keystore androidApp/keystore.properties
 
+      - name: Download appimagetool
+        run: |
+          curl -fsSL -o /tmp/appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool
+
       - name: Build stripped release packages
+        env:
+          RELEASE_VERSION: ${{ github.event.inputs.tag || github.ref_name }}
+          APPIMAGETOOL_BIN: /tmp/appimagetool
+          REQUIRE_APPIMAGE: "1"
         run: ./scripts/release.sh
 
-      - name: Prepare Release Notes
+      - name: Upload Linux & Android artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-android
+          path: |
+            dist/release/*
+            !dist/release/SHA256SUMS.txt
+          if-no-files-found: error
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache Kotlin Toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/JetBrains/Kotlin
+            ~/AppData/Local/JetBrains/Kotlin
+          key: kotlin-toolchain-${{ runner.os }}-${{ hashFiles('kotlin.bat', 'libs.versions.toml', '**/module.yaml') }}
+          restore-keys: kotlin-toolchain-${{ runner.os }}-
+
+      - name: Build Windows portable release
+        shell: pwsh
         env:
-          TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
+          RELEASE_VERSION: ${{ github.event.inputs.tag || github.ref_name }}
+        run: pwsh -File scripts/release-windows.ps1
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/release/fana-cumik-windows-x64.exe
+          if-no-files-found: error
+
+  publish:
+    needs: [build-linux-android, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist/release
+          merge-multiple: true
+
+      - name: Generate unified SHA256SUMS.txt
+        run: |
+          cd dist/release
+          sha256sum fana-cumik-* > SHA256SUMS.txt
+          ls -lh
+          cat SHA256SUMS.txt
+
+      - name: Prepare Release Notes
         run: |
           cat > release-notes.md <<'EOF'
           ## Fana Cumik Release
@@ -93,7 +166,9 @@ jobs:
           - **Android APK (API 24+):** [`fana-cumik-android-release.apk`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-android-release.apk)
           - **Android App Bundle:** [`fana-cumik-android-release.aab`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-android-release.aab)
           - **Desktop JAR (Java 21+):** [`fana-cumik-desktop.jar`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-desktop.jar)
+          - **Desktop Linux x64 AppImage:** [`fana-cumik-linux-x64.AppImage`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-linux-x64.AppImage)
           - **Desktop Linux x64 Bundle:** [`fana-cumik-linux-x64.tar.xz`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-linux-x64.tar.xz)
+          - **Desktop Windows x64 Portable:** [`fana-cumik-windows-x64.exe`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-windows-x64.exe)
 
           ### Screenshot Demo
           | Desktop Browse | Desktop Webtoon Reader |
@@ -118,5 +193,7 @@ jobs:
             dist/release/fana-cumik-android-release.apk
             dist/release/fana-cumik-android-release.aab
             dist/release/fana-cumik-desktop.jar
+            dist/release/fana-cumik-linux-x64.AppImage
             dist/release/fana-cumik-linux-x64.tar.xz
+            dist/release/fana-cumik-windows-x64.exe
             dist/release/SHA256SUMS.txt

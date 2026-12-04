@@ -17,9 +17,6 @@
 -keepclassmembers class * extends kotlinx.serialization.internal.GeneratedSerializer {
     *;
 }
--keepclassmembers class * {
-    *** Companion;
-}
 -keepclasseswithmembers class * {
     kotlinx.serialization.KSerializer serializer(...);
 }

@@ -1,5 +1,7 @@
 package com.masfana.fanacumik
 
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.execSQL
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicLong
@@ -162,6 +164,201 @@ class ReadingHistoryTest {
             assertEquals(3, saved.pageIndex)
             assertEquals(0.55f, saved.offsetFraction, 0.001f)
             assertFalse(saved.completed)
+        } finally {
+            store.close()
+            tempDir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `sqlite v2 database upgrades to v4 preserving history and pruning dangling manifests on delete`() = runBlocking<Unit> {
+        val tempDir = Files.createTempDirectory("fana-history-v2-upgrade")
+        val dbPath = tempDir.resolve("history.db").toString()
+        val driver = BundledSQLiteDriver()
+        val v2Conn = driver.open(dbPath)
+        try {
+            v2Conn.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS reading_history (
+                    source_id TEXT NOT NULL,
+                    manga_id TEXT NOT NULL,
+                    chapter_id TEXT NOT NULL,
+                    manga_title TEXT NOT NULL,
+                    chapter_title TEXT NOT NULL,
+                    page_index INTEGER NOT NULL,
+                    page_count INTEGER NOT NULL,
+                    offset_fraction REAL NOT NULL,
+                    completed INTEGER NOT NULL,
+                    updated_at_ms INTEGER NOT NULL,
+                    cover_url TEXT NOT NULL DEFAULT '',
+                    PRIMARY KEY (source_id, manga_id, chapter_id)
+                )
+                """.trimIndent(),
+            )
+            v2Conn.execSQL(
+                """
+                INSERT INTO reading_history (
+                    source_id, manga_id, chapter_id, manga_title, chapter_title,
+                    page_index, page_count, offset_fraction, completed, updated_at_ms, cover_url
+                ) VALUES (
+                    'src1', 'm_v2', 'ch_v2', 'Legacy Title', 'Legacy Ch 1',
+                    3, 12, 0.45, 0, 5000, 'https://img.example/legacy.png'
+                )
+                """.trimIndent(),
+            )
+            v2Conn.execSQL("PRAGMA user_version = 2")
+        } finally {
+            v2Conn.close()
+        }
+
+        val store1 = ReadingHistory(dbPath)
+        try {
+            val rows = store1.listRecent()
+            assertEquals(1, rows.size)
+            val row = rows.single()
+            assertEquals("src1", row.sourceId)
+            assertEquals("m_v2", row.mangaId)
+            assertEquals("ch_v2", row.chapterId)
+            assertEquals("Legacy Title", row.mangaTitle)
+            assertEquals("Legacy Ch 1", row.chapterTitle)
+            assertEquals(3, row.pageIndex)
+            assertEquals(12, row.pageCount)
+            assertEquals(0.45f, row.offsetFraction, 0.001f)
+            assertEquals("https://img.example/legacy.png", row.coverUrl)
+
+            store1.upsertMangaManifest(
+                MangaManifestRecord(
+                    sourceId = "src1",
+                    mangaId = "m_v2",
+                    title = "Legacy Title",
+                    coverUrl = "https://img.example/legacy.png",
+                    description = "Upgraded description",
+                    authors = listOf("Author V2"),
+                    status = "ongoing",
+                    genres = listOf("Action", "Drama"),
+                    updatedAtMs = 6_000L,
+                ),
+            )
+            store1.syncChapterPages(
+                sourceId = "src1",
+                mangaId = "m_v2",
+                chapterId = "ch_v2",
+                chapterTitle = "Legacy Ch 1",
+                chapterNumber = 1.0,
+                pageUrls = listOf("https://img.example/p0.png", "https://img.example/p1.png"),
+                updatedAtMs = 6_000L,
+            )
+            val manifest = store1.getMangaManifest("src1", "m_v2")
+            assertNotNull(manifest)
+            assertEquals(listOf("Author V2"), manifest.authors)
+            assertEquals("ongoing", manifest.status)
+            assertEquals(listOf("Action", "Drama"), manifest.genres)
+        } finally {
+            store1.close()
+        }
+
+        val inspectConn = driver.open(dbPath)
+        try {
+            val userVersion = inspectConn.prepare("PRAGMA user_version").use { stmt ->
+                if (stmt.step()) stmt.getInt(0) else -1
+            }
+            assertEquals(4, userVersion)
+            val tables = buildSet {
+                inspectConn.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").use { stmt ->
+                    while (stmt.step()) {
+                        add(stmt.getText(0))
+                    }
+                }
+            }
+            assertTrue("manga_manifest" in tables)
+            assertTrue("chapter_manifest" in tables)
+            assertTrue("cached_image_index" in tables)
+        } finally {
+            inspectConn.close()
+        }
+
+        val store2 = ReadingHistory(dbPath)
+        try {
+            assertEquals(1, store2.listAllMangaManifests().size)
+            assertEquals(1, store2.listAllChapterManifests().size)
+            store2.deleteManga("src1", "m_v2")
+            assertTrue(store2.listAllMangaManifests().isEmpty())
+            assertTrue(store2.listAllChapterManifests().isEmpty())
+        } finally {
+            store2.close()
+            tempDir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `bulk mark read preserves partial progress and mark unread keeps in-progress rows`() = runBlocking<Unit> {
+        val tempDir = Files.createTempDirectory("fana-history-bulk-test")
+        val dbPath = tempDir.resolve("history.db").toString()
+        val store = ReadingHistory(dbPath)
+        try {
+            store.upsertCheckpoint(
+                HistoryCheckpoint(
+                    sourceId = "mangadex",
+                    mangaId = "m1",
+                    chapterId = "ch_partial",
+                    mangaTitle = "Title One",
+                    chapterTitle = "Ch. 3",
+                    pageIndex = 3,
+                    pageCount = 10,
+                    offsetFraction = 0.30f,
+                    completed = false,
+                    updatedAtMs = 5000L,
+                ),
+            )
+            store.upsertCheckpoint(
+                HistoryCheckpoint(
+                    sourceId = "mangadex",
+                    mangaId = "m1",
+                    chapterId = "ch_progress",
+                    mangaTitle = "Title One",
+                    chapterTitle = "Ch. 4",
+                    pageIndex = 2,
+                    pageCount = 12,
+                    offsetFraction = 0.10f,
+                    completed = false,
+                    updatedAtMs = 3000L,
+                ),
+            )
+
+            val revisionBeforeRead = store.revision.value
+            store.markChaptersRead(
+                sourceId = "mangadex",
+                mangaId = "m1",
+                mangaTitle = "Title One",
+                coverUrl = "https://cdn.example/cover.jpg",
+                chapters = listOf(
+                    Chapter(id = "ch_partial", title = "Ch. 3", number = 3.0, date = "2026-01-01", ago = "1y"),
+                    Chapter(id = "ch_new", title = "Ch. 1", number = 1.0, date = "2026-01-02", ago = "1y"),
+                ),
+            )
+
+            val afterRead = store.entriesForManga("mangadex", "m1")
+            val partial = assertNotNull(afterRead["ch_partial"])
+            assertTrue(partial.completed)
+            assertEquals(3, partial.pageIndex)
+            assertEquals(10, partial.pageCount)
+            assertEquals(5000L, partial.updatedAtMs)
+            val fresh = assertNotNull(afterRead["ch_new"])
+            assertTrue(fresh.completed)
+            assertEquals(0, fresh.pageIndex)
+            assertEquals(1, fresh.pageCount)
+            assertEquals(0L, fresh.updatedAtMs)
+            assertEquals(revisionBeforeRead + 1L, store.revision.value)
+
+            val revisionBeforeUnread = store.revision.value
+            store.markChaptersUnread("mangadex", "m1", listOf("ch_partial", "ch_new", "ch_progress"))
+
+            val afterUnread = store.entriesForManga("mangadex", "m1")
+            assertNull(afterUnread["ch_partial"])
+            assertNull(afterUnread["ch_new"])
+            val progress = assertNotNull(afterUnread["ch_progress"])
+            assertFalse(progress.completed)
+            assertEquals(revisionBeforeUnread + 1L, store.revision.value)
         } finally {
             store.close()
             tempDir.toFile().deleteRecursively()

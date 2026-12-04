@@ -17,9 +17,15 @@ import io.ktor.http.encodeURLParameter
 import kotlinx.browser.document
 import kotlinx.browser.window
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import org.w3c.dom.events.Event
+import kotlin.js.ExperimentalWasmJsInterop
+import kotlin.js.js
+
+/** Canonical deployed origin; its `/api` and `/img` Pages Functions are CORS-open. */
+private const val DEPLOYED_PROXY_ORIGIN = "https://app.fmo.qzz.io"
 
 private class WebAppPlatform : AppPlatform {
     override val isAndroid: Boolean = false
@@ -27,7 +33,8 @@ private class WebAppPlatform : AppPlatform {
     override val cacheDirPath: String = "fana-cumik-cache"
     override val defaultFullscreen: Boolean = false
     override val defaultKeepScreenOn: Boolean = false
-
+    override val memoryCacheMaxBytes: Long = 36L * 1024L * 1024L
+    override val supportsCustomDns: Boolean = false
     override fun ensureDirectories() = Unit
 
     override fun createHttpClient(): HttpClient = HttpClient(Js) {
@@ -38,7 +45,8 @@ private class WebAppPlatform : AppPlatform {
         }
     }
 
-    override fun observeUnmeteredNetwork(): Flow<Boolean> = flowOf(true)
+    override fun observeUnmeteredNetwork(): Flow<Boolean> =
+        flowOf(runCatching { isUnmeteredConnectionJs() }.getOrDefault(true))
 
     // Browser storage is not a filesystem for Coil; images stay in the memory cache only.
     override fun createDiskCache(name: String, maxSizeBytes: Long): DiskCache? = null
@@ -47,21 +55,66 @@ private class WebAppPlatform : AppPlatform {
 
     override fun createSettingsStore(scope: CoroutineScope): SettingsStore = LocalStorageSettingsStore()
 
-    override val apiOrigin: Url = Url("${window.location.origin}/api/")
+    // A plain static dev server (`./kotlin run -m webApp`) serves no /api or /img proxy, and the
+    // upstream API sends no CORS headers, so local runs borrow the deployed CORS-open proxy instead
+    // of failing every request with a bare 404.
+    // shortcut: local dev depends on the deployed proxy; drop it once a local wrangler proxy is wired.
+    private val proxyOrigin: String = runCatching {
+        val origin = window.location.origin
+        val isLocalDev = origin.startsWith("http://localhost") ||
+            origin.startsWith("http://127.0.0.1") ||
+            origin.startsWith("http://[::1]") ||
+            origin.startsWith("file:")
+        if (isLocalDev) DEPLOYED_PROXY_ORIGIN else origin
+    }.getOrDefault(DEPLOYED_PROXY_ORIGIN)
+
+    override val apiOrigin: Url = Url("$proxyOrigin/api/")
 
     override fun imageProxyUrl(url: String): String =
-        "${window.location.origin}/img?u=${url.encodeURLParameter()}"
+        "$proxyOrigin/img?u=${url.encodeURLParameter()}"
 }
+
+@OptIn(ExperimentalWasmJsInterop::class)
+private fun isUnmeteredConnectionJs(): Boolean = js(
+    "typeof navigator === 'undefined' || !navigator.connection || (navigator.connection.saveData !== true && navigator.connection.effectiveType !== '2g' && navigator.connection.effectiveType !== 'slow-2g')",
+)
+
+@OptIn(ExperimentalWasmJsInterop::class)
+private fun isDocumentHiddenJs(): Boolean = js(
+    "typeof document !== 'undefined' && document.visibilityState === 'hidden'",
+)
 
 private object WebServicesHolder {
     private var instance: AppServices? = null
+    private var lifecycleRegistered = false
 
     fun get(context: PlatformContext): AppServices {
         instance?.let { return it }
         return AppServices(
             platform = WebAppPlatform(),
             platformContext = context,
-        ).also { instance = it }
+        ).also { services ->
+            instance = services
+            registerLifecycleFlush(services)
+        }
+    }
+
+    private fun registerLifecycleFlush(services: AppServices) {
+        if (lifecycleRegistered) return
+        lifecycleRegistered = true
+        val history = services.history as? ReadingHistory
+        window.addEventListener("pagehide") {
+            history?.flushSync()
+            if (services.shouldClearCacheOnClose()) {
+                services.imageLoader.memoryCache?.clear()
+                services.scope.launch { services.clearAutoCaches() }
+            }
+        }
+        document.addEventListener("visibilitychange") {
+            if (runCatching { isDocumentHiddenJs() }.getOrDefault(false)) {
+                history?.flushSync()
+            }
+        }
     }
 }
 

@@ -16,6 +16,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
@@ -24,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -50,6 +52,8 @@ import coil3.compose.LocalPlatformContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.masfana.fanacumik.resources.Res
 import com.masfana.fanacumik.resources.fana_mascot
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.reload.DevelopmentEntryPoint
 import org.jetbrains.compose.resources.painterResource
@@ -122,6 +126,7 @@ private fun AppRoute.depth(): Int = when (this) {
     AppRoute.History -> 1
     is AppRoute.Browse -> 1
     is AppRoute.Details -> 2
+    AppRoute.CacheManager -> 2
     is AppRoute.Reader -> 3
 }
 
@@ -135,27 +140,18 @@ fun App() {
     val vm: MangaAppViewModel = viewModel { MangaAppViewModel(services, platformContext) }
 
     val backStack by vm.backStack.collectAsState()
-    val browseState by vm.browse.collectAsState()
-    val detailsState by vm.details.collectAsState()
-    val historyState by vm.history.collectAsState()
-    val readerState by vm.reader.collectAsState()
     val settings by vm.settings.collectAsState()
-    val settingsSheet by vm.settingsSheet.collectAsState()
 
     val currentRoute = backStack.lastOrNull() ?: AppRoute.Sources
 
-    PlatformBackHandler(
-        enabled = backStack.size > 1 ||
-            settingsSheet.open ||
-            (currentRoute is AppRoute.Browse && browseState.searchExpanded) ||
-            (currentRoute == AppRoute.History && historyState.searchExpanded),
-        onBack = vm::navigateBack,
+    BackHandlerHost(
+        vm = vm,
+        backStackSize = backStack.size,
+        currentRoute = currentRoute,
     )
 
     val browseGridState = rememberLazyGridState()
     val historyListState = rememberLazyListState()
-    val detailsListStates = remember { mutableMapOf<MangaKey, androidx.compose.foundation.lazy.LazyListState>() }
-
     FanaCumikTheme {
         SharedTransitionLayout {
             AnimatedContent(
@@ -166,6 +162,7 @@ fun App() {
                         is AppRoute.Browse -> "browse:${route.sourceId}"
                         AppRoute.History -> "history"
                         is AppRoute.Details -> "details:${route.mangaKey.sourceId}:${route.mangaKey.mangaId}"
+                        AppRoute.CacheManager -> "cache_manager"
                         is AppRoute.Reader -> "reader:${route.mangaKey.sourceId}:${route.mangaKey.mangaId}"
                     }
                 },
@@ -191,6 +188,7 @@ fun App() {
             ) { route ->
                 when (route) {
                     AppRoute.Sources -> {
+                        val browseState by vm.browse.collectAsState()
                         SourcesScreen(
                             state = browseState,
                             imageLoader = services.imageLoader,
@@ -198,11 +196,13 @@ fun App() {
                             onSelectSource = vm::openSource,
                             onRetrySources = { vm.loadSources(forceRefresh = true) },
                             onContinueReading = vm::continueFromBrowse,
+                            onOpenContinueDetails = vm::openContinueDetails,
                             onOpenHistory = vm::openHistoryScreen,
                             onOpenSettings = { vm.openSettingsSheet(fromReader = false) },
                         )
                     }
                     is AppRoute.Browse -> {
+                        val browseState by vm.browse.collectAsState()
                         BrowseScreen(
                             sourceId = route.sourceId,
                             state = browseState,
@@ -221,9 +221,13 @@ fun App() {
                         )
                     }
                     AppRoute.History -> {
+                        val historyState by vm.history.collectAsState()
+                        val sources by remember(vm) {
+                            vm.browse.map { it.sources }.distinctUntilChanged()
+                        }.collectAsState(initial = vm.browse.value.sources)
                         HistoryScreen(
                             state = historyState,
-                            sources = browseState.sources,
+                            sources = sources,
                             listState = historyListState,
                             imageLoader = services.imageLoader,
                             reduceMotion = settings.reduceMotion,
@@ -232,14 +236,23 @@ fun App() {
                             onSearchChange = vm::onHistorySearchQueryChanged,
                             onLoadMore = { vm.loadHistory(refresh = false) },
                             onRetry = { vm.loadHistory(refresh = true) },
-                            onOpenEntry = vm::openFromHistory,
+                            onRefresh = { vm.loadHistory(refresh = true) },
+                            onOpenEntry = vm::openDetailsFromHistory,
+                            onResumeEntry = vm::openFromHistory,
                             onClearHistory = vm::clearHistory,
                             onDeleteEntry = vm::deleteHistoryEntry,
                         )
                     }
                     is AppRoute.Details -> {
-                        val listState = detailsListStates.getOrPut(route.mangaKey) {
-                            androidx.compose.foundation.lazy.LazyListState()
+                        val detailsState by vm.details.collectAsState()
+                        val localDownloadsState = vm.localDownloads.collectAsState()
+                        val localCompletedState = vm.localCompletedDownloads.collectAsState()
+                        val listState = rememberSaveable(
+                            route.mangaKey.sourceId,
+                            route.mangaKey.mangaId,
+                            saver = LazyListState.Saver,
+                        ) {
+                            LazyListState()
                         }
                         val lastOpenedChapter = detailsState.latestForManga?.chapterId
                         DetailsScreen(
@@ -260,15 +273,55 @@ fun App() {
                                 val isReread = detailsState.historyByChapterId[ch.id]?.completed == true
                                 vm.openChapterFromDetails(ch, isReread = isReread)
                             },
+                            onSetChaptersRead = vm::setChaptersRead,
+                            localProgressFor = { id ->
+                                localDownloadsState.value[ChapterDownloadKey(route.mangaKey, id)]
+                                    ?: localCompletedState.value[route.mangaKey]?.get(id)
+                            },
+                            onCacheChapterLocal = vm::cacheChapterLocal,
+                            onCancelChapterLocal = vm::cancelChapterLocal,
+                            onDeleteChapterLocal = vm::deleteChapterLocal,
+                            onCacheSeriesLocal = vm::cacheSeriesLocal,
+                            onCancelSeriesLocal = vm::cancelSeriesLocal,
+                            onDeleteSeriesLocal = vm::deleteSeriesLocal,
+                        )
+                    }
+                    AppRoute.CacheManager -> {
+                        val cacheState by vm.cacheManagerState.collectAsState()
+                        val sources by remember(vm) {
+                            vm.browse.map { it.sources }.distinctUntilChanged()
+                        }.collectAsState(initial = vm.browse.value.sources)
+                        CacheManagerScreen(
+                            state = cacheState,
+                            sources = sources,
+                            imageLoader = services.imageLoader,
+                            reduceMotion = settings.reduceMotion,
+                            onBack = vm::navigateBack,
+                            onRefresh = vm::refreshCacheManager,
+                            onCleanDangling = vm::cleanDanglingCache,
+                            onSyncSeries = { series -> vm.syncSeriesInCacheManager(series.sourceId, series.mangaId) },
+                            onOpenCachedChapter = vm::openCachedChapterOffline,
+                            onDeleteSeries = { series -> vm.deleteCachedSeries(series.sourceId, series.mangaId) },
+                            onDeleteChapter = { series, ch -> vm.deleteCachedChapter(series.sourceId, series.mangaId, ch.chapterId) },
+                            onDeleteImage = { series, ch, img -> vm.deleteCachedImage(series.sourceId, series.mangaId, ch.chapterId, img) },
+                            onDeleteOtherCategory = vm::deleteOtherCacheCategory,
+                            onDeleteOtherEntry = vm::deleteOtherCacheEntry,
+                            onClearAutoCaches = vm::clearAutoCachesFromManager,
+                            onClearLocalChapters = vm::clearAllLocalChaptersFromManager,
+                            onClearAllCaches = vm::clearAllCachesFromManager,
                         )
                     }
                     is AppRoute.Reader -> {
+                        val readerState by vm.reader.collectAsState()
+                        val settingsOpen by remember(vm) {
+                            vm.settingsSheet.map { it.open }.distinctUntilChanged()
+                        }.collectAsState(initial = vm.settingsSheet.value.open)
                         ReaderScreen(
                             state = readerState,
                             settings = settings,
                             isAndroid = services.platform.isAndroid,
                             imageController = vm.imageController,
-                            settingsOpen = settingsSheet.open,
+                            settingsOpen = settingsOpen,
                             sharedTransitionScope = this@SharedTransitionLayout,
                             animatedVisibilityScope = this@AnimatedContent,
                             onBack = vm::navigateBack,
@@ -303,38 +356,105 @@ fun App() {
             }
         }
 
-        SettingsSheet(
-            sheetState = settingsSheet,
+        SettingsSheetHost(
+            vm = vm,
             settings = settings,
-            readerMode = readerState.mode,
             isAndroid = services.platform.isAndroid,
-            onDismiss = vm::closeSettingsSheet,
-            onAutoNextChange = vm::setAutoNext,
-            onPrefetchChange = vm::setPrefetch,
-            onAutoScrollSecondsChange = vm::setAutoScrollSeconds,
-            onAutoHideChange = vm::setAutoHideControls,
-            onReduceMotionChange = vm::setReduceMotion,
-            onKeepScreenOnChange = vm::setKeepScreenOn,
-            onFullscreenChange = vm::setFullscreen,
-            onReaderModeChange = vm::setReaderMode,
-            onCacheEnabledChange = vm::setCacheEnabled,
-            onMaxCacheSizeMbChange = vm::setMaxCacheSizeMb,
-            onClearCaches = vm::clearCaches,
+            supportsCustomDns = services.platform.supportsCustomDns,
         )
         LaunchSplashOverlay(reduceMotion = settings.reduceMotion)
     }
 }
 
 @Composable
+private fun BackHandlerHost(
+    vm: MangaAppViewModel,
+    backStackSize: Int,
+    currentRoute: AppRoute,
+) {
+    val settingsOpen by remember(vm) {
+        vm.settingsSheet.map { it.open }.distinctUntilChanged()
+    }.collectAsState(initial = vm.settingsSheet.value.open)
+    val browseSearchExpanded = if (currentRoute is AppRoute.Browse) {
+        val expanded by remember(vm) {
+            vm.browse.map { it.searchExpanded }.distinctUntilChanged()
+        }.collectAsState(initial = vm.browse.value.searchExpanded)
+        expanded
+    } else {
+        false
+    }
+    val historySearchExpanded = if (currentRoute == AppRoute.History) {
+        val expanded by remember(vm) {
+            vm.history.map { it.searchExpanded }.distinctUntilChanged()
+        }.collectAsState(initial = vm.history.value.searchExpanded)
+        expanded
+    } else {
+        false
+    }
+    PlatformBackHandler(
+        enabled = backStackSize > 1 ||
+            settingsOpen ||
+            browseSearchExpanded ||
+            historySearchExpanded,
+        onBack = vm::navigateBack,
+    )
+}
+
+@Composable
+private fun SettingsSheetHost(
+    vm: MangaAppViewModel,
+    settings: ReaderSettings,
+    isAndroid: Boolean,
+    supportsCustomDns: Boolean,
+) {
+    val settingsSheet by vm.settingsSheet.collectAsState()
+    if (!settingsSheet.open) return
+    val readerMode by remember(vm) {
+        vm.reader.map { it.mode }.distinctUntilChanged()
+    }.collectAsState(initial = vm.reader.value.mode)
+    SettingsSheet(
+        sheetState = settingsSheet,
+        settings = settings,
+        readerMode = readerMode,
+        isAndroid = isAndroid,
+        supportsCustomDns = supportsCustomDns,
+        onDismiss = vm::closeSettingsSheet,
+        onAutoNextChange = vm::setAutoNext,
+        onPrefetchChange = vm::setPrefetch,
+        onAutoScrollSecondsChange = vm::setAutoScrollSeconds,
+        onAutoHideChange = vm::setAutoHideControls,
+        onReduceMotionChange = vm::setReduceMotion,
+        onKeepScreenOnChange = vm::setKeepScreenOn,
+        onFullscreenChange = vm::setFullscreen,
+        onReaderModeChange = vm::setReaderMode,
+        onImageScaleTypeChange = vm::setImageScaleType,
+        onCacheEnabledChange = vm::setCacheEnabled,
+        onCacheOnUnmeteredOnlyChange = vm::setCacheOnUnmeteredOnly,
+        onClearCacheOnCloseChange = vm::setClearCacheOnClose,
+        onMaxCacheSizeMbChange = vm::setMaxCacheSizeMb,
+        onDnsEnabledChange = vm::setDnsEnabled,
+        onDnsProviderChange = vm::setDnsProvider,
+        onDnsCustomEndpointsChange = vm::setDnsCustomEndpoints,
+        onOpenCacheManager = vm::openCacheManager,
+        onClearCaches = vm::clearCaches,
+    )
+}
+
+@Composable
 private fun LaunchSplashOverlay(reduceMotion: Boolean) {
     if (LocalInspectionMode.current) return
+    var splashVisible by remember { mutableStateOf(!reduceMotion) }
     var visible by remember { mutableStateOf(!reduceMotion) }
+    if (!splashVisible) return
     LaunchedEffect(reduceMotion) {
         if (reduceMotion) {
             visible = false
+            splashVisible = false
         } else {
             delay(450L)
             visible = false
+            delay(250L)
+            splashVisible = false
         }
     }
     AnimatedVisibility(

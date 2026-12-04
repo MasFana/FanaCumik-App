@@ -13,6 +13,7 @@
             android:theme="@style/Theme.FanaCumik">
         <activity
                 android:exported="true"
+                android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
                 android:name=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

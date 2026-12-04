@@ -16,6 +16,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -46,6 +47,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -54,6 +56,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -74,6 +77,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -93,6 +98,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -128,6 +134,7 @@ import coil3.compose.LocalPlatformContext
 import coil3.compose.asPainter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -173,8 +180,9 @@ internal fun ReaderScreen(
     onRetryWebtoonSegment: (chapterId: String) -> Unit,
 ) {
     val mangaKey = state.mangaKey ?: return
+    val latestStateState = rememberUpdatedState(state)
     val currentChapter = state.currentChapter
-    val pageStates by imageController.pageStates.collectAsState()
+    val pageStatesState = imageController.pageStates.collectAsState()
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -241,7 +249,7 @@ internal fun ReaderScreen(
                                 true
                             }
                             settingsOpen -> false
-                            !state.chromeVisible -> {
+                            !latestStateState.value.chromeVisible -> {
                                 onChromeVisibleChange(true)
                                 true
                             }
@@ -252,7 +260,7 @@ internal fun ReaderScreen(
                         }
                     }
                     Key.Tab -> {
-                        if (!state.chromeVisible && !showJumpDialog && !settingsOpen && !state.showChaptersOverlay) {
+                        if (!latestStateState.value.chromeVisible && !showJumpDialog && !settingsOpen && !state.showChaptersOverlay) {
                             onChromeVisibleChange(true)
                             true
                         } else {
@@ -273,7 +281,7 @@ internal fun ReaderScreen(
 
         val effectiveChaptersOpen = if (wideDockCapable) dockOpen else state.showChaptersOverlay
         val modalOpen = showJumpDialog || settingsOpen || (!wideDockCapable && state.showChaptersOverlay)
-        val suspendAutoHide = modalOpen || controlHasFocus || state.zoomActive || state.manifestError != null
+        val suspendAutoHideBase = modalOpen || controlHasFocus || state.manifestError != null
 
         Row(modifier = Modifier.fillMaxSize()) {
             // Stable reader viewport container (chrome overlays inside, never resizing art viewport)
@@ -324,16 +332,23 @@ internal fun ReaderScreen(
                     }
                     state.mode == ReaderMode.WEBTOON -> {
                         WebtoonReaderViewport(
-                            state = state,
+                            chapter = currentChapter,
+                            mangaKey = mangaKey,
+                            currentChapterIndex = state.currentChapterIndex,
+                            pages = state.pages,
+                            webtoonSegments = state.webtoonSegments,
+                            chaptersCount = state.chapters.size,
+                            restoreGeneration = state.restoreGeneration,
+                            restoreTarget = state.restoreTarget,
+                            stateState = latestStateState,
+                            imageController = imageController,
                             settings = settings,
                             targetSize = committedTargetSize,
                             viewportHeightPx = rawHeightPx,
-                            pageStates = pageStates,
-                            suspendAutoHide = suspendAutoHide,
+                            pageStatesState = pageStatesState,
+                            suspendAutoHideBase = suspendAutoHideBase,
                             chromeTracker = chromeTracker,
-                            onUpdateImagePlan = onUpdateImagePlan,
                             onRetryPageSlot = onRetryPageSlot,
-                            onVisiblePositionChanged = onVisiblePositionChanged,
                             onForwardEndReached = onForwardEndReached,
                             onBacktrackedFromEnd = onBacktrackedFromEnd,
                             onRestoreCompleted = onRestoreCompleted,
@@ -341,8 +356,6 @@ internal fun ReaderScreen(
                             onToggleChrome = onToggleChrome,
                             onAutoScrollPlayingChange = onAutoScrollPlayingChange,
                             onZoomChange = onZoomChange,
-                            onNextChapterManual = onNextChapter,
-                            onRetryAutoNext = onRetryAutoNext,
                             onUpdateWebtoonImagePlan = onUpdateWebtoonImagePlan,
                             onWebtoonActivePositionChanged = onWebtoonActivePositionChanged,
                             onLoadNextWebtoonSegment = onLoadNextWebtoonSegment,
@@ -351,11 +364,16 @@ internal fun ReaderScreen(
                     }
                     else -> {
                         PagedReaderViewport(
-                            state = state,
+                            chapter = currentChapter,
+                            pages = state.pages,
+                            mode = state.mode,
+                            restoreGeneration = state.restoreGeneration,
+                            restoreTarget = state.restoreTarget,
+                            stateState = latestStateState,
                             settings = settings,
                             targetSize = committedTargetSize,
-                            pageStates = pageStates,
-                            suspendAutoHide = suspendAutoHide,
+                            pageStatesState = pageStatesState,
+                            suspendAutoHideBase = suspendAutoHideBase,
                             chromeTracker = chromeTracker,
                             onUpdateImagePlan = onUpdateImagePlan,
                             onRetryPageSlot = onRetryPageSlot,
@@ -374,33 +392,15 @@ internal fun ReaderScreen(
                 }
 
                 // Thin reading progress bar along bottom edge
-                if (state.pages.isNotEmpty()) {
-                    val targetFraction = ((state.currentPageIndex + 1).toFloat() / state.pages.size.toFloat()).coerceIn(0f, 1f)
-                    val progressFraction by animateFloatAsState(
-                        targetValue = targetFraction,
-                        animationSpec = if (settings.reduceMotion) tween(0) else tween(150),
-                        label = "reader_progress",
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth()
-                            .height(2.5.dp)
-                            .background(Color.White.copy(alpha = 0.12f)),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(progressFraction)
-                                .background(MaterialTheme.colorScheme.primary),
-                        )
-                    }
-                }
+                ReaderProgressBar(
+                    stateState = latestStateState,
+                    reduceMotion = settings.reduceMotion,
+                    modifier = Modifier.align(Alignment.BottomStart),
+                )
 
                 // Overlaid reader chrome (top bar slides up, bottom bar slides down; removed from tree/hit-test when hidden)
                 ReaderChromeOverlay(
-                    visible = state.chromeVisible,
-                    state = state,
+                    stateState = latestStateState,
                     mangaKey = mangaKey,
                     currentChapter = currentChapter,
                     sharedTransitionScope = sharedTransitionScope,
@@ -412,23 +412,24 @@ internal fun ReaderScreen(
                         if (wideDockCapable) {
                             dockOpen = !dockOpen
                         } else {
-                            onChaptersOverlayChange(!state.showChaptersOverlay)
+                            onChaptersOverlayChange(!latestStateState.value.showChaptersOverlay)
                         }
                     },
                     onPreviousChapter = onPreviousChapter,
                     onNextChapter = onNextChapter,
                     onToggleAutoScroll = {
-                        val currentUrl = state.pages.getOrNull(state.currentPageIndex)
-                        val ready = currentUrl != null && pageStates[
+                        val cur = latestStateState.value
+                        val currentUrl = cur.pages.getOrNull(cur.currentPageIndex)
+                        val ready = currentUrl != null && pageStatesState.value[
                             ReaderImageKey(currentUrl, committedTargetSize.width, committedTargetSize.height),
                         ] is PageImageState.Ready
-                        if (state.autoScrollPlaying) {
+                        if (cur.autoScrollPlaying) {
                             onAutoScrollPlayingChange(false)
                         } else if (ready) {
                             onAutoScrollPlayingChange(true)
                         }
                     },
-                    onToggleZoom = { onZoomChange(!state.zoomActive) },
+                    onToggleZoom = { onZoomChange(!latestStateState.value.zoomActive) },
                     onCycleMode = onCycleReaderMode,
                     onToggleFullscreen = onToggleFullscreenShortcut,
                     onJumpToPage = onJumpToPage,
@@ -488,11 +489,16 @@ internal fun ReaderScreen(
 
 @Composable
 private fun PagedReaderViewport(
-    state: ReaderUiState,
+    chapter: Chapter?,
+    pages: List<String>,
+    mode: ReaderMode,
+    restoreGeneration: Long,
+    restoreTarget: RestoreTarget?,
+    stateState: State<ReaderUiState>,
     settings: ReaderSettings,
     targetSize: ImageTargetSize,
-    pageStates: Map<ReaderImageKey, PageImageState>,
-    suspendAutoHide: Boolean,
+    pageStatesState: State<Map<ReaderImageKey, PageImageState>>,
+    suspendAutoHideBase: Boolean,
     chromeTracker: ChromeVisibilityTracker,
     onUpdateImagePlan: (List<Int>, Float, ImageTargetSize) -> Unit,
     onRetryPageSlot: (ReaderPageSlot) -> Unit,
@@ -507,38 +513,43 @@ private fun PagedReaderViewport(
     onNextChapterManual: () -> Unit,
     onRetryAutoNext: () -> Unit,
 ) {
-    val chapter = state.currentChapter ?: return
-    val pages = state.pages
+    val chapter = chapter ?: return
     val pagerState = rememberPagerState(
-        initialPage = state.currentPageIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0)),
+        initialPage = stateState.value.currentPageIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0)),
         pageCount = { pages.size },
     )
     val scope = rememberCoroutineScope()
     val platformContext = LocalPlatformContext.current
     val density = LocalDensity.current
     val threshold24DpPx = with(density) { 24.dp.toPx() }
-    val latestPageStates by rememberUpdatedState(pageStates)
-    val latestState by rememberUpdatedState(state)
     val latestSettings by rememberUpdatedState(settings)
     val latestOnAutoScrollPlayingChange by rememberUpdatedState(onAutoScrollPlayingChange)
     val latestOnForwardEndReached by rememberUpdatedState(onForwardEndReached)
     val latestOnChromeVisibleChange by rememberUpdatedState(onChromeVisibleChange)
     val latestTargetSize by rememberUpdatedState(targetSize)
-    var lastSettledPage by remember(chapter.id, state.mode) { mutableStateOf(pagerState.currentPage) }
-    var panOffset by remember(chapter.id, pagerState.currentPage, state.zoomActive) { mutableStateOf(Offset.Zero) }
+    val latestSuspendAutoHideBase by rememberUpdatedState(suspendAutoHideBase)
+    var lastSettledPage by remember(chapter.id, mode) { mutableStateOf(pagerState.currentPage) }
+    var panOffset by remember(chapter.id) { mutableStateOf(Offset.Zero) }
+    val zoomActive by remember(stateState) { derivedStateOf { stateState.value.zoomActive } }
 
-    LaunchedEffect(state.restoreGeneration, state.restoreTarget) {
-        val target = state.restoreTarget ?: return@LaunchedEffect
+    LaunchedEffect(chapter.id) {
+        snapshotFlow { stateState.value.zoomActive }
+            .distinctUntilChanged()
+            .collect { panOffset = Offset.Zero }
+    }
+
+    LaunchedEffect(restoreGeneration, restoreTarget) {
+        val target = restoreTarget ?: return@LaunchedEffect
         val clamped = target.pageIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
         if (pagerState.currentPage != clamped) {
             pagerState.scrollToPage(clamped)
         }
         lastSettledPage = clamped
+        panOffset = Offset.Zero
         if (!target.isRereadPending) {
             onRestoreCompleted()
         }
     }
-
     LaunchedEffect(pagerState, chapter.id, targetSize, settings.prefetch, pages) {
         snapshotFlow { pagerState.currentPage }
             .distinctUntilChanged()
@@ -550,76 +561,105 @@ private fun PagedReaderViewport(
     // Track user page turns for auto-hide, zoom reset, backtrack from end, and checkpoint saving
     LaunchedEffect(pagerState, pages, targetSize) {
         snapshotFlow {
-            Triple(pagerState.settledPage, pagerState.isScrollInProgress, latestPageStates)
-        }.collect { (settled, scrolling, map) ->
-            if (scrolling) {
-                onZoomChange(false)
-            }
-            val delta = settled - lastSettledPage
-            if (delta != 0) {
-                onZoomChange(false)
-                if (delta < 0) onBacktrackedFromEnd()
-                val nextChrome = chromeTracker.onPagedTurn(
-                    logicalPageDelta = delta,
-                    autoHideEnabled = latestSettings.autoHideControls,
-                    suspended = suspendAutoHide,
-                    currentlyVisible = latestState.chromeVisible,
-                )
-                if (nextChrome != latestState.chromeVisible) {
-                    latestOnChromeVisibleChange(nextChrome)
-                }
-                lastSettledPage = settled
-            }
+            val settled = pagerState.settledPage
             val url = pages.getOrNull(settled)
-            val ready = url != null && map[ReaderImageKey(url, targetSize.width, targetSize.height)] is PageImageState.Ready
-            if (ready) {
-                onVisiblePositionChanged(settled, 0f, 0f, threshold24DpPx, true)
-            }
+            val ready = url != null &&
+                pageStatesState.value[ReaderImageKey(url, targetSize.width, targetSize.height)] is PageImageState.Ready
+            Triple(settled, pagerState.isScrollInProgress, ready)
         }
+            .distinctUntilChanged()
+            .collect { (settled, scrolling, ready) ->
+                if (scrolling) {
+                    onZoomChange(false)
+                }
+                val delta = settled - lastSettledPage
+                if (delta != 0) {
+                    onZoomChange(false)
+                    panOffset = Offset.Zero
+                    if (delta < 0) onBacktrackedFromEnd()
+                    val nextChrome = chromeTracker.onPagedTurn(
+                        logicalPageDelta = delta,
+                        autoHideEnabled = latestSettings.autoHideControls,
+                        suspended = latestSuspendAutoHideBase || stateState.value.zoomActive,
+                        currentlyVisible = stateState.value.chromeVisible,
+                    )
+                    if (nextChrome != stateState.value.chromeVisible) {
+                        latestOnChromeVisibleChange(nextChrome)
+                    }
+                    lastSettledPage = settled
+                }
+                if (ready) {
+                    onVisiblePositionChanged(settled, 0f, 0f, threshold24DpPx, true)
+                }
+            }
     }
 
     // Detect forward swipe attempt past last page
     LaunchedEffect(pagerState, pages, targetSize) {
         var sawForwardPullAtEnd = false
         snapshotFlow {
-            Triple(pagerState.currentPage, pagerState.currentPageOffsetFraction, pagerState.isScrollInProgress)
-        }.collect { (cur, offsetFrac, scrolling) ->
-            if (cur == pages.lastIndex && scrolling && offsetFrac > 0.02f) {
-                sawForwardPullAtEnd = true
-            } else if (!scrolling && sawForwardPullAtEnd && cur == pages.lastIndex) {
-                sawForwardPullAtEnd = false
-                val url = pages.getOrNull(cur)
-                val ready = url != null && latestPageStates[ReaderImageKey(url, targetSize.width, targetSize.height)] is PageImageState.Ready
-                latestOnForwardEndReached(ready)
-            }
+            Triple(
+                pagerState.currentPage == pages.lastIndex,
+                pagerState.currentPageOffsetFraction > 0.02f,
+                pagerState.isScrollInProgress,
+            )
         }
+            .distinctUntilChanged()
+            .collect { (atLastPage, pulledForward, scrolling) ->
+                if (atLastPage && scrolling && pulledForward) {
+                    sawForwardPullAtEnd = true
+                } else if (!scrolling && sawForwardPullAtEnd && atLastPage) {
+                    sawForwardPullAtEnd = false
+                    val url = pages.getOrNull(pages.lastIndex)
+                    val ready = url != null &&
+                        pageStatesState.value[ReaderImageKey(url, targetSize.width, targetSize.height)] is PageImageState.Ready
+                    latestOnForwardEndReached(ready)
+                } else if (!atLastPage) {
+                    sawForwardPullAtEnd = false
+                }
+            }
     }
 
     // Paged auto-scroll timer
-    LaunchedEffect(state.autoScrollPlaying, pagerState.settledPage, settings.autoScrollSeconds, pages, targetSize) {
-        if (!state.autoScrollPlaying) return@LaunchedEffect
-        val settled = pagerState.settledPage
-        val url = pages.getOrNull(settled) ?: return@LaunchedEffect
-        val key = ReaderImageKey(url, targetSize.width, targetSize.height)
-        val curState = snapshotFlow { latestPageStates[key] }
-            .first { it is PageImageState.Ready || it is PageImageState.Error }
-        if (curState is PageImageState.Error) {
-            latestOnAutoScrollPlayingChange(false)
-            return@LaunchedEffect
+    LaunchedEffect(pagerState, settings.autoScrollSeconds, pages, targetSize) {
+        snapshotFlow {
+            Triple(
+                stateState.value.autoScrollPlaying,
+                stateState.value.zoomActive,
+                pagerState.settledPage,
+            )
         }
-        delay(latestSettings.autoScrollSeconds * 1000L)
-        if (!latestState.autoScrollPlaying) return@LaunchedEffect
-        if (settled < pages.lastIndex) {
-            val nextUrl = pages[settled + 1]
-            val nextState = latestPageStates[ReaderImageKey(nextUrl, latestTargetSize.width, latestTargetSize.height)]
-            if (nextState is PageImageState.Error) {
-                latestOnAutoScrollPlayingChange(false)
-            } else {
-                pagerState.animateScrollToPage(settled + 1)
+            .distinctUntilChanged()
+            .collectLatest { (playing, zoomed, settled) ->
+                if (!playing || zoomed) return@collectLatest
+                val url = pages.getOrNull(settled) ?: return@collectLatest
+                val key = ReaderImageKey(url, targetSize.width, targetSize.height)
+                val curState = snapshotFlow { pageStatesState.value[key] }
+                    .first { it is PageImageState.Ready || it is PageImageState.Error }
+                if (curState is PageImageState.Error) {
+                    latestOnAutoScrollPlayingChange(false)
+                    return@collectLatest
+                }
+                if (curState !is PageImageState.Ready) return@collectLatest
+                val dwellMs = computePagedAutoScrollDelayMs(
+                    baseSeconds = latestSettings.autoScrollSeconds,
+                    imageWidthPx = curState.widthPx,
+                    imageHeightPx = curState.heightPx,
+                )
+                delay(dwellMs)
+                if (!stateState.value.autoScrollPlaying || stateState.value.zoomActive) return@collectLatest
+                if (settled < pages.lastIndex) {
+                    val nextUrl = pages[settled + 1]
+                    val nextState = pageStatesState.value[ReaderImageKey(nextUrl, latestTargetSize.width, latestTargetSize.height)]
+                    if (nextState is PageImageState.Error) {
+                        latestOnAutoScrollPlayingChange(false)
+                    } else {
+                        pagerState.animateScrollToPage(settled + 1)
+                    }
+                } else {
+                    latestOnForwardEndReached(true)
+                }
             }
-        } else {
-            latestOnForwardEndReached(true)
-        }
     }
 
     fun stepPage(delta: Int) {
@@ -628,7 +668,7 @@ private fun PagedReaderViewport(
         if (target < 0) return
         if (target >= pages.size) {
             val url = pages.getOrNull(pages.lastIndex)
-            val ready = url != null && latestPageStates[ReaderImageKey(url, latestTargetSize.width, latestTargetSize.height)] is PageImageState.Ready
+            val ready = url != null && pageStatesState.value[ReaderImageKey(url, latestTargetSize.width, latestTargetSize.height)] is PageImageState.Ready
             latestOnForwardEndReached(ready)
             return
         }
@@ -646,7 +686,7 @@ private fun PagedReaderViewport(
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.UserInput && (available.x != 0f || available.y != 0f)) {
-                    if (latestState.autoScrollPlaying) {
+                    if (stateState.value.autoScrollPlaying) {
                         latestOnAutoScrollPlayingChange(false)
                     }
                 }
@@ -655,7 +695,7 @@ private fun PagedReaderViewport(
         }
     }
 
-    val isRtl = state.mode == ReaderMode.PAGED_RTL
+    val isRtl = mode == ReaderMode.PAGED_RTL
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -667,7 +707,7 @@ private fun PagedReaderViewport(
                         val isInteraction = event.type == PointerEventType.Press ||
                             event.type == PointerEventType.Scroll ||
                             (event.type == PointerEventType.Move && event.changes.any { it.pressed })
-                        if (isInteraction && latestState.autoScrollPlaying) {
+                        if (isInteraction && stateState.value.autoScrollPlaying) {
                             latestOnAutoScrollPlayingChange(false)
                         }
                     }
@@ -693,15 +733,18 @@ private fun PagedReaderViewport(
                 state = pagerState,
                 reverseLayout = isRtl,
                 beyondViewportPageCount = 0,
-                userScrollEnabled = !state.zoomActive,
+                userScrollEnabled = !zoomActive,
                 key = { idx -> "${chapter.id}:$idx" },
                 modifier = Modifier.fillMaxSize(),
             ) { index ->
                 val url = pages[index]
-                val key = ReaderImageKey(url, targetSize.width, targetSize.height)
-                val imgState = pageStates[key] ?: PageImageState.Idle
+                val key = remember(url, targetSize) { ReaderImageKey(url, targetSize.width, targetSize.height) }
+                val imgState = remember(key, pageStatesState) {
+                    derivedStateOf { pageStatesState.value[key] ?: PageImageState.Idle }
+                }.value
+                val scaleType = settings.imageScaleType
 
-                BoxWithConstraints(
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .clipToBounds()
@@ -721,15 +764,15 @@ private fun PagedReaderViewport(
                                 },
                             )
                         }
-                        .pointerInput(index, state.zoomActive) {
+                        .pointerInput(index) {
                             detectTapGestures(
                                 onDoubleTap = {
                                     onAutoScrollPlayingChange(false)
-                                    onZoomChange(!state.zoomActive)
+                                    onZoomChange(!stateState.value.zoomActive)
                                 },
                                 onTap = { tapOffset ->
                                     onAutoScrollPlayingChange(false)
-                                    if (state.zoomActive) {
+                                    if (stateState.value.zoomActive) {
                                         onToggleChrome()
                                     } else {
                                         val w = size.width.toFloat().coerceAtLeast(1f)
@@ -744,8 +787,8 @@ private fun PagedReaderViewport(
                             )
                         }
                         .then(
-                            if (state.zoomActive) {
-                                Modifier.pointerInput(index, state.zoomActive) {
+                            if (zoomActive) {
+                                Modifier.pointerInput(index) {
                                     detectTransformGestures { _, pan, _, _ ->
                                         val maxPanX = size.width * 0.5f
                                         val maxPanY = size.height * 0.5f
@@ -761,44 +804,83 @@ private fun PagedReaderViewport(
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        when (imgState) {
-                            PageImageState.Idle, PageImageState.Loading -> {
-                                CircularProgressIndicator(color = Color.White)
-                            }
-                            is PageImageState.Error -> {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.padding(24.dp),
+                    when (imgState) {
+                        PageImageState.Idle, PageImageState.Loading -> {
+                            CircularProgressIndicator(color = Color.White)
+                        }
+                        is PageImageState.Error -> {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.padding(24.dp),
+                            ) {
+                                Text(imgState.message, color = Color.White)
+                                Button(
+                                    onClick = { onRetryPageSlot(ReaderPageSlot(chapter.id, index)) },
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                                 ) {
-                                    Text(imgState.message, color = Color.White)
-                                    Button(
-                                        onClick = { onRetryPageSlot(ReaderPageSlot(chapter.id, index)) },
-                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                                    ) {
-                                        Text("Retry page ${index + 1}")
-                                    }
+                                    Text("Retry page ${index + 1}")
                                 }
                             }
-                            is PageImageState.Ready -> {
-                                val scale = if (state.zoomActive) 2f else 1f
-                                Image(
-                                    painter = imgState.image.asPainter(platformContext, filterQuality = FilterQuality.High),
-                                    contentDescription = "Page ${index + 1} of ${pages.size}",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer {
-                                            scaleX = scale
-                                            scaleY = scale
-                                            translationX = if (state.zoomActive) panOffset.x else 0f
-                                            translationY = if (state.zoomActive) panOffset.y else 0f
-                                        },
-                                )
+                        }
+                        is PageImageState.Ready -> {
+                            val baseImage = imgState.image
+                            if (baseImage != null) {
+                                val painter = remember(baseImage) {
+                                    baseImage.asPainter(platformContext, filterQuality = FilterQuality.Medium)
+                                }
+                                val zoomModifier = Modifier.graphicsLayer {
+                                    val zoomed = stateState.value.zoomActive
+                                    val scale = if (zoomed) 2f else 1f
+                                    scaleX = scale
+                                    scaleY = scale
+                                    translationX = if (zoomed) panOffset.x else 0f
+                                    translationY = if (zoomed) panOffset.y else 0f
+                                }
+                                val effectiveScaleType = if (
+                                    scaleType == ImageScaleType.FIT_WIDTH &&
+                                    (imgState.widthPx <= 0 || imgState.heightPx <= 0)
+                                ) {
+                                    ImageScaleType.FIT_SCREEN
+                                } else {
+                                    scaleType
+                                }
+                                if (effectiveScaleType == ImageScaleType.FIT_WIDTH) {
+                                    val vScroll = remember(chapter.id, index) { ScrollState(0) }
+                                    val aspect = (imgState.widthPx.toFloat() / imgState.heightPx.toFloat())
+                                        .takeIf { it.isFinite() && it > 0f } ?: 0.66f
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .then(zoomModifier)
+                                            .verticalScroll(vScroll),
+                                    ) {
+                                        Image(
+                                            painter = painter,
+                                            contentDescription = "Page ${index + 1} of ${pages.size}",
+                                            contentScale = ContentScale.FillWidth,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(aspect),
+                                        )
+                                    }
+                                } else {
+                                    val contentScale = when (effectiveScaleType) {
+                                        ImageScaleType.FIT_SCREEN -> ContentScale.Fit
+                                        ImageScaleType.STRETCH -> ContentScale.FillBounds
+                                        ImageScaleType.FIT_HEIGHT -> ContentScale.FillHeight
+                                        ImageScaleType.ORIGINAL_SIZE -> ContentScale.None
+                                        ImageScaleType.FIT_WIDTH -> ContentScale.Fit
+                                    }
+                                    Image(
+                                        painter = painter,
+                                        contentDescription = "Page ${index + 1} of ${pages.size}",
+                                        contentScale = contentScale,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .then(zoomModifier),
+                                    )
+                                }
                             }
                         }
                     }
@@ -806,38 +888,35 @@ private fun PagedReaderViewport(
             }
         }
 
-        if (state.chapterEndReached) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .safeDrawingPadding()
-                    .padding(16.dp),
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                ChapterEndPanel(
-                    state = state,
-                    settings = settings,
-                    onNextChapter = onNextChapterManual,
-                    onRetryAutoNext = onRetryAutoNext,
-                    onDismissEnd = onBacktrackedFromEnd,
-                )
-            }
-        }
+        ChapterEndOverlayHost(
+            stateState = stateState,
+            settings = settings,
+            onNextChapter = onNextChapterManual,
+            onRetryAutoNext = onRetryAutoNext,
+            onDismissEnd = onBacktrackedFromEnd,
+        )
     }
 }
 
 @Composable
 private fun WebtoonReaderViewport(
-    state: ReaderUiState,
+    chapter: Chapter?,
+    mangaKey: MangaKey,
+    currentChapterIndex: Int,
+    pages: List<String>,
+    webtoonSegments: List<ReaderChapterSegment>,
+    chaptersCount: Int,
+    restoreGeneration: Long,
+    restoreTarget: RestoreTarget?,
+    stateState: State<ReaderUiState>,
     settings: ReaderSettings,
     targetSize: ImageTargetSize,
     viewportHeightPx: Int,
-    pageStates: Map<ReaderImageKey, PageImageState>,
-    suspendAutoHide: Boolean,
+    imageController: ReaderImageController,
+    pageStatesState: State<Map<ReaderImageKey, PageImageState>>,
+    suspendAutoHideBase: Boolean,
     chromeTracker: ChromeVisibilityTracker,
-    onUpdateImagePlan: (List<Int>, Float, ImageTargetSize) -> Unit,
     onRetryPageSlot: (ReaderPageSlot) -> Unit,
-    onVisiblePositionChanged: (Int, Float, Float, Float, Boolean) -> Unit,
     onForwardEndReached: (Boolean) -> Unit,
     onBacktrackedFromEnd: () -> Unit,
     onRestoreCompleted: () -> Unit,
@@ -845,41 +924,54 @@ private fun WebtoonReaderViewport(
     onToggleChrome: () -> Unit,
     onZoomChange: (Boolean) -> Unit,
     onAutoScrollPlayingChange: (Boolean) -> Unit,
-    onNextChapterManual: () -> Unit,
-    onRetryAutoNext: () -> Unit,
     onUpdateWebtoonImagePlan: (flatPages: List<String>, visibleFlatPageIndices: List<Int>, viewportCenterFlatPageIndex: Float, targetSize: ImageTargetSize) -> Unit,
     onWebtoonActivePositionChanged: (chapterIndex: Int, pageIndex: Int, offsetFraction: Float, scrollPx: Float, threshold24DpPx: Float, isLeadingReady: Boolean) -> Unit,
     onLoadNextWebtoonSegment: () -> Unit,
     onRetryWebtoonSegment: (chapterId: String) -> Unit,
 ) {
-    val chapter = state.currentChapter ?: return
-    val segments = remember(state.webtoonSegments, state.currentChapter, state.currentChapterIndex, state.pages) {
-        if (state.webtoonSegments.isNotEmpty()) {
-            state.webtoonSegments
-        } else if (state.pages.isNotEmpty()) {
-            listOf(ReaderChapterSegment(chapterIndex = state.currentChapterIndex, chapter = chapter, pages = state.pages))
+    val chapter = chapter ?: return
+    val segments = remember(webtoonSegments, chapter, currentChapterIndex, pages) {
+        if (webtoonSegments.isNotEmpty()) {
+            webtoonSegments
+        } else if (pages.isNotEmpty()) {
+            listOf(ReaderChapterSegment(chapterIndex = currentChapterIndex, chapter = chapter, pages = pages))
         } else {
             emptyList()
         }
     }
     val lastSeg = segments.lastOrNull()
-    val hasMoreChaptersAfterLast = lastSeg != null && (lastSeg.chapterIndex - 1) in state.chapters.indices
+    val hasMoreChaptersAfterLast = lastSeg != null && (lastSeg.chapterIndex - 1) in 0 until chaptersCount
     val flatItems = remember(segments, hasMoreChaptersAfterLast) {
         buildWebtoonFlatItems(segments, hasMoreChaptersAfterLast)
     }
-    val flatPages = remember(flatItems) {
-        flatItems.filterIsInstance<WebtoonFlatItem.Page>().map { it.url }
-    }
-    val flatIndexToPageIndex = remember(flatItems) {
-        buildMap {
-            var p = 0
-            flatItems.forEachIndexed { idx, item ->
-                if (item is WebtoonFlatItem.Page) {
-                    put(idx, p)
-                    p++
-                }
+    val (flatPages, flatIndexToPageIndex) = remember(flatItems) {
+        val pageUrls = ArrayList<String>(flatItems.size)
+        val indexMap = HashMap<Int, Int>(flatItems.size)
+        for (idx in flatItems.indices) {
+            val item = flatItems[idx]
+            if (item is WebtoonFlatItem.Page) {
+                indexMap[idx] = pageUrls.size
+                pageUrls.add(item.url)
             }
         }
+        pageUrls to indexMap
+    }
+    val flatImageKeys = remember(flatItems, targetSize) {
+        ArrayList<ReaderImageKey?>(flatItems.size).apply {
+            for (idx in flatItems.indices) {
+                val item = flatItems[idx]
+                add(
+                    if (item is WebtoonFlatItem.Page) {
+                        ReaderImageKey(item.url, targetSize.width, targetSize.height)
+                    } else {
+                        null
+                    },
+                )
+            }
+        }
+    }
+    val lastPageImageKey = remember(flatPages, targetSize) {
+        flatPages.lastOrNull()?.let { ReaderImageKey(it, targetSize.width, targetSize.height) }
     }
 
     val listState = rememberLazyListState()
@@ -889,18 +981,30 @@ private fun WebtoonReaderViewport(
     val threshold24DpPx = with(density) { 24.dp.toPx() }
     val autoScrollStepper = remember { WebtoonAutoScrollStepper() }
 
-    var cumulativeScrollPx by remember(state.mangaKey) { mutableFloatStateOf(0f) }
-    var userMovedDuringRestore by remember(state.restoreGeneration) { mutableStateOf(false) }
-    var zoomPanX by remember(chapter.id, state.zoomActive) { mutableFloatStateOf(0f) }
+    val cumulativeScrollPx = remember { FloatHolder() }
+    val userMovedDuringRestore = remember { BooleanHolder() }
+    var zoomPanX by remember(chapter.id) { mutableFloatStateOf(0f) }
+    val zoomActive by remember(stateState) { derivedStateOf { stateState.value.zoomActive } }
+
+    LaunchedEffect(chapter.id) {
+        snapshotFlow { stateState.value.zoomActive }
+            .distinctUntilChanged()
+            .collect { zoomPanX = 0f }
+    }
+
+    LaunchedEffect(mangaKey) {
+        cumulativeScrollPx.value = 0f
+    }
 
     val latestFlatItems by rememberUpdatedState(flatItems)
     val latestFlatPages by rememberUpdatedState(flatPages)
     val latestFlatIndexToPageIndex by rememberUpdatedState(flatIndexToPageIndex)
-    val latestPageStates by rememberUpdatedState(pageStates)
-    val latestState by rememberUpdatedState(state)
+    val latestFlatImageKeys by rememberUpdatedState(flatImageKeys)
+    val latestLastPageImageKey by rememberUpdatedState(lastPageImageKey)
     val latestSettings by rememberUpdatedState(settings)
     val latestSegments by rememberUpdatedState(segments)
     val latestTargetSize by rememberUpdatedState(targetSize)
+    val latestSuspendAutoHideBase by rememberUpdatedState(suspendAutoHideBase)
     val latestOnAutoScrollPlayingChange by rememberUpdatedState(onAutoScrollPlayingChange)
     val latestOnForwardEndReached by rememberUpdatedState(onForwardEndReached)
     val latestOnLoadNextWebtoonSegment by rememberUpdatedState(onLoadNextWebtoonSegment)
@@ -908,13 +1012,15 @@ private fun WebtoonReaderViewport(
     val latestOnChromeVisibleChange by rememberUpdatedState(onChromeVisibleChange)
 
     // Initial restore jump + single measured offset correction
-    LaunchedEffect(state.restoreGeneration, state.restoreTarget) {
-        val target = state.restoreTarget ?: return@LaunchedEffect
+    LaunchedEffect(restoreGeneration, restoreTarget) {
+        userMovedDuringRestore.value = false
+        val target = restoreTarget ?: return@LaunchedEffect
         val targetFlatIdx = snapshotFlow {
             val items = latestFlatItems
-            val chIdx = latestState.currentChapterIndex
+            val cur = stateState.value
+            val chIdx = cur.currentChapterIndex
             val seg = latestSegments.firstOrNull { it.chapterIndex == chIdx }
-            val pageCount = seg?.pages?.size ?: latestState.pages.size
+            val pageCount = seg?.pages?.size ?: cur.pages.size
             if (pageCount <= 0) {
                 -1
             } else {
@@ -928,213 +1034,272 @@ private fun WebtoonReaderViewport(
         if (target.offsetFraction > 0f) {
             val measuredHeight = snapshotFlow {
                 val layout = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetFlatIdx }
-                val pageItem = latestFlatItems.getOrNull(targetFlatIdx) as? WebtoonFlatItem.Page
-                val url = pageItem?.url
-                val sz = latestTargetSize
-                val ready = url != null && latestPageStates[ReaderImageKey(url, sz.width, sz.height)] is PageImageState.Ready
-                if (ready && layout != null && layout.size > 1) layout.size else null
+                val key = latestFlatImageKeys.getOrNull(targetFlatIdx)
+                val pageState = key?.let { pageStatesState.value[it] }
+                when {
+                    // A failed page never reports a size; finish the restore instead of waiting forever.
+                    pageState is PageImageState.Error -> 0
+                    pageState is PageImageState.Ready &&
+                        layout != null && layout.size > 1 -> layout.size
+                    else -> null
+                }
             }.first { it != null }
-            if (measuredHeight != null && !userMovedDuringRestore) {
+            if (measuredHeight != null && measuredHeight > 0 && !userMovedDuringRestore.value) {
                 val px = computeRestoreScrollOffsetPx(target.offsetFraction, measuredHeight)
                 listState.scrollToItem(targetFlatIdx, px)
-                onRestoreCompleted()
             }
+            onRestoreCompleted()
         } else {
             onRestoreCompleted()
         }
     }
 
-    // Plan visible image targets and trigger next segment loading
+    // Plan visible image targets, trigger next segment loading, and capture checkpoints on leading ready item
     LaunchedEffect(listState, targetSize, settings.prefetch) {
-        snapshotFlow {
-            val pagesNow = latestFlatPages
-            val indexMap = latestFlatIndexToPageIndex
-            val visibleInfos = listState.layoutInfo.visibleItemsInfo
-            val visibleFlatIndices = visibleInfos.map { it.index }
-            val visiblePageIndices = visibleFlatIndices.mapNotNull { indexMap[it] }
-            val centerIdx = if (visiblePageIndices.isEmpty()) 0f else visiblePageIndices.average().toFloat()
-            val center = kotlin.math.round(centerIdx * 4f) / 4f
-            val lastVisibleFlatIdx = visibleFlatIndices.maxOrNull() ?: -1
-            Triple(visiblePageIndices, center, lastVisibleFlatIdx to pagesNow.size)
-        }
-            .distinctUntilChanged()
-            .collect { (visiblePageIndices, center, lastAndSize) ->
-                val (lastVisibleFlatIdx, _) = lastAndSize
-                val pagesNow = latestFlatPages
-                val itemsNow = latestFlatItems
-                if (visiblePageIndices.isNotEmpty() && pagesNow.isNotEmpty()) {
-                    onUpdateWebtoonImagePlan(pagesNow, visiblePageIndices, center, targetSize)
-                }
-                val triggerMargin = if (latestSettings.prefetch) 3 else 1
-                if (lastVisibleFlatIdx >= 0 && itemsNow.isNotEmpty() && lastVisibleFlatIdx >= itemsNow.lastIndex - triggerMargin) {
-                    latestOnLoadNextWebtoonSegment()
-                }
-            }
-    }
-
-    // Capture checkpoints on leading ready item and update active chapter
-    LaunchedEffect(listState, targetSize) {
+        var lastPlanFirst = Int.MIN_VALUE
+        var lastPlanLast = Int.MIN_VALUE
+        var lastPlanPagesCount = -1
         snapshotFlow {
             val items = latestFlatItems
-            val states = latestPageStates
-            val metrics = listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
-                val pageItem = items.getOrNull(info.index) as? WebtoonFlatItem.Page ?: return@mapNotNull null
-                val ready = states[ReaderImageKey(pageItem.url, targetSize.width, targetSize.height)] is PageImageState.Ready
-                WebtoonVisibleItemMetrics(
-                    index = info.index,
-                    offsetPx = info.offset,
-                    sizePx = info.size,
-                    isReady = ready,
-                )
-            }
-            Triple(metrics, listState.canScrollForward, cumulativeScrollPx)
-        }.collect { (metrics, canForward, scrollPx) ->
-            val captured = captureWebtoonCheckpoint(metrics)
-            if (captured != null) {
-                val pageItem = latestFlatItems.getOrNull(captured.pageIndex) as? WebtoonFlatItem.Page
-                if (pageItem != null) {
-                    onWebtoonActivePositionChanged(
-                        pageItem.chapterIndex,
-                        pageItem.pageIndex,
-                        captured.offsetFraction,
-                        scrollPx,
-                        threshold24DpPx,
-                        true,
-                    )
+            val imageKeys = latestFlatImageKeys
+            val visibleInfos = listState.layoutInfo.visibleItemsInfo
+            val firstVisibleFlatIdx = visibleInfos.firstOrNull()?.index ?: -1
+            val lastVisibleFlatIdx = visibleInfos.lastOrNull()?.index ?: -1
+            var leadingInfo: LazyListItemInfo? = null
+            var firstPageInfo: LazyListItemInfo? = null
+            for (i in visibleInfos.indices) {
+                val info = visibleInfos[i]
+                if (items.getOrNull(info.index) is WebtoonFlatItem.Page) {
+                    if (firstPageInfo == null) firstPageInfo = info
+                    if (info.offset + info.size > 0) {
+                        leadingInfo = info
+                        break
+                    }
                 }
             }
-            if (canForward && latestState.chapterEndReached) {
-                latestOnBacktrackedFromEnd()
-            }
+            val resolvedLeading = leadingInfo ?: firstPageInfo
+            val leadingIndex = resolvedLeading?.index ?: -1
+            val leadingKey = if (leadingIndex >= 0) imageKeys.getOrNull(leadingIndex) else null
+            val leadingReady = leadingKey != null && pageStatesState.value[leadingKey] is PageImageState.Ready
+            WebtoonViewportSnapshotKey(
+                firstVisibleFlatIndex = firstVisibleFlatIdx,
+                lastVisibleFlatIndex = lastVisibleFlatIdx,
+                flatPagesCount = latestFlatPages.size,
+                leadingIndex = leadingIndex,
+                offsetBucket = (resolvedLeading?.offset ?: 0) / 128,
+                canScrollForward = listState.canScrollForward,
+                leadingReady = leadingReady,
+            )
         }
+            .distinctUntilChanged()
+            .collect { key ->
+                val items = latestFlatItems
+                val visibleInfos = listState.layoutInfo.visibleItemsInfo
+                if (key.firstVisibleFlatIndex != lastPlanFirst ||
+                    key.lastVisibleFlatIndex != lastPlanLast ||
+                    key.flatPagesCount != lastPlanPagesCount
+                ) {
+                    lastPlanFirst = key.firstVisibleFlatIndex
+                    lastPlanLast = key.lastVisibleFlatIndex
+                    lastPlanPagesCount = key.flatPagesCount
+                    val pagesNow = latestFlatPages
+                    val indexMap = latestFlatIndexToPageIndex
+                    val visiblePageIndices = ArrayList<Int>(visibleInfos.size)
+                    var pageIndexSum = 0
+                    for (i in visibleInfos.indices) {
+                        val pageIdx = indexMap[visibleInfos[i].index] ?: continue
+                        visiblePageIndices.add(pageIdx)
+                        pageIndexSum += pageIdx
+                    }
+                    val centerIdx = if (visiblePageIndices.isEmpty()) 0f else pageIndexSum.toFloat() / visiblePageIndices.size.toFloat()
+                    val center = kotlin.math.round(centerIdx * 4f) / 4f
+                    if (visiblePageIndices.isNotEmpty() && pagesNow.isNotEmpty()) {
+                        onUpdateWebtoonImagePlan(pagesNow, visiblePageIndices, center, targetSize)
+                    }
+                    val triggerMargin = if (latestSettings.prefetch) 3 else 1
+                    if (key.lastVisibleFlatIndex >= 0 && items.isNotEmpty() && key.lastVisibleFlatIndex >= items.lastIndex - triggerMargin) {
+                        latestOnLoadNextWebtoonSegment()
+                    }
+                }
+                if (key.leadingIndex >= 0 && key.leadingReady) {
+                    val leadingInfo = visibleInfos.firstOrNull { it.index == key.leadingIndex }
+                    val pageItem = items.getOrNull(key.leadingIndex) as? WebtoonFlatItem.Page
+                    if (leadingInfo != null && pageItem != null) {
+                        val captured = captureWebtoonCheckpoint(
+                            listOf(
+                                WebtoonVisibleItemMetrics(
+                                    index = leadingInfo.index,
+                                    offsetPx = leadingInfo.offset,
+                                    sizePx = leadingInfo.size,
+                                    isReady = true,
+                                ),
+                            ),
+                        )
+                        if (captured != null) {
+                            onWebtoonActivePositionChanged(
+                                pageItem.chapterIndex,
+                                pageItem.pageIndex,
+                                captured.offsetFraction,
+                                cumulativeScrollPx.value,
+                                threshold24DpPx,
+                                true,
+                            )
+                        }
+                    }
+                }
+                if (key.canScrollForward && stateState.value.chapterEndReached) {
+                    latestOnBacktrackedFromEnd()
+                }
+            }
     }
 
     // Webtoon frame-accurate auto-scroll
-    LaunchedEffect(state.autoScrollPlaying, settings.autoScrollSeconds, viewportHeightPx, targetSize) {
-        if (!state.autoScrollPlaying) {
-            autoScrollStepper.reset()
-            return@LaunchedEffect
-        }
-        autoScrollStepper.reset()
-        var lastNanos = 0L
-        while (latestState.autoScrollPlaying) {
-            withFrameNanos { frameNanos ->
-                val deltaNanos = if (lastNanos == 0L) 0L else (frameNanos - lastNanos)
-                lastNanos = frameNanos
-                val items = latestFlatItems
-                val states = latestPageStates
-                val curSettings = latestSettings
-                val curState = latestState
-                val curSegments = latestSegments
-                val sz = latestTargetSize
-
-                val visibleInfos = listState.layoutInfo.visibleItemsInfo
-                val hasError = visibleInfos.any { info ->
-                    val pageItem = items.getOrNull(info.index) as? WebtoonFlatItem.Page ?: return@any false
-                    states[ReaderImageKey(pageItem.url, sz.width, sz.height)] is PageImageState.Error
+    LaunchedEffect(settings.autoScrollSeconds, viewportHeightPx, targetSize) {
+        snapshotFlow { stateState.value.autoScrollPlaying to stateState.value.zoomActive }
+            .distinctUntilChanged()
+            .collectLatest { (playing, zoomed) ->
+                if (!playing || zoomed) {
+                    autoScrollStepper.reset()
+                    return@collectLatest
                 }
-                if (hasError) {
-                    latestOnAutoScrollPlayingChange(false)
-                    return@withFrameNanos
-                }
+                autoScrollStepper.reset()
+                var lastNanos = 0L
+                while (stateState.value.autoScrollPlaying && !stateState.value.zoomActive) {
+                    withFrameNanos { frameNanos ->
+                        val deltaNanos = if (lastNanos == 0L) 0L else (frameNanos - lastNanos)
+                        lastNanos = frameNanos
+                        val items = latestFlatItems
+                        val imageKeys = latestFlatImageKeys
+                        val states = pageStatesState.value
+                        val curSettings = latestSettings
+                        val curState = stateState.value
+                        val curSegments = latestSegments
 
-                val lastVisibleFlatIdx = visibleInfos.maxOfOrNull { it.index } ?: -1
-                val lastVisibleFlat = items.getOrNull(lastVisibleFlatIdx)
-                val nextFlat = if (lastVisibleFlatIdx >= 0) items.getOrNull(lastVisibleFlatIdx + 1) else null
-
-                val dividerItem = (lastVisibleFlat as? WebtoonFlatItem.Divider)
-                    ?: (nextFlat as? WebtoonFlatItem.Divider)
-
-                var nextSlotLoading = false
-                if (!curSettings.autoNext && lastVisibleFlat is WebtoonFlatItem.Divider) {
-                    latestOnAutoScrollPlayingChange(false)
-                    return@withFrameNanos
-                }
-                if (dividerItem != null && curSettings.autoNext) {
-                    val seg = dividerItem.nextSegment
-                    when {
-                        seg.isLoading -> {
-                            nextSlotLoading = true
+                        val visibleInfos = listState.layoutInfo.visibleItemsInfo
+                        var hasError = false
+                        var lastVisibleFlatIdx = -1
+                        var dividerVisibleInfo: LazyListItemInfo? = null
+                        for (i in visibleInfos.indices) {
+                            val info = visibleInfos[i]
+                            val idx = info.index
+                            if (idx > lastVisibleFlatIdx) lastVisibleFlatIdx = idx
+                            val item = items.getOrNull(idx)
+                            if (item is WebtoonFlatItem.Page) {
+                                val key = imageKeys.getOrNull(idx)
+                                if (key != null && states[key] is PageImageState.Error) {
+                                    hasError = true
+                                    break
+                                }
+                            } else if (item is WebtoonFlatItem.Divider && dividerVisibleInfo == null) {
+                                dividerVisibleInfo = info
+                            }
                         }
-                        seg.error != null || seg.isUnavailable -> {
+                        if (hasError) {
                             latestOnAutoScrollPlayingChange(false)
                             return@withFrameNanos
                         }
-                        else -> {
-                            val firstUrl = seg.pages.firstOrNull()
-                            val firstState = if (firstUrl != null) {
-                                states[ReaderImageKey(firstUrl, sz.width, sz.height)]
-                            } else null
-                            if (firstState is PageImageState.Error) {
-                                latestOnAutoScrollPlayingChange(false)
-                                return@withFrameNanos
+
+                        val lastVisibleFlat = items.getOrNull(lastVisibleFlatIdx)
+                        val nextFlat = if (lastVisibleFlatIdx >= 0) items.getOrNull(lastVisibleFlatIdx + 1) else null
+
+                        val dividerIdx = when {
+                            lastVisibleFlat is WebtoonFlatItem.Divider -> lastVisibleFlatIdx
+                            nextFlat is WebtoonFlatItem.Divider -> lastVisibleFlatIdx + 1
+                            else -> -1
+                        }
+                        val dividerItem = if (dividerIdx >= 0) items.getOrNull(dividerIdx) as? WebtoonFlatItem.Divider else null
+
+                        val canScrollForwardNow = listState.canScrollForward
+                        var nextSlotLoading = false
+                        if (!curSettings.autoNext && dividerVisibleInfo != null && (dividerVisibleInfo.offset <= viewportHeightPx / 2 || !canScrollForwardNow)) {
+                            latestOnAutoScrollPlayingChange(false)
+                            return@withFrameNanos
+                        }
+                        if (dividerItem != null && curSettings.autoNext) {
+                            val seg = dividerItem.nextSegment
+                            when {
+                                seg.isLoading -> {
+                                    nextSlotLoading = true
+                                }
+                                seg.error != null || seg.isUnavailable || seg.pages.isEmpty() -> {
+                                    latestOnAutoScrollPlayingChange(false)
+                                    return@withFrameNanos
+                                }
+                                else -> {
+                                    val firstKey = imageKeys.getOrNull(dividerIdx + 1)
+                                    val firstState = if (firstKey != null) states[firstKey] else null
+                                    if (firstState is PageImageState.Error) {
+                                        latestOnAutoScrollPlayingChange(false)
+                                        return@withFrameNanos
+                                    }
+                                    if (firstState == null || firstState is PageImageState.Idle || firstState is PageImageState.Loading) {
+                                        nextSlotLoading = true
+                                    }
+                                }
                             }
-                            if (firstState == null || firstState is PageImageState.Idle || firstState is PageImageState.Loading) {
+                        } else if (dividerItem == null && nextFlat is WebtoonFlatItem.Page) {
+                            val nextKey = imageKeys.getOrNull(lastVisibleFlatIdx + 1)
+                            val nextState = if (nextKey != null) states[nextKey] else null
+                            if (nextState == null || nextState is PageImageState.Idle || nextState is PageImageState.Loading) {
                                 nextSlotLoading = true
                             }
                         }
-                    }
-                } else if (nextFlat is WebtoonFlatItem.Page) {
-                    val nextState = states[ReaderImageKey(nextFlat.url, sz.width, sz.height)]
-                    if (nextState == null || nextState is PageImageState.Idle || nextState is PageImageState.Loading) {
-                        nextSlotLoading = true
-                    }
-                }
 
-                val segLast = curSegments.lastOrNull()
-                val hasMoreAfterLast = segLast != null && (segLast.chapterIndex - 1) in curState.chapters.indices
-                if (!listState.canScrollForward) {
-                    if (!hasMoreAfterLast) {
-                        val lastUrl = latestFlatPages.lastOrNull()
-                        val lastReady = lastUrl != null && states[ReaderImageKey(lastUrl, sz.width, sz.height)] is PageImageState.Ready
-                        latestOnForwardEndReached(lastReady)
-                        latestOnAutoScrollPlayingChange(false)
-                    } else if (!curSettings.autoNext) {
-                        latestOnAutoScrollPlayingChange(false)
-                    } else {
-                        latestOnLoadNextWebtoonSegment()
-                    }
-                    return@withFrameNanos
-                }
+                        val segLast = curSegments.lastOrNull()
+                        val hasMoreAfterLast = segLast != null && (segLast.chapterIndex - 1) in curState.chapters.indices
+                        if (!canScrollForwardNow) {
+                            if (!hasMoreAfterLast) {
+                                val lastKey = latestLastPageImageKey
+                                val lastReady = lastKey != null && states[lastKey] is PageImageState.Ready
+                                latestOnForwardEndReached(lastReady)
+                                latestOnAutoScrollPlayingChange(false)
+                            } else if (!curSettings.autoNext) {
+                                latestOnAutoScrollPlayingChange(false)
+                            } else {
+                                latestOnLoadNextWebtoonSegment()
+                            }
+                            return@withFrameNanos
+                        }
 
-                val stepPx = autoScrollStepper.stepFrame(
-                    deltaNanos = deltaNanos,
-                    viewportHeightPx = viewportHeightPx,
-                    secondsPerScreen = curSettings.autoScrollSeconds,
-                    nextSlotLoading = nextSlotLoading,
-                )
-                if (stepPx > 0) {
-                    val consumed = listState.dispatchRawDelta(stepPx.toFloat())
-                    cumulativeScrollPx += consumed
-                    if (!listState.canScrollForward) {
-                        if (!hasMoreAfterLast) {
-                            val lastUrl = latestFlatPages.lastOrNull()
-                            val lastReady = lastUrl != null && states[ReaderImageKey(lastUrl, sz.width, sz.height)] is PageImageState.Ready
-                            latestOnForwardEndReached(lastReady)
-                            latestOnAutoScrollPlayingChange(false)
-                        } else if (curSettings.autoNext) {
-                            latestOnLoadNextWebtoonSegment()
+                        val stepPx = autoScrollStepper.stepFrame(
+                            deltaNanos = deltaNanos,
+                            viewportHeightPx = viewportHeightPx,
+                            secondsPerScreen = curSettings.autoScrollSeconds,
+                            nextSlotLoading = nextSlotLoading,
+                        )
+                        if (stepPx > 0) {
+                            val consumed = listState.dispatchRawDelta(stepPx.toFloat())
+                            cumulativeScrollPx.value += consumed
+                            if (!listState.canScrollForward) {
+                                if (!hasMoreAfterLast) {
+                                    val lastKey = latestLastPageImageKey
+                                    val lastReady = lastKey != null && states[lastKey] is PageImageState.Ready
+                                    latestOnForwardEndReached(lastReady)
+                                    latestOnAutoScrollPlayingChange(false)
+                                } else if (curSettings.autoNext) {
+                                    latestOnLoadNextWebtoonSegment()
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
     }
 
-    val nestedScroll = remember(suspendAutoHide) {
+    val nestedScroll = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.UserInput && available.y != 0f) {
-                    userMovedDuringRestore = true
+                    userMovedDuringRestore.value = true
                     latestOnAutoScrollPlayingChange(false)
                     val forwardDelta = -available.y
-                    cumulativeScrollPx += forwardDelta
-                    val curState = latestState
+                    cumulativeScrollPx.value += forwardDelta
+                    val curState = stateState.value
                     val nextChrome = chromeTracker.onWebtoonScrollDelta(
                         deltaPx = forwardDelta,
                         density = density.density,
                         autoHideEnabled = latestSettings.autoHideControls,
-                        suspended = suspendAutoHide,
+                        suspended = latestSuspendAutoHideBase || curState.zoomActive,
                         currentlyVisible = curState.chromeVisible,
                     )
                     if (nextChrome != curState.chromeVisible) {
@@ -1149,11 +1314,8 @@ private fun WebtoonReaderViewport(
                         if (hasMoreAfterLast) {
                             latestOnLoadNextWebtoonSegment()
                         } else {
-                            val lastUrl = latestFlatPages.lastOrNull()
-                            val sz = latestTargetSize
-                            val lastReady = lastUrl != null && latestPageStates[
-                                ReaderImageKey(lastUrl, sz.width, sz.height),
-                            ] is PageImageState.Ready
+                            val lastKey = latestLastPageImageKey
+                            val lastReady = lastKey != null && pageStatesState.value[lastKey] is PageImageState.Ready
                             latestOnForwardEndReached(lastReady)
                         }
                     }
@@ -1163,7 +1325,7 @@ private fun WebtoonReaderViewport(
         }
     }
 
-    BoxWithConstraints(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .nestedScroll(nestedScroll)
@@ -1174,7 +1336,7 @@ private fun WebtoonReaderViewport(
                         val isInteraction = event.type == PointerEventType.Press ||
                             event.type == PointerEventType.Scroll ||
                             (event.type == PointerEventType.Move && event.changes.any { it.pressed })
-                        if (isInteraction && latestState.autoScrollPlaying) {
+                        if (isInteraction && stateState.value.autoScrollPlaying) {
                             latestOnAutoScrollPlayingChange(false)
                         }
                     }
@@ -1188,15 +1350,12 @@ private fun WebtoonReaderViewport(
                         scope.launch {
                             if (!listState.canScrollForward) {
                                 val segLast = latestSegments.lastOrNull()
-                                val hasMoreAfterLast = segLast != null && (segLast.chapterIndex - 1) in latestState.chapters.indices
+                                val hasMoreAfterLast = segLast != null && (segLast.chapterIndex - 1) in stateState.value.chapters.indices
                                 if (hasMoreAfterLast) {
                                     latestOnLoadNextWebtoonSegment()
                                 } else {
-                                    val lastUrl = latestFlatPages.lastOrNull()
-                                    val sz = latestTargetSize
-                                    val lastReady = lastUrl != null && latestPageStates[
-                                        ReaderImageKey(lastUrl, sz.width, sz.height),
-                                    ] is PageImageState.Ready
+                                    val lastKey = latestLastPageImageKey
+                                    val lastReady = lastKey != null && pageStatesState.value[lastKey] is PageImageState.Ready
                                     latestOnForwardEndReached(lastReady)
                                 }
                             } else if (latestSettings.reduceMotion) {
@@ -1222,11 +1381,11 @@ private fun WebtoonReaderViewport(
                     else -> false
                 }
             }
-            .pointerInput(state.zoomActive) {
+            .pointerInput(Unit) {
                 detectTapGestures(
                     onDoubleTap = {
                         latestOnAutoScrollPlayingChange(false)
-                        onZoomChange(!state.zoomActive)
+                        onZoomChange(!stateState.value.zoomActive)
                     },
                     onTap = {
                         latestOnAutoScrollPlayingChange(false)
@@ -1235,8 +1394,8 @@ private fun WebtoonReaderViewport(
                 )
             }
             .then(
-                if (state.zoomActive) {
-                    Modifier.pointerInput(chapter.id, state.zoomActive) {
+                if (zoomActive) {
+                    Modifier.pointerInput(chapter.id) {
                         detectHorizontalDragGestures { _, dragAmount ->
                             val maxPan = size.width * 0.5f
                             zoomPanX = (zoomPanX + dragAmount).coerceIn(-maxPan, maxPan)
@@ -1248,7 +1407,6 @@ private fun WebtoonReaderViewport(
             ),
         contentAlignment = Alignment.TopCenter,
     ) {
-        val zoomScale = if (state.zoomActive) 2f else 1f
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(bottom = 112.dp),
@@ -1256,26 +1414,43 @@ private fun WebtoonReaderViewport(
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
-                .graphicsLayer {
-                    scaleX = zoomScale
-                    scaleY = zoomScale
-                    translationX = if (state.zoomActive) zoomPanX else 0f
-                },
+                .then(
+                    if (zoomActive) {
+                        Modifier.graphicsLayer {
+                            scaleX = 2f
+                            scaleY = 2f
+                            translationX = zoomPanX
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
             items(
-                items = flatItems,
-                key = { item ->
-                    when (item) {
+                count = flatItems.size,
+                key = { idx ->
+                    when (val item = flatItems[idx]) {
                         is WebtoonFlatItem.Page -> "page:${item.chapter.id}:${item.pageIndex}"
                         is WebtoonFlatItem.Divider -> "divider:${item.prevChapter.id}:${item.nextSegment.chapter.id}"
                         is WebtoonFlatItem.EndFooter -> "end_footer:${item.lastChapter.id}"
                     }
                 },
-            ) { item ->
-                when (item) {
+                contentType = { idx ->
+                    when (flatItems[idx]) {
+                        is WebtoonFlatItem.Page -> "page"
+                        is WebtoonFlatItem.Divider -> "divider"
+                        is WebtoonFlatItem.EndFooter -> "footer"
+                    }
+                },
+            ) { idx ->
+                when (val item = flatItems[idx]) {
                     is WebtoonFlatItem.Page -> {
-                        val key = ReaderImageKey(item.url, targetSize.width, targetSize.height)
-                        val imgState = pageStates[key] ?: PageImageState.Idle
+                        val key = flatImageKeys[idx] ?: remember(item.url, targetSize) {
+                            ReaderImageKey(item.url, targetSize.width, targetSize.height)
+                        }
+                        val imgState = remember(key, pageStatesState) {
+                            derivedStateOf { pageStatesState.value[key] ?: PageImageState.Idle }
+                        }.value
                         if (imgState is PageImageState.Ready) {
                             if (imgState.hdTiles.isNotEmpty()) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -1284,24 +1459,33 @@ private fun WebtoonReaderViewport(
                                             bitmap = tile,
                                             contentDescription = if (tileIdx == 0) "Page ${item.pageIndex + 1} of ${item.pageCount}" else null,
                                             contentScale = ContentScale.FillWidth,
-                                            filterQuality = FilterQuality.High,
+                                            filterQuality = FilterQuality.Medium,
                                             modifier = Modifier.fillMaxWidth(),
                                         )
                                     }
                                 }
                             } else {
-                                Image(
-                                    painter = imgState.image.asPainter(platformContext, filterQuality = FilterQuality.High),
-                                    contentDescription = "Page ${item.pageIndex + 1} of ${item.pageCount}",
-                                    contentScale = ContentScale.FillWidth,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
+                                val baseImage = imgState.image
+                                if (baseImage != null) {
+                                    val painter = remember(baseImage) {
+                                        baseImage.asPainter(platformContext, filterQuality = FilterQuality.Medium)
+                                    }
+                                    Image(
+                                        painter = painter,
+                                        contentDescription = "Page ${item.pageIndex + 1} of ${item.pageCount}",
+                                        contentScale = ContentScale.FillWidth,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
                             }
                         } else {
+                            val placeholderRatio = remember(item.url, imgState) {
+                                imageController.cachedAspectRatio(item.url)?.takeIf { it.isFinite() && it > 0f } ?: (2f / 3f)
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .aspectRatio(2f / 3f)
+                                    .aspectRatio(placeholderRatio)
                                     .background(Color(0xFF1B1B22)),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -1509,8 +1693,7 @@ private fun ChapterEndPanel(
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun ReaderChromeOverlay(
-    visible: Boolean,
-    state: ReaderUiState,
+    stateState: State<ReaderUiState>,
     mangaKey: MangaKey,
     currentChapter: Chapter?,
     sharedTransitionScope: SharedTransitionScope,
@@ -1531,6 +1714,8 @@ private fun ReaderChromeOverlay(
     onRetryManifest: () -> Unit,
     onControlFocusChange: (Boolean) -> Unit,
 ) {
+    val state = stateState.value
+    val visible = state.chromeVisible
     LaunchedEffect(visible) {
         if (!visible) onControlFocusChange(false)
     }
@@ -1722,6 +1907,16 @@ private fun ReaderChromeOverlay(
                                             .clickable(onClick = onOpenJump)
                                             .padding(horizontal = 6.dp, vertical = 10.dp),
                                     )
+                                    val defaultSliderColors = SliderDefaults.colors()
+                                    val primaryColor = MaterialTheme.colorScheme.primary
+                                    val inactiveTrackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.24f)
+                                    val sliderColors = remember(defaultSliderColors, primaryColor, inactiveTrackColor) {
+                                        defaultSliderColors.copy(
+                                            thumbColor = primaryColor,
+                                            activeTrackColor = primaryColor,
+                                            inactiveTrackColor = inactiveTrackColor,
+                                        )
+                                    }
                                     Slider(
                                         value = (displayedPageIndex + 1).toFloat(),
                                         onValueChange = { raw ->
@@ -1732,11 +1927,7 @@ private fun ReaderChromeOverlay(
                                             draggingPageIndex = null
                                         },
                                         valueRange = 1f..state.pages.size.toFloat(),
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = MaterialTheme.colorScheme.primary,
-                                            activeTrackColor = MaterialTheme.colorScheme.primary,
-                                            inactiveTrackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.24f),
-                                        ),
+                                        colors = sliderColors,
                                         modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
                                     )
                                     Text(
@@ -1906,10 +2097,14 @@ private fun ReaderChapterListContent(
         }
         HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
         LazyColumn(state = listState, modifier = Modifier.fillMaxWidth()) {
-            items(chapters, key = { it.id }) { chapter ->
+            items(
+                items = chapters,
+                key = { it.id },
+                contentType = { "chapter" },
+            ) { chapter ->
                 val isCurrent = chapter.id == currentChapterId
                 val cp = historyByChapterId[chapter.id]
-                val label = formatChapterLabel(chapter)
+                val label = remember(chapter) { formatChapterLabel(chapter) }
                 val status = when {
                     isCurrent -> "Current"
                     cp?.completed == true -> "Read"
@@ -2012,3 +2207,77 @@ private fun JumpToPageDialog(
         },
     )
 }
+
+private class FloatHolder(var value: Float = 0f)
+
+private class BooleanHolder(var value: Boolean = false)
+
+@Composable
+private fun ReaderProgressBar(
+    stateState: State<ReaderUiState>,
+    reduceMotion: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val state = stateState.value
+    if (state.pages.isEmpty()) return
+    val targetFraction = ((state.currentPageIndex + 1).toFloat() / state.pages.size.toFloat()).coerceIn(0f, 1f)
+    val progressFractionState = animateFloatAsState(
+        targetValue = targetFraction,
+        animationSpec = if (reduceMotion) tween(0) else tween(150),
+        label = "reader_progress",
+    )
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(2.5.dp)
+            .background(Color.White.copy(alpha = 0.12f)),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .fillMaxWidth()
+                .graphicsLayer {
+                    scaleX = progressFractionState.value
+                    transformOrigin = TransformOrigin(0f, 0.5f)
+                }
+                .background(MaterialTheme.colorScheme.primary),
+        )
+    }
+}
+
+@Composable
+private fun ChapterEndOverlayHost(
+    stateState: State<ReaderUiState>,
+    settings: ReaderSettings,
+    onNextChapter: () -> Unit,
+    onRetryAutoNext: () -> Unit,
+    onDismissEnd: () -> Unit,
+) {
+    val state = stateState.value
+    if (!state.chapterEndReached) return
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .safeDrawingPadding()
+            .padding(16.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        ChapterEndPanel(
+            state = state,
+            settings = settings,
+            onNextChapter = onNextChapter,
+            onRetryAutoNext = onRetryAutoNext,
+            onDismissEnd = onDismissEnd,
+        )
+    }
+}
+
+private data class WebtoonViewportSnapshotKey(
+    val firstVisibleFlatIndex: Int,
+    val lastVisibleFlatIndex: Int,
+    val flatPagesCount: Int,
+    val leadingIndex: Int,
+    val offsetBucket: Int,
+    val canScrollForward: Boolean,
+    val leadingReady: Boolean,
+)

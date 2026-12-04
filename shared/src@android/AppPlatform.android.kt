@@ -28,6 +28,8 @@ import coil3.compose.LocalPlatformContext
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsBytes
 import coil3.disk.DiskCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +37,8 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import okio.Path.Companion.toPath
 import java.io.File
@@ -47,6 +51,7 @@ private class AndroidAppPlatform(
     override val cacheDirPath: String = appContext.cacheDir.absolutePath
     override val defaultFullscreen: Boolean = true
     override val defaultKeepScreenOn: Boolean = true
+    override val memoryCacheMaxBytes: Long = 96L * 1024L * 1024L
 
     override fun ensureDirectories() {
         File(dataDirPath).mkdirs()
@@ -54,6 +59,7 @@ private class AndroidAppPlatform(
     }
 
     override fun createHttpClient(): HttpClient = HttpClient(OkHttp) {
+        engine { dns = CustomDns }
         install(HttpTimeout) {
             connectTimeoutMillis = 10_000L
             socketTimeoutMillis = 30_000L
@@ -131,6 +137,8 @@ private object AndroidServicesHolder {
     @Volatile
     private var instance: AppServices? = null
 
+    fun peekOrNull(): AppServices? = instance
+
     fun get(context: Context): AppServices {
         instance?.let { return it }
         return synchronized(this) {
@@ -140,6 +148,17 @@ private object AndroidServicesHolder {
                     platform = AndroidAppPlatform(appContext),
                     platformContext = appContext,
                 ).also { instance = it }
+            }
+        }
+    }
+}
+
+fun clearAndroidAutoCacheOnDestroyIfEnabled(context: Context) {
+    val services = AndroidServicesHolder.peekOrNull() ?: return
+    if (services.shouldClearCacheOnClose()) {
+        runBlocking(Dispatchers.IO) {
+            withTimeoutOrNull(1500L) {
+                services.prepareForClose()
             }
         }
     }
@@ -228,46 +247,52 @@ internal actual suspend fun decodeHdWebtoonTiles(
     maxWidthPx: Int,
     currentRenderedWidthPx: Int,
     maxSingleHeightPx: Int,
+    httpClient: HttpClient?,
 ): List<ImageBitmap> = withContext(Dispatchers.IO) {
     runCatching {
+        val isRemote = source.startsWith("http://") || source.startsWith("https://")
+        val remoteBytes = if (isRemote) {
+            val bytes = httpClient?.get(source)?.bodyAsBytes()
+            if (bytes == null || bytes.isEmpty()) return@runCatching emptyList()
+            bytes
+        } else {
+            null
+        }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(source, bounds)
+        if (remoteBytes != null) {
+            BitmapFactory.decodeByteArray(remoteBytes, 0, remoteBytes.size, bounds)
+        } else {
+            BitmapFactory.decodeFile(source, bounds)
+        }
         val origW = bounds.outWidth
         val origH = bounds.outHeight
         if (origW <= 0 || origH <= 0) return@withContext emptyList()
 
-        val targetW = minOf(origW, maxWidthPx).coerceAtLeast(1)
-        if (origH <= maxSingleHeightPx || currentRenderedWidthPx >= targetW) {
+        if (origH <= maxSingleHeightPx && currentRenderedWidthPx >= origW) {
             return@withContext emptyList()
         }
 
         @Suppress("DEPRECATION")
-        val decoder = BitmapRegionDecoder.newInstance(source, false)
+        val decoder = if (remoteBytes != null) {
+            BitmapRegionDecoder.newInstance(remoteBytes, 0, remoteBytes.size, false)
+        } else {
+            BitmapRegionDecoder.newInstance(source, false)
+        }
         try {
-            val scale = targetW.toFloat() / origW.toFloat()
-            val sliceOrigH = (2048f / scale).toInt().coerceIn(256, origH)
-            val tiles = ArrayList<ImageBitmap>((origH + sliceOrigH - 1) / sliceOrigH)
+            val effectiveTileHeight = maxOf(2048, (origH + 24 - 1) / 24)
+            if (effectiveTileHeight > 8192) return@withContext emptyList()
+            val tileCount = ((origH + effectiveTileHeight - 1) / effectiveTileHeight).coerceAtMost(24)
+            val tiles = ArrayList<ImageBitmap>(tileCount)
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = 1
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
             var top = 0
-            while (top < origH) {
-                val bottom = minOf(origH, top + sliceOrigH)
-                val opts = BitmapFactory.Options().apply {
-                    if (targetW < origW) {
-                        inScaled = true
-                        inDensity = origW
-                        inTargetDensity = targetW
-                    }
-                }
+            while (top < origH && tiles.size < 24) {
+                val bottom = minOf(origH, top + effectiveTileHeight)
                 val decoded = decoder.decodeRegion(Rect(0, top, origW, bottom), opts)
                     ?: return@withContext emptyList()
-                val finalBmp = if (decoded.width > targetW) {
-                    val scaledH = ((bottom - top) * scale).toInt().coerceAtLeast(1)
-                    Bitmap.createScaledBitmap(decoded, targetW, scaledH, true).also { scaled ->
-                        if (scaled !== decoded) decoded.recycle()
-                    }
-                } else {
-                    decoded
-                }
-                tiles.add(finalBmp.asImageBitmap())
+                tiles.add(decoded.asImageBitmap())
                 top = bottom
             }
             tiles

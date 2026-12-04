@@ -46,6 +46,12 @@ internal class MangaRepository(
     private val api: MangaApi,
     private val metadataDiskCache: DiskCache?,
     private val scope: CoroutineScope,
+    private val shouldDiskCache: () -> Boolean = { true },
+    private val localChapterPages: (suspend (source: String, chapterId: String) -> ChapterPages?)? = null,
+    private val onDiskEntryWritten: ((key: String, bytes: Long, label: String) -> Unit)? = null,
+    private val onDiskEntryRemoved: ((key: String) -> Unit)? = null,
+    private val onSeriesDetailsLoaded: (suspend (source: String, details: MangaDetails) -> Unit)? = null,
+    private val onChapterPagesLoaded: (suspend (source: String, chapterId: String, pages: ChapterPages) -> Unit)? = null,
     private val clockMs: () -> Long = { currentTimeMillis() },
 ) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -79,15 +85,31 @@ internal class MangaRepository(
         source: String,
         mangaId: String,
         forceRefresh: Boolean = false,
-    ): RepoResult<MangaDetails> =
-        load(api.details(source, mangaId), CachePolicy.DETAILS, forceRefresh) { false }
+    ): RepoResult<MangaDetails> {
+        val result = load(api.details(source, mangaId), CachePolicy.DETAILS, forceRefresh) { false }
+        if (!result.isStaleSavedData) {
+            onSeriesDetailsLoaded?.invoke(source, result.value)
+        }
+        return result
+    }
 
     suspend fun pages(
         source: String,
         chapterId: String,
         forceRefresh: Boolean = false,
-    ): RepoResult<ChapterPages> =
-        load(api.pages(source, chapterId), CachePolicy.PAGES, forceRefresh) { it.pages.isEmpty() }
+    ): RepoResult<ChapterPages> {
+        if (!forceRefresh && localChapterPages != null) {
+            val local = localChapterPages.invoke(source, chapterId)
+            if (local != null && local.pages.isNotEmpty()) {
+                return RepoResult(local, isStaleSavedData = false)
+            }
+        }
+        val result = load(api.pages(source, chapterId), CachePolicy.PAGES, forceRefresh) { it.pages.isEmpty() }
+        if (!result.isStaleSavedData && result.value.pages.isNotEmpty()) {
+            onChapterPagesLoaded?.invoke(source, chapterId, result.value)
+        }
+        return result
+    }
 
     suspend fun clearAll() {
         val entriesToCancel: List<InFlightEntry>
@@ -106,6 +128,8 @@ internal class MangaRepository(
     suspend fun diskCacheSizeBytes(): Long = diskMutex.withLock {
         runCatching { metadataDiskCache?.size ?: 0L }.getOrDefault(0L)
     }
+
+    suspend fun removeDiskEntryByKey(key: String) = removeDiskEntry(key)
 
     @Suppress("UNCHECKED_CAST")
     private suspend fun <T : Any> load(
@@ -138,7 +162,7 @@ internal class MangaRepository(
             } else {
                 if (existing != null && forceRefresh && !existing.isForced) {
                     inFlight.remove(key)
-                    existing.job.cancel()
+                    if (existing.consumers == 0) existing.job.cancel()
                 }
                 val startGen = clearGeneration
                 val job = Job(scope.coroutineContext[Job])
@@ -247,13 +271,13 @@ internal class MangaRepository(
                             }
                         }
                     }
-                    if (policy.diskBacked) {
+                    if (policy.diskBacked && shouldDiskCache()) {
                         val staleUntilMs = if (directives.allowStaleFallback) {
                             now + STALE_FALLBACK_WINDOW_MS
                         } else {
                             0L
                         }
-                        writeDiskEntry(
+                        val written = writeDiskEntry(
                             key = key,
                             bytes = response.bytes,
                             metadata = DiskMetadata(
@@ -263,6 +287,9 @@ internal class MangaRepository(
                             ),
                             expectedGeneration = startGeneration,
                         )
+                        if (written) {
+                            onDiskEntryWritten?.invoke(key, response.bytes.size.toLong(), call.url.encodedPath)
+                        }
                     }
                 }
             }
@@ -296,27 +323,40 @@ internal class MangaRepository(
         key: String,
         decode: (ByteArray) -> T,
         isEmptyValue: (T) -> Boolean,
-    ): DiskRead<T> = diskMutex.withLock {
-        val cache = metadataDiskCache ?: return@withLock DiskRead.Miss
-        val snapshot = runCatching { cache.openSnapshot(key) }.getOrNull() ?: return@withLock DiskRead.Miss
+    ): DiskRead<T> {
+        val cache = metadataDiskCache ?: return DiskRead.Miss
+        var readFailure = false
+        val rawPair: Pair<String, ByteArray>? = diskMutex.withLock {
+            val snapshot = runCatching { cache.openSnapshot(key) }.getOrNull() ?: return@withLock null
+            try {
+                snapshot.use { snap ->
+                    val fs = cache.fileSystem
+                    val metaText = fs.read(snap.metadata) { readUtf8() }
+                    val dataBytes = fs.read(snap.data) { readByteArray() }
+                    metaText to dataBytes
+                }
+            } catch (_: Throwable) {
+                readFailure = true
+                runCatching { cache.remove(key) }
+                null
+            }
+        }
+        if (readFailure || rawPair == null) return DiskRead.Miss
+
+        val (metaText, dataBytes) = rawPair
         var deleteCorrupt = false
         val result: DiskRead<T> = try {
-            snapshot.use { snap ->
-                val fs = cache.fileSystem
-                val metaText = fs.read(snap.metadata) { readUtf8() }
-                val meta = json.decodeFromString<DiskMetadata>(metaText)
-                val dataBytes = fs.read(snap.data) { readByteArray() }
-                val value = decode(dataBytes)
-                if (isEmptyValue(value)) {
-                    deleteCorrupt = true
-                    DiskRead.Miss
-                } else {
-                    val now = clockMs()
-                    when {
-                        now < meta.freshUntilMs -> DiskRead.Fresh(value, meta.freshUntilMs)
-                        meta.staleUntilMs > 0L && now < meta.staleUntilMs -> DiskRead.Stale(value)
-                        else -> DiskRead.Miss
-                    }
+            val meta = json.decodeFromString<DiskMetadata>(metaText)
+            val value = decode(dataBytes)
+            if (isEmptyValue(value)) {
+                deleteCorrupt = true
+                DiskRead.Miss
+            } else {
+                val now = clockMs()
+                when {
+                    now < meta.freshUntilMs -> DiskRead.Fresh(value, meta.freshUntilMs)
+                    meta.staleUntilMs > 0L && now < meta.staleUntilMs -> DiskRead.Stale(value)
+                    else -> DiskRead.Miss
                 }
             }
         } catch (_: Throwable) {
@@ -324,9 +364,11 @@ internal class MangaRepository(
             DiskRead.Miss
         }
         if (deleteCorrupt) {
-            runCatching { cache.remove(key) }
+            diskMutex.withLock {
+                runCatching { cache.remove(key) }
+            }
         }
-        result
+        return result
     }
 
     private suspend fun writeDiskEntry(
@@ -334,32 +376,41 @@ internal class MangaRepository(
         bytes: ByteArray,
         metadata: DiskMetadata,
         expectedGeneration: Long,
-    ) = diskMutex.withLock {
-        val cache = metadataDiskCache ?: return@withLock
-        val stillValid = stateMutex.withLock { clearGeneration == expectedGeneration }
-        if (!stillValid) return@withLock
-        val editor = runCatching { cache.openEditor(key) }.getOrNull() ?: return@withLock
-        try {
-            val fs = cache.fileSystem
-            fs.write(editor.metadata) {
-                writeUtf8(json.encodeToString(DiskMetadata.serializer(), metadata))
+    ): Boolean {
+        val cache = metadataDiskCache ?: return false
+        val metaJson = json.encodeToString(DiskMetadata.serializer(), metadata)
+        return diskMutex.withLock {
+            val stillValid = stateMutex.withLock { clearGeneration == expectedGeneration }
+            if (!stillValid) return@withLock false
+            val editor = runCatching { cache.openEditor(key) }.getOrNull() ?: return@withLock false
+            try {
+                val fs = cache.fileSystem
+                fs.write(editor.metadata) {
+                    writeUtf8(metaJson)
+                }
+                fs.write(editor.data) {
+                    write(bytes)
+                }
+                val commitValid = stateMutex.withLock { clearGeneration == expectedGeneration }
+                if (commitValid) {
+                    editor.commit()
+                    true
+                } else {
+                    editor.abort()
+                    false
+                }
+            } catch (_: Throwable) {
+                runCatching { editor.abort() }
+                false
             }
-            fs.write(editor.data) {
-                write(bytes)
-            }
-            val commitValid = stateMutex.withLock { clearGeneration == expectedGeneration }
-            if (commitValid) {
-                editor.commit()
-            } else {
-                editor.abort()
-            }
-        } catch (_: Throwable) {
-            runCatching { editor.abort() }
         }
     }
 
-    private suspend fun removeDiskEntry(key: String) = diskMutex.withLock {
-        runCatching { metadataDiskCache?.remove(key) }
+    private suspend fun removeDiskEntry(key: String) {
+        diskMutex.withLock {
+            runCatching { metadataDiskCache?.remove(key) }
+        }
+        onDiskEntryRemoved?.invoke(key)
     }
 
     private data class CacheDirectives(

@@ -233,8 +233,9 @@ class ReaderImageReuseTest {
             )
             assertEquals(1, refreshCount.get())
 
-            awaitCondition("refreshed page becomes ready") {
-                controller.pageStates.value[ReaderImageKey(freshUrl, webtoonSize.width, webtoonSize.height)] is PageImageState.Ready
+            awaitCondition("refreshed page becomes ready with HD tiles") {
+                val state = controller.pageStates.value[ReaderImageKey(freshUrl, webtoonSize.width, webtoonSize.height)]
+                state is PageImageState.Ready && state.hdTiles.isNotEmpty()
             }
             val ready = controller.pageStates.value[ReaderImageKey(freshUrl, webtoonSize.width, webtoonSize.height)]
             assertIs<PageImageState.Ready>(ready)

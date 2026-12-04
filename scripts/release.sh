@@ -4,7 +4,9 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-VERSION="1.0.0"
+VERSION="${RELEASE_VERSION:-1.0.0}"
+VERSION="${VERSION#v}"
+APP_VERSION="${VERSION%%-*}"
 APP_NAME="Fana Cumik"
 DIST_ANDROID="$ROOT_DIR/dist/android"
 DIST_DESKTOP="$ROOT_DIR/dist/desktop"
@@ -117,13 +119,14 @@ if command -v jlink >/dev/null 2>&1 && command -v jpackage >/dev/null 2>&1; then
   jpackage \
     --type app-image \
     --name "$APP_NAME" \
-    --app-version "$VERSION" \
+    --app-version "$APP_VERSION" \
     --vendor "masfana" \
     --input "$INPUT_DIR" \
     --main-jar fana-cumik.jar \
     --main-class org.springframework.boot.loader.launch.JarLauncher \
     --runtime-image "$RUNTIME_DIR" \
     --icon "$ROOT_DIR/desktopApp/resources/icon.png" \
+    --java-options "-XX:MaxRAMPercentage=50 -XX:+UseG1GC" \
     --dest "$APP_IMG_DIR"
 
   if command -v strip >/dev/null 2>&1; then
@@ -132,6 +135,48 @@ if command -v jlink >/dev/null 2>&1 && command -v jpackage >/dev/null 2>&1; then
 
   TAR_OUT="$DIST_DESKTOP/fana-cumik-${VERSION}-linux-x64.tar.xz"
   tar -C "$APP_IMG_DIR" -cf - "$APP_NAME" | xz -9 -T0 > "$TAR_OUT"
+
+  APPIMAGE_OUT="$DIST_DESKTOP/fana-cumik-${VERSION}-linux-x64.AppImage"
+  APPIMAGETOOL="${APPIMAGETOOL_BIN:-}"
+  if [ -z "$APPIMAGETOOL" ] && command -v appimagetool >/dev/null 2>&1; then
+    APPIMAGETOOL="$(command -v appimagetool)"
+  fi
+
+  if [ -n "$APPIMAGETOOL" ] && command -v "$APPIMAGETOOL" >/dev/null 2>&1; then
+    echo "==> Building Linux x64 AppImage..."
+    APPDIR="$WORK_DIR/AppDir"
+    rm -rf "$APPDIR"
+    mkdir -p "$APPDIR/usr"
+    cp -a "$APP_IMG_DIR/$APP_NAME/." "$APPDIR/usr/"
+
+    cat > "$APPDIR/AppRun" <<'EOF'
+#!/usr/bin/env sh
+HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+exec "$HERE/usr/bin/Fana Cumik" "$@"
+EOF
+    chmod +x "$APPDIR/AppRun"
+
+    cat > "$APPDIR/fana-cumik.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Fana Cumik
+Exec="Fana Cumik"
+Icon=fana-cumik
+Categories=Graphics;Viewer;
+Terminal=false
+EOF
+
+    cp "$ROOT_DIR/desktopApp/resources/icon.png" "$APPDIR/fana-cumik.png"
+    cp "$ROOT_DIR/desktopApp/resources/icon.png" "$APPDIR/.DirIcon"
+
+    ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" "$APPDIR" "$APPIMAGE_OUT"
+  elif [ "${REQUIRE_APPIMAGE:-0}" = "1" ]; then
+    echo "ERROR: appimagetool is required (REQUIRE_APPIMAGE=1) but was not found or is not executable." >&2
+    exit 1
+  fi
+elif [ "${REQUIRE_APPIMAGE:-0}" = "1" ]; then
+  echo "ERROR: jlink and jpackage are required for AppImage build (REQUIRE_APPIMAGE=1)." >&2
+  exit 1
 fi
 
 DIST_RELEASE="$ROOT_DIR/dist/release"
@@ -142,6 +187,9 @@ cp "$DIST_ANDROID/fana-cumik-${VERSION}-release.aab" "$DIST_RELEASE/fana-cumik-a
 cp "$OPT_JAR" "$DIST_RELEASE/fana-cumik-desktop.jar"
 if [ -f "$DIST_DESKTOP/fana-cumik-${VERSION}-linux-x64.tar.xz" ]; then
   cp "$DIST_DESKTOP/fana-cumik-${VERSION}-linux-x64.tar.xz" "$DIST_RELEASE/fana-cumik-linux-x64.tar.xz"
+fi
+if [ -f "$DIST_DESKTOP/fana-cumik-${VERSION}-linux-x64.AppImage" ]; then
+  cp "$DIST_DESKTOP/fana-cumik-${VERSION}-linux-x64.AppImage" "$DIST_RELEASE/fana-cumik-linux-x64.AppImage"
 fi
 (cd "$DIST_RELEASE" && sha256sum fana-cumik-* > SHA256SUMS.txt)
 

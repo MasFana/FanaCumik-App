@@ -9,6 +9,10 @@
     <meta property="og:description" content="Minimalist manga & webtoon reader for Android, Desktop and Web.">
     <meta property="og:image" content="https://raw.githubusercontent.com/MasFana/FanaCumik-App/main/FanaCumik-Mascot-Vector.svg">
     <link rel="icon" type="image/svg+xml" href="mascot.svg">
+    <link rel="modulepreload" href="webApp.mjs" />
+    <link rel="modulepreload" href="skiko.mjs" />
+    <link rel="preload" href="webApp.wasm" as="fetch" crossorigin="anonymous" />
+    <link rel="preload" href="skiko.wasm" as="fetch" crossorigin="anonymous" />
     <title>Fana Cumik</title>
     <style>
         :root {
@@ -52,11 +56,20 @@
     <div id="compose-root"></div>
 {{kotlin.scripts}}
     <script>
-        // Safety net if the wasm bundle cannot boot at all.
-        setTimeout(function () {
+        (function () {
             var boot = document.getElementById("boot");
-            if (boot) boot.classList.add("hidden");
-        }, 8000);
+            if (!boot) return;
+            boot.addEventListener("transitionend", function () {
+                if (boot.classList.contains("hidden")) boot.style.display = "none";
+            });
+            // Safety net if the wasm bundle cannot boot at all.
+            setTimeout(function () {
+                boot.classList.add("hidden");
+                setTimeout(function () {
+                    if (boot.classList.contains("hidden")) boot.style.display = "none";
+                }, 250);
+            }, 8000);
+        })();
     </script>
 </body>
 </html>

@@ -15,6 +15,13 @@ class MainActivity : ComponentActivity() {
             App()
         }
     }
+
+    override fun onDestroy() {
+        if (isFinishing) {
+            clearAndroidAutoCacheOnDestroyIfEnabled(applicationContext)
+        }
+        super.onDestroy()
+    }
 }
 
 @Preview

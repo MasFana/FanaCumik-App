@@ -17,6 +17,7 @@ import okio.Path.Companion.toPath
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -296,6 +297,60 @@ class MangaApiTest {
             gate.complete(Unit)
             job.await()
 
+            assertEquals(0L, repo.diskCacheSizeBytes())
+        } finally {
+            server.stop(0)
+            scope.cancel()
+            client.close()
+            diskCache.shutdown()
+            tempDir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `repository respects shouldDiskCache false and localChapterPages offline shortcut`() = runBlocking<Unit> {
+        val tempDir = Files.createTempDirectory("fana-disk-toggle-test")
+        val serverHits = AtomicInteger(0)
+        val allowDiskCache = AtomicBoolean(false)
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/sources/mangadex/pages") { ex ->
+            serverHits.incrementAndGet()
+            val body = """{"id":"net_ch","pages":["https://cdn.example/net1.jpg"]}""".toByteArray()
+            ex.responseHeaders.add("Cache-Control", "max-age=60")
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+            ex.close()
+        }
+        server.start()
+
+        val client = createClient()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val diskCache = DiskCache.Builder()
+            .directory(tempDir.toString().toPath())
+            .maxSizeBytes(4L * 1024L * 1024L)
+            .build()
+
+        try {
+            val api = MangaApi(client, Url("http://127.0.0.1:${server.address.port}/"))
+            val repo = MangaRepository(
+                api = api,
+                metadataDiskCache = diskCache,
+                scope = scope,
+                shouldDiskCache = { allowDiskCache.get() },
+                localChapterPages = { _, ch ->
+                    if (ch == "local_ch") ChapterPages("local_ch", listOf("https://cdn.example/local1.jpg")) else null
+                },
+            )
+
+            val localRes = repo.pages("mangadex", "local_ch")
+            assertEquals(0, serverHits.get())
+            assertFalse(localRes.isStaleSavedData)
+            assertEquals(listOf("https://cdn.example/local1.jpg"), localRes.value.pages)
+
+            val netRes = repo.pages("mangadex", "net_ch")
+            assertEquals(1, serverHits.get())
+            assertEquals(listOf("https://cdn.example/net1.jpg"), netRes.value.pages)
             assertEquals(0L, repo.diskCacheSizeBytes())
         } finally {
             server.stop(0)

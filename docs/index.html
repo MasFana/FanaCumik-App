@@ -36,7 +36,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fira+Sans+Condensed:wght@800;900&family=Fira+Sans:wght@400;500;700;900&display=swap" media="print" onload="this.media='all'" />
   <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fira+Sans+Condensed:wght@800;900&family=Fira+Sans:wght@400;500;700;900&display=swap" /></noscript>
 
-  <script type="application/ld+json">
+  <script type="application/ld+json" id="ld-json">
     {
       "@context": "https://schema.org",
       "@graph": [
@@ -50,7 +50,7 @@
           "name": "Fana Cumik",
           "applicationCategory": "UtilitiesApplication",
           "operatingSystem": "Android, Linux, Windows, macOS, Web",
-          "softwareVersion": "1.0.1",
+          "softwareVersion": "Latest",
           "datePublished": "2026-12-03",
           "description": "Open-source Kotlin Multiplatform manga and webtoon reader for Android, Desktop, and WebAssembly with HD 2048px strip tiling, Paged RTL/LTR modes, 2x zoom, and SQLite or localStorage reading checkpoints.",
           "url": "https://masfana.github.io/FanaCumik-App/",
@@ -114,7 +114,7 @@
       --rule: #2A2A34;
       --control-border: #6E6E7D;
       --cel-shadow: #050507;
-      --scrim: rgba(10, 11, 15, 0.88);
+      --scrim: rgba(10, 11, 15, 0.86);
       --tone-dot: rgba(244, 239, 231, 0.08);
     }
     html[data-theme="paper"] {
@@ -128,7 +128,7 @@
       --rule: #CFC6B8;
       --control-border: #787066;
       --cel-shadow: #101115;
-      --scrim: rgba(16, 17, 21, 0.86);
+      --scrim: rgba(16, 17, 21, 0.84);
       --tone-dot: rgba(16, 17, 21, 0.08);
     }
 
@@ -164,18 +164,42 @@
     .skip-link {
       position: absolute; left: 12px; top: -100px; z-index: 60;
       background: var(--accent); color: var(--on-accent);
-      padding: 10px 14px; font-weight: 700; border-radius: 3px;
+      padding: 10px 14px; font-weight: 700; border-radius: 4px;
     }
     .skip-link:focus { top: 12px; }
 
-    .wrap { max-width: 1240px; margin: 0 auto; padding: 0 28px; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .wrap { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
 
-    /* Masthead */
+    /* Left Manga Chapter Spine Rail (wide screens, mirrors reader chapter dock & OG card) */
+    .chapter-rail {
+      position: fixed; left: 14px; top: 50%; transform: translateY(-50%);
+      z-index: 15; display: none; flex-direction: column; gap: 4px;
+      background: var(--surface); border: 1px solid var(--control-border);
+      border-radius: 4px; padding: 6px;
+    }
+    .rail-item {
+      display: grid; grid-template-columns: auto auto; align-items: center; gap: 6px;
+      min-width: 44px; min-height: 36px; padding: 4px 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.78rem; font-weight: 700; color: var(--muted);
+      border-radius: 2px; text-decoration: none;
+    }
+    .rail-item:hover { color: var(--ink); background: var(--panel); text-decoration: none; }
+    .rail-item[aria-current="location"] {
+      background: var(--accent); color: var(--on-accent);
+    }
+    .rail-item .rail-tick {
+      width: 12px; height: 2px; background: currentColor; opacity: 0.7;
+    }
+    @media (min-width: 1380px) {
+      .chapter-rail { display: flex; }
+    }
+
+    /* Sticky Masthead */
     .masthead {
       position: sticky; top: 0; z-index: 30;
       background: var(--bg);
-      border-bottom: 1px solid var(--rule);
+      border-bottom: 2px solid var(--rule);
     }
     .masthead-inner {
       display: flex; align-items: center; justify-content: space-between;
@@ -184,103 +208,79 @@
     .brand {
       display: inline-flex; align-items: center; gap: 10px;
       color: var(--ink); font-family: "Fira Sans Condensed", "Fira Sans", sans-serif;
-      font-weight: 900; font-size: 1.2rem; letter-spacing: 0.02em; text-transform: uppercase;
-      min-height: 44px; min-width: 44px;
+      font-weight: 900; font-size: 1.15rem; letter-spacing: 0.02em; text-transform: uppercase;
+      min-height: 44px;
     }
     .brand:hover { text-decoration: none; }
-    .brand img { width: 34px; height: 34px; display: block; border-radius: 4px; }
-
-    .nav-group { display: flex; align-items: center; gap: 8px; }
-    .nav-links { display: flex; align-items: center; gap: 4px; font-size: 0.92rem; }
+    .brand img { width: 36px; height: 36px; display: block; }
+    .nav-group { display: flex; align-items: center; gap: 10px; }
+    .nav-links { display: flex; align-items: center; gap: 6px; font-size: 0.92rem; }
     .nav-links a {
-      color: var(--muted); font-weight: 600; padding: 10px 12px; min-height: 44px; min-width: 44px;
-      display: inline-flex; align-items: center; border-radius: 3px;
+      color: var(--muted); font-weight: 600; padding: 10px 10px; min-height: 44px;
+      display: inline-flex; align-items: center; border-radius: 4px;
     }
     .nav-links a:hover { color: var(--ink); background: var(--panel); text-decoration: none; }
 
-    .nav-dl-cta {
-      display: inline-flex; align-items: center; justify-content: center;
-      min-height: 44px; min-width: 44px; padding: 8px 14px;
-      background: var(--accent); color: var(--on-accent);
-      font-weight: 700; font-size: 0.86rem; border-radius: 3px;
-      border: 1px solid var(--accent);
-    }
-    .nav-dl-cta:hover { text-decoration: none; filter: brightness(1.06); }
-
     .theme-btn, .menu-btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-      padding: 8px 12px; min-height: 44px; min-width: 44px;
-      background: var(--surface); color: var(--ink);
-      border: 1px solid var(--control-border); border-radius: 3px;
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 8px 12px; min-height: 44px;
+      background: var(--panel); color: var(--ink);
+      border: 1px solid var(--control-border); border-radius: 4px;
       font-size: 0.86rem; font-weight: 700;
     }
     .theme-btn:hover, .menu-btn:hover { border-color: var(--accent); }
     .theme-btn:active, .menu-btn:active { transform: translate(1px, 1px); }
-    .swatch-box {
-      width: 11px; height: 11px; background: var(--accent); display: inline-block; flex: 0 0 auto;
+    .swatch-dot {
+      width: 10px; height: 10px; border-radius: 2px;
+      background: var(--accent); display: inline-block; flex: 0 0 auto;
     }
     .menu-btn { display: none; }
 
     .mobile-drawer {
       border-top: 1px solid var(--rule);
       background: var(--surface);
-      padding: 12px 0 16px;
+      padding: 10px 0 14px;
     }
-    .mobile-drawer nav { display: grid; gap: 8px; }
+    .mobile-drawer[hidden] { display: none; }
+    .mobile-drawer nav { display: grid; gap: 6px; }
     .mobile-drawer a {
       display: flex; align-items: center; justify-content: space-between;
-      min-height: 46px; padding: 10px 14px; border-radius: 3px;
+      min-height: 44px; padding: 10px 12px; border-radius: 4px;
       color: var(--ink); font-weight: 600; background: var(--panel);
       border: 1px solid var(--control-border);
     }
 
-    /* Band 1: Asymmetric Hero & Direct Download Desk */
-    .hero {
-      padding: 38px 0 56px;
+    /* Hero Cover Spread */
+    .spread {
       display: grid;
-      grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.12fr);
-      gap: 40px;
-      align-items: center;
+      grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.18fr);
+      gap: 36px; align-items: center;
+      padding: 40px 0 54px;
+      border-bottom: 2px solid var(--rule);
     }
-    .hero > * { min-width: 0; }
-
-    .hero-kicker {
-      margin: 0 0 10px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.8rem; font-weight: 700; letter-spacing: 0.08em;
-      text-transform: uppercase; color: var(--accent);
-    }
-    .hero h1 {
+    .spread > *, .mode-spread > *, .mode-view > *, .ledger > * { min-width: 0; }
+    .spread-copy h1 {
       margin: 0 0 14px;
       font-family: "Fira Sans Condensed", "Fira Sans", sans-serif;
       font-weight: 900;
-      font-size: clamp(2.45rem, 4.7vw, 3.85rem);
-      line-height: 0.98;
-      letter-spacing: -0.02em;
+      font-size: clamp(2.2rem, 4.4vw, 3.6rem);
+      line-height: 1.02; letter-spacing: -0.02em;
     }
-    .hero-lead {
-      margin: 0 0 24px;
-      color: var(--muted);
-      font-size: clamp(1rem, 1.28vw, 1.1rem);
-      max-width: 50ch;
+    .spread-copy .lead {
+      margin: 0 0 22px; color: var(--muted);
+      font-size: clamp(1rem, 1.3vw, 1.08rem); max-width: 48ch;
     }
 
-    /* Direct Download Desk (unboxed editorial stack anchored on ground) */
-    .download-desk {
-      border-top: 2px solid var(--ink);
-      padding-top: 18px;
-      display: grid;
-      gap: 14px;
-    }
+    /* Primary CTA Row: Platform Download + Star on GitHub */
     .cta-row {
       display: flex; flex-wrap: wrap; gap: 10px; align-items: stretch;
     }
     .btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 10px;
-      min-height: 48px; min-width: 44px; padding: 10px 18px;
-      border-radius: 3px; font-weight: 700; font-size: 0.96rem;
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      min-height: 46px; padding: 10px 18px;
+      border-radius: 4px; font-weight: 700; font-size: 0.94rem;
       border: 2px solid var(--control-border);
-      background: var(--surface); color: var(--ink);
+      background: var(--panel); color: var(--ink);
       transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
     }
     .btn:hover {
@@ -294,422 +294,321 @@
     }
     .btn-primary {
       background: var(--accent); color: var(--on-accent); border-color: var(--accent);
-      font-size: 1rem; padding: 10px 22px;
     }
     .btn-primary:hover {
-      border-color: var(--ink);
       box-shadow: 4px 4px 0 var(--cel-shadow);
+      border-color: var(--ink);
     }
-    .btn-primary:active { box-shadow: 1px 1px 0 var(--cel-shadow); }
-    .btn-size {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.8rem; font-weight: 700;
-      padding: 2px 7px; border-radius: 2px;
-      background: var(--bg); color: var(--ink);
-      border: 1px solid var(--control-border);
-    }
-    .btn-primary .btn-size {
-      background: rgba(16, 17, 21, 0.18);
-      color: var(--on-accent);
-      border-color: currentColor;
+    .btn-primary:active {
+      box-shadow: 1px 1px 0 var(--cel-shadow);
     }
     .star-count {
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.8rem; padding: 2px 7px; border-radius: 2px;
-      background: var(--panel); border: 1px solid var(--control-border); color: var(--ink);
+      font-size: 0.82rem; padding: 2px 7px; border-radius: 3px;
+      background: var(--surface); border: 1px solid var(--control-border);
+      color: var(--ink);
     }
 
+    /* Platform detail & switcher strip */
+    .platform-bar {
+      margin-top: 12px;
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+      font-size: 0.85rem; color: var(--muted);
+    }
     .platform-switch {
-      display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+      display: inline-flex; flex-wrap: wrap; gap: 4px;
     }
     .os-chip {
-      min-height: 44px; min-width: 44px; padding: 8px 13px;
-      border-radius: 3px; border: 1px solid var(--control-border);
-      background: transparent; color: var(--muted);
-      font-size: 0.85rem; font-weight: 700;
-      transition: border-color 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+      min-height: 36px; padding: 6px 10px;
+      border-radius: 4px; border: 1px solid var(--control-border);
+      background: var(--surface); color: var(--muted);
+      font-size: 0.8rem; font-weight: 700;
+      transition: border-color 0.12s ease, color 0.12s ease;
     }
-    .os-chip:hover { color: var(--ink); border-color: var(--accent); background: var(--surface); }
+    .os-chip:hover { color: var(--ink); border-color: var(--accent); }
     .os-chip[aria-pressed="true"] {
       background: var(--panel); color: var(--ink); border-color: var(--accent);
-      box-shadow: inset 0 -2px 0 var(--accent);
     }
 
-    .desk-meta {
+    /* Secondary Bar Directly Below: Explore via Web */
+    .web-launch-bar {
+      margin-top: 16px;
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 8px 16px;
-      font-size: 0.86rem; color: var(--muted);
+      gap: 12px; padding: 12px 14px;
+      background: var(--surface); border: 2px solid var(--control-border); border-radius: 4px;
     }
-    .desk-links { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
-    .desk-links a {
-      font-weight: 700; min-height: 44px; display: inline-flex; align-items: center;
+    .web-launch-info { display: grid; gap: 2px; min-width: 0; }
+    .web-launch-info strong { font-size: 0.94rem; color: var(--ink); }
+    .web-launch-info span { font-size: 0.84rem; color: var(--muted); }
+    .web-launch-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .btn-web {
+      min-height: 44px; padding: 8px 14px;
+      background: var(--panel); color: var(--ink);
+      border: 2px solid var(--accent); border-radius: 4px;
+      font-weight: 700; font-size: 0.88rem;
+      display: inline-flex; align-items: center; gap: 6px;
+      transition: transform 0.14s ease, box-shadow 0.14s ease;
+    }
+    .btn-web:hover {
+      text-decoration: none;
+      transform: translate(-2px, -2px);
+      box-shadow: 3px 3px 0 var(--accent);
+    }
+    .mirror-link {
+      font-size: 0.84rem; font-weight: 600; color: var(--accent);
+      padding: 8px 4px; min-height: 44px; display: inline-flex; align-items: center;
     }
 
-    /* Live Overlapping Product Stage (Desktop Reader + Mobile Reader) */
-    .hero, .strip-band, .mechanics-band, .downloads-band {
-      scroll-margin-top: 76px;
-    }
-    .hero-visual {
-      display: grid;
-      gap: 10px;
-    }
-    .hero-stage-stack {
+    /* Hero Key-Visual Stage with Tonbo Print Crop Marks */
+    .hero-stage {
       position: relative;
-      padding-bottom: 24px;
-      padding-left: 24px;
-    }
-    .stage-desktop-frame {
-      position: relative;
-      display: block; width: 100%; padding: 0;
-      border: 2px solid var(--control-border); border-radius: 3px;
-      background: #101115; overflow: hidden;
-      box-shadow: 8px 8px 0 var(--cel-shadow);
-      aspect-ratio: 1120 / 700;
-    }
-    .stage-desktop-frame:hover { border-color: var(--accent); }
-    .stage-desktop-frame img {
-      display: block; width: 100%; height: 100%; object-fit: cover;
-    }
-    .stage-phone-dock {
-      position: absolute; left: 0; bottom: 0;
-      width: 28%; min-width: 126px; max-width: 176px;
-      padding: 0; border: 2px solid var(--ink); border-radius: 6px;
-      background: #101115; overflow: hidden;
+      padding: 14px;
+      background: var(--surface);
+      border: 2px solid var(--control-border);
+      border-radius: 4px;
       box-shadow: 6px 6px 0 var(--cel-shadow);
-      aspect-ratio: 520 / 1125;
-      transition: transform 0.16s ease, border-color 0.16s ease;
-    }
-    .stage-phone-dock:hover {
-      border-color: var(--accent);
-      transform: translate(-2px, -2px);
-    }
-    .stage-phone-dock img {
-      display: block; width: 100%; height: 100%; object-fit: cover;
     }
     .tonbo {
-      position: absolute; width: 14px; height: 14px; pointer-events: none; z-index: 2;
+      position: absolute; width: 14px; height: 14px; pointer-events: none;
       border-color: var(--accent); border-style: solid; border-width: 0;
     }
-    .tonbo-tr { top: 8px; right: 8px; border-top-width: 2px; border-right-width: 2px; }
-    .tonbo-tl { top: 8px; left: 32px; border-top-width: 2px; border-left-width: 2px; }
-    .hero-visual-caption {
-      margin: 0;
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
-      font-size: 0.82rem; color: var(--muted);
-    }
+    .tonbo-tl { top: 4px; left: 4px; border-top-width: 2px; border-left-width: 2px; }
+    .tonbo-tr { top: 4px; right: 4px; border-top-width: 2px; border-right-width: 2px; }
+    .tonbo-bl { bottom: 4px; left: 4px; border-bottom-width: 2px; border-left-width: 2px; }
+    .tonbo-br { bottom: 4px; right: 4px; border-bottom-width: 2px; border-right-width: 2px; }
 
-    /* Band 2: Continuous Webtoon-Strip Carousel */
-    .strip-band {
-      background: var(--surface);
-      border-top: 2px solid var(--rule);
-      border-bottom: 2px solid var(--rule);
-      padding: 44px 0 46px;
+    .stage-frame-btn {
+      display: block; width: 100%; padding: 0; border: 1px solid var(--rule);
+      border-radius: 2px; overflow: hidden; background: #101115;
+      aspect-ratio: 1200 / 630; position: relative;
     }
-    .strip-head {
-      display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
-      gap: 16px; margin-bottom: 18px;
+    .stage-frame-btn:hover { border-color: var(--accent); }
+    .stage-frame-img {
+      display: block; width: 100%; height: 100%; object-fit: contain;
+      transition: opacity 0.2s ease, transform 0.24s ease;
     }
-    .strip-head h2 {
-      margin: 0 0 6px;
-      font-family: "Fira Sans Condensed", "Fira Sans", sans-serif;
-      font-weight: 900;
-      font-size: clamp(1.65rem, 3vw, 2.3rem);
-      line-height: 1.05; letter-spacing: -0.01em;
+    .stage-frame-img.is-switching {
+      opacity: 0.25; transform: translateX(8px);
     }
-    .strip-head p { margin: 0; color: var(--muted); font-size: 0.96rem; max-width: 58ch; }
-
-    .strip-controls {
-      display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-    }
-    .strip-btn {
-      min-height: 44px; min-width: 44px; padding: 8px 14px;
-      border-radius: 3px; border: 1px solid var(--control-border);
-      background: var(--panel); color: var(--ink);
-      font-size: 0.86rem; font-weight: 700;
-      display: inline-flex; align-items: center; justify-content: center;
-    }
-    .strip-btn:hover { border-color: var(--accent); }
-    .strip-btn:active { transform: translate(1px, 1px); }
-    .strip-btn[aria-pressed="true"] {
-      background: var(--accent); color: var(--on-accent); border-color: var(--accent);
-    }
-    .strip-folio {
-      min-height: 44px; padding: 8px 12px;
-      display: inline-flex; align-items: center;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.84rem; font-weight: 700; color: var(--ink);
-      border: 1px solid var(--rule); border-radius: 3px; background: var(--bg);
-    }
-
-    /* Scrubber Ruler (mirrors reader page scrubber) */
-    .scrubber-wrap {
-      margin-bottom: 16px;
-      display: grid;
+    .stage-bar {
+      margin-top: 10px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
       gap: 8px;
     }
-    .scrubber-steps {
-      display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
-      padding-bottom: 2px;
+    .stage-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+    .stage-tab {
+      min-height: 40px; padding: 6px 11px;
+      border-radius: 4px; border: 1px solid var(--control-border);
+      background: var(--panel); color: var(--muted);
+      font-size: 0.82rem; font-weight: 700;
     }
-    .scrubber-steps::-webkit-scrollbar { display: none; }
-    .scrub-step {
-      flex: 0 0 auto;
-      min-height: 44px; min-width: 44px; padding: 8px 12px;
-      border: 1px solid var(--rule); border-radius: 3px;
-      background: var(--bg); color: var(--muted);
-      font-size: 0.8rem; font-weight: 700;
-      white-space: nowrap;
+    .stage-tab:hover { color: var(--ink); border-color: var(--accent); }
+    .stage-tab[aria-selected="true"] {
+      background: var(--accent); color: var(--on-accent); border-color: var(--accent);
     }
-    .scrub-step:hover { color: var(--ink); border-color: var(--control-border); }
-    .scrub-step[aria-current="step"] {
-      border-color: var(--accent); color: var(--ink);
-      background: var(--panel);
-    }
-    .scrubber-track {
-      height: 4px; width: 100%; background: var(--bg);
-      border: 1px solid var(--rule); border-radius: 2px; overflow: hidden;
-    }
-    .scrubber-fill {
-      height: 100%; width: 100%; background: var(--accent);
-      transform-origin: left center;
-      will-change: transform;
+    .stage-meta-tag {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.78rem; font-weight: 700; color: var(--muted);
     }
 
-    /* Continuous Filmstrip Track */
-    .strip-viewport {
-      width: 100%;
-      overflow-x: auto;
-      overflow-y: hidden;
-      scrollbar-width: none;
-      cursor: grab;
-      -webkit-overflow-scrolling: touch;
-      border-top: 2px solid var(--ink);
-      border-bottom: 2px solid var(--ink);
-      background: var(--bg);
+    /* Sections */
+    .sec { padding: 56px 0; border-bottom: 2px solid var(--rule); }
+    .sec:last-of-type { border-bottom: none; }
+    .sec-head {
+      display: flex; align-items: flex-end; justify-content: space-between;
+      flex-wrap: wrap; gap: 16px; margin-bottom: 24px;
     }
-    .strip-viewport::-webkit-scrollbar { display: none; }
-    .strip-viewport.is-dragging { cursor: grabbing; user-select: none; }
-
-    .strip-track {
-      display: flex;
-      align-items: stretch;
-      width: max-content;
-    }
-    .strip-set {
-      display: flex;
-      align-items: stretch;
-    }
-    .strip-panel {
-      margin: 0;
-      flex: 0 0 auto;
-      display: flex;
-      flex-direction: column;
-      width: min-content;
-      min-width: 224px;
-      border-right: 2px solid var(--rule);
-      background: var(--bg);
-    }
-    .strip-panel-head {
-      display: flex; justify-content: space-between; align-items: center; gap: 10px;
-      width: 0; min-width: 100%;
-      padding: 8px 14px;
-      border-bottom: 1px solid var(--rule);
-      font-size: 0.76rem;
-      white-space: nowrap;
-    }
-    .strip-panel-num {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-weight: 700; color: var(--accent);
-    }
-    .strip-panel-tag {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      color: var(--muted);
-    }
-    .strip-shot {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex: 1 1 auto;
-      padding: 12px 14px 8px;
-      border: 0;
-      background: transparent;
-      min-height: 44px;
-    }
-    .strip-shot:hover img { border-color: var(--accent); }
-    .strip-shot img {
+    .chapter-tag {
       display: block;
-      height: clamp(290px, 38vw, 410px);
-      width: auto;
-      max-width: none;
-      border: 1px solid var(--control-border);
-      border-radius: 3px;
-      background: #101115;
-      pointer-events: none;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.78rem; font-weight: 700; letter-spacing: 0.08em;
+      text-transform: uppercase; color: var(--accent); margin-bottom: 4px;
     }
-    .strip-cap {
-      width: 0; min-width: 100%;
-      padding: 6px 14px 12px;
-      display: grid; gap: 3px;
-    }
-    .strip-cap strong { font-size: 0.92rem; color: var(--ink); }
-    .strip-cap span { font-size: 0.8rem; line-height: 1.38; color: var(--muted); }
-    .strip-live-note {
-      margin-top: 14px;
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 10px 18px;
-      font-size: 0.9rem; color: var(--muted);
-    }
-    .strip-live-note strong { color: var(--ink); margin-right: 6px; }
-
-    /* Band 3: Reading Mechanics Lab (Open Editorial Grid, Hairline Rules) */
-    .mechanics-band {
-      padding: 60px 0;
-      border-bottom: 2px solid var(--rule);
-    }
-    .band-header {
-      display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
-      gap: 16px; margin-bottom: 26px;
-    }
-    .band-header h2 {
+    .sec-head h2 {
       margin: 0;
       font-family: "Fira Sans Condensed", "Fira Sans", sans-serif;
-      font-weight: 900;
-      font-size: clamp(1.6rem, 2.9vw, 2.25rem);
-      line-height: 1.06;
+      font-weight: 900; font-size: clamp(1.5rem, 2.8vw, 2.15rem);
+      line-height: 1.08; letter-spacing: -0.01em;
     }
-    .band-header p { margin: 6px 0 0; color: var(--muted); max-width: 58ch; font-size: 0.96rem; }
+    .sec-sub { margin: 6px 0 0; color: var(--muted); font-size: 0.95rem; max-width: 60ch; }
 
-    .mechanics-layout {
+    /* Chapter 01: Asymmetric Mode Lab + Mascot Cut-In (distinct from Chapter 02 & 03) */
+    .mode-spread {
       display: grid;
-      grid-template-columns: minmax(0, 1.45fr) minmax(0, 0.85fr);
-      gap: 36px;
-      align-items: start;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.95fr);
+      gap: 20px; align-items: stretch;
     }
-    .mechanics-layout > * { min-width: 0; }
-
-    .mode-tabs {
-      display: flex; flex-wrap: wrap; gap: 8px;
-      padding-bottom: 16px;
-      border-bottom: 2px solid var(--rule);
+    .mode-panel {
+      background: var(--surface); border: 2px solid var(--control-border);
+      border-radius: 4px; padding: 20px;
+      display: flex; flex-direction: column; justify-content: space-between; gap: 18px;
     }
+    .mode-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
     .mode-btn {
-      min-height: 44px; min-width: 44px; padding: 8px 14px;
-      border-radius: 3px; border: 1px solid var(--control-border);
-      background: transparent; color: var(--muted);
-      font-size: 0.88rem; font-weight: 700;
+      min-height: 44px; padding: 8px 14px;
+      border-radius: 4px; border: 1px solid var(--control-border);
+      background: var(--panel); color: var(--muted);
+      font-size: 0.86rem; font-weight: 700;
     }
-    .mode-btn:hover { color: var(--ink); border-color: var(--accent); background: var(--surface); }
+    .mode-btn:hover { color: var(--ink); border-color: var(--accent); }
     .mode-btn[aria-selected="true"] {
       background: var(--accent); color: var(--on-accent); border-color: var(--accent);
     }
-
     .mode-view {
-      padding-top: 22px;
-      display: grid;
-      grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
-      gap: 24px;
-      align-items: start;
+      display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: 16px; align-items: center;
+      padding: 16px; background: var(--bg);
+      border: 1px solid var(--rule); border-radius: 4px;
     }
     .mode-view[hidden] { display: none; }
-    .mode-copy h3 {
-      margin: 0 0 8px;
-      font-size: 1.3rem; line-height: 1.2;
-    }
-    .mode-copy p { margin: 0 0 14px; color: var(--muted); font-size: 0.95rem; }
+    .mode-copy h3 { margin: 0 0 8px; font-size: 1.18rem; }
+    .mode-copy p { margin: 0 0 12px; color: var(--muted); font-size: 0.94rem; }
     .mode-specs {
-      margin: 0; padding: 0; list-style: none;
-      border-top: 1px solid var(--rule);
+      margin: 0; padding: 0; list-style: none; display: grid; gap: 6px;
+      font-size: 0.88rem; color: var(--ink);
     }
     .mode-specs li {
-      padding: 9px 0;
-      border-bottom: 1px solid var(--rule);
-      font-size: 0.9rem;
+      padding-left: 14px; position: relative;
     }
+    .mode-specs li::before {
+      content: ""; position: absolute; left: 0; top: 0.56em;
+      width: 6px; height: 6px; background: var(--accent);
+    }
+    .mode-shot {
+      display: block; width: 100%; padding: 0; border: 1px solid var(--control-border);
+      border-radius: 4px; overflow: hidden; background: var(--panel);
+      aspect-ratio: 16 / 10;
+    }
+    .mode-shot:hover { border-color: var(--accent); }
+    .mode-shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
 
-    .mode-visual-col { display: grid; gap: 12px; }
-    .schematic-box {
-      border: 1px solid var(--rule);
-      background: var(--surface);
-      padding: 12px;
-      border-radius: 3px;
+    /* Mascot Cut-in + Shortcuts Strip */
+    .cutin-card {
+      background: var(--surface); border: 2px solid var(--control-border);
+      border-radius: 4px; overflow: hidden;
+      display: flex; flex-direction: column;
     }
-    .schematic-box svg { display: block; width: 100%; height: auto; }
-    .schematic-cap {
-      margin: 8px 0 0;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.76rem; color: var(--muted);
-    }
-    .mode-shot-btn {
-      display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      min-height: 44px; padding: 8px 12px;
-      border: 1px solid var(--control-border); border-radius: 3px;
-      background: var(--bg); color: var(--ink);
-      font-size: 0.85rem; font-weight: 700; text-align: left;
-    }
-    .mode-shot-btn:hover { border-color: var(--accent); }
-
-    /* Right Side: Mascot Colophon + Hardware Shortcuts */
-    .keymap-rail {
-      border-left: 2px solid var(--rule);
-      padding-left: 28px;
-      display: grid;
-      gap: 18px;
-    }
-    .mascot-mark-block {
-      display: flex; align-items: center; gap: 16px;
-      padding: 14px;
-      background-color: var(--surface);
+    .cutin-art {
+      position: relative; display: grid; place-items: center;
+      padding: 20px;
+      background-color: var(--panel);
       background-image: radial-gradient(var(--tone-dot) 1.5px, transparent 1.5px);
       background-size: 10px 10px;
-      border: 1px solid var(--rule); border-radius: 3px;
+      border-bottom: 2px solid var(--rule);
     }
-    .mascot-mark-block img {
-      width: 84px; height: 84px; display: block; flex: 0 0 auto;
-      border-radius: 8px;
+    .cutin-art img {
+      width: 152px; height: 152px; display: block;
+      filter: drop-shadow(5px 5px 0 var(--cel-shadow));
     }
-    .mascot-mark-block strong { display: block; font-size: 1rem; margin-bottom: 4px; }
-    .mascot-mark-block span { display: block; font-size: 0.84rem; color: var(--muted); }
-
-    .keymap-rail h3 { margin: 0; font-size: 1.02rem; }
+    .cutin-shortcuts { padding: 16px 18px; display: grid; gap: 10px; }
+    .cutin-shortcuts h3 { margin: 0; font-size: 1rem; }
     .key-list {
-      margin: 0; padding: 0; list-style: none;
-      border-top: 1px solid var(--rule);
+      margin: 0; padding: 0; list-style: none; display: grid; gap: 8px;
+      font-size: 0.86rem;
     }
     .key-list li {
       display: flex; justify-content: space-between; align-items: center; gap: 10px;
-      padding: 9px 0; border-bottom: 1px solid var(--rule);
-      font-size: 0.88rem;
+      padding-bottom: 6px; border-bottom: 1px solid var(--rule);
     }
+    .key-list li:last-child { border-bottom: none; padding-bottom: 0; }
     .key-list span { color: var(--muted); }
     kbd {
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       font-size: 0.78rem; font-weight: 700;
-      padding: 3px 8px; border-radius: 2px;
-      background: var(--surface); color: var(--ink);
+      padding: 2px 7px; border-radius: 3px;
+      background: var(--bg); color: var(--ink);
       border: 1px solid var(--control-border);
       white-space: nowrap;
     }
 
-    /* Band 4: Release & Install Desk (High-Conversion Table + Copy Tabs) */
-    .downloads-band {
-      padding: 60px 0 64px;
+    /* Chapter 02: Surface Gallery */
+    .tablist { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+    .tab-btn {
+      min-height: 44px; padding: 8px 14px;
+      border-radius: 4px; border: 1px solid var(--control-border);
+      background: var(--surface); color: var(--muted);
+      font-size: 0.88rem; font-weight: 700;
     }
-    .ledger {
-      display: grid;
-      grid-template-columns: minmax(0, 1.32fr) minmax(0, 0.98fr);
-      gap: 28px;
-      align-items: start;
+    .tab-btn:hover { color: var(--ink); border-color: var(--accent); }
+    .tab-btn[aria-selected="true"] {
+      background: var(--accent); color: var(--on-accent); border-color: var(--accent);
     }
-    .ledger > * { min-width: 0; }
+    .tab-panel[hidden] { display: none; }
 
+    .gutter-grid { display: grid; gap: 12px; }
+    .gutter-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .gutter-web {
+      grid-template-columns: minmax(0, 1.65fr) minmax(0, 0.72fr) minmax(0, 0.72fr);
+      align-items: stretch;
+    }
+    .gutter-all { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+
+    .panel-card {
+      margin: 0; display: flex; flex-direction: column;
+      background: var(--surface); border: 2px solid var(--control-border);
+      border-radius: 4px; overflow: hidden;
+      transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+    }
+    .panel-card:hover {
+      border-color: var(--accent);
+      transform: translate(-2px, -2px);
+      box-shadow: 4px 4px 0 var(--accent);
+    }
+    .panel-shot {
+      display: block; width: 100%; padding: 0; border: 0;
+      background: var(--panel); text-align: left; flex: 1 1 auto;
+    }
+    .panel-shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
+    .panel-cap {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 10px 12px; border-top: 1px solid var(--rule);
+      background: var(--panel); font-size: 0.86rem;
+    }
+    .panel-cap strong { font-weight: 700; color: var(--ink); }
+    .panel-cap span { color: var(--muted); font-size: 0.8rem; }
+
+    /* Chapter 03: Five-Screen Reading Storyboard */
+    .flow-strip {
+      display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .flow-step {
+      margin: 0; display: flex; flex-direction: column;
+      background: var(--surface); border: 2px solid var(--control-border);
+      border-radius: 4px; overflow: hidden;
+      transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+    .flow-step:hover, .flow-step.is-active {
+      border-color: var(--accent);
+      transform: translate(-2px, -2px);
+      box-shadow: 4px 4px 0 var(--accent);
+    }
+    .flow-num {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: var(--accent); font-size: 0.8rem; font-weight: 700;
+    }
+    .flow-caption-bar {
+      margin-top: 14px; padding: 12px 14px;
+      background: var(--surface); border: 1px solid var(--control-border);
+      border-radius: 4px; display: flex; flex-wrap: wrap; align-items: center;
+      justify-content: space-between; gap: 10px; font-size: 0.9rem;
+    }
+    .flow-caption-bar strong { color: var(--accent); margin-right: 6px; }
+    .flow-caption-bar span { color: var(--muted); }
+
+    /* Chapter 04: Release Ledger */
+    .ledger {
+      display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      gap: 20px; align-items: start;
+    }
     .table-wrap {
       width: 100%; min-width: 0;
-      border: 2px solid var(--control-border); border-radius: 3px;
+      border: 2px solid var(--control-border); border-radius: 4px;
       background: var(--surface); overflow-x: auto;
     }
     .dl-table { width: 100%; border-collapse: collapse; }
     .dl-table th, .dl-table td {
-      padding: 11px 14px; text-align: left; border-bottom: 1px solid var(--rule);
+      padding: 12px 14px; text-align: left; border-bottom: 1px solid var(--rule);
       font-size: 0.92rem;
     }
     .dl-table th {
@@ -719,100 +618,57 @@
     .dl-table tr:last-child td { border-bottom: none; }
     .dl-table tr.is-detected { background: var(--panel); }
     .dl-table tr.is-detected td:first-child {
-      box-shadow: inset 4px 0 0 var(--accent);
-      font-weight: 700;
+      border-left: 4px solid var(--accent); font-weight: 700;
     }
     .match-note {
-      display: inline-block; margin-left: 6px; padding: 2px 6px; border-radius: 2px;
+      display: inline-block; margin-left: 6px; padding: 2px 6px; border-radius: 3px;
       background: var(--accent); color: var(--on-accent);
       font-size: 0.72rem; font-weight: 700; vertical-align: middle;
     }
     .dl-link {
-      display: inline-flex; align-items: center; min-height: 44px; min-width: 44px;
-      padding: 6px 10px; border-radius: 3px; font-weight: 700;
-      border: 1px solid transparent;
-    }
-    .dl-link:hover {
-      background: var(--bg); border-color: var(--accent); text-decoration: none;
-    }
-    .dl-link-primary {
-      background: var(--accent); color: var(--on-accent);
-    }
-    .dl-link-primary:hover {
-      background: var(--accent); color: var(--on-accent);
-      border-color: var(--ink);
+      display: inline-flex; align-items: center; min-height: 38px;
+      font-weight: 700;
     }
 
-    .install-desk {
-      border: 2px solid var(--control-border);
-      border-radius: 3px;
-      background: var(--surface);
-      padding: 18px;
-      display: grid;
-      gap: 14px;
+    .aside-stack { display: grid; gap: 14px; }
+    .box {
+      background: var(--surface); border: 2px solid var(--control-border);
+      border-radius: 4px; padding: 16px;
     }
-    .install-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
-    .install-tab {
-      min-height: 44px; min-width: 44px; padding: 8px 12px;
-      border-radius: 3px; border: 1px solid var(--control-border);
-      background: var(--bg); color: var(--muted);
-      font-size: 0.82rem; font-weight: 700;
+    .box-head {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; margin-bottom: 10px;
     }
-    .install-tab:hover { color: var(--ink); border-color: var(--accent); }
-    .install-tab[aria-selected="true"] {
-      background: var(--accent); color: var(--on-accent); border-color: var(--accent);
-    }
-    .install-panel[hidden] { display: none; }
-    .install-desc { margin: 0 0 10px; font-size: 0.88rem; color: var(--muted); }
-    .cmd-box {
-      display: grid; gap: 10px;
-    }
-    pre.cmd {
-      margin: 0; padding: 12px; border-radius: 3px;
-      background: var(--bg); border: 1px solid var(--rule);
-      overflow-x: auto; font-size: 0.81rem; line-height: 1.5; color: var(--ink);
-    }
-    .copy-row {
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
-    }
+    .box-head h3 { margin: 0; font-size: 1rem; }
     .copy-btn {
-      padding: 8px 14px; min-height: 44px; min-width: 44px;
-      font-size: 0.84rem; font-weight: 700;
-      border-radius: 3px; border: 1px solid var(--control-border); background: var(--panel);
+      padding: 6px 12px; min-height: 40px; font-size: 0.82rem; font-weight: 700;
+      border-radius: 4px; border: 1px solid var(--control-border); background: var(--panel);
     }
     .copy-btn:hover { border-color: var(--accent); }
-    .copy-status { margin: 0; font-size: 0.82rem; color: var(--muted); min-height: 1.2em; }
-
-    .repo-links {
-      margin: 0; padding: 12px 0 0; list-style: none;
-      border-top: 1px solid var(--rule);
-      display: grid; gap: 4px; font-size: 0.88rem;
+    pre.cmd {
+      margin: 0; padding: 12px; border-radius: 4px;
+      background: var(--bg); border: 1px solid var(--rule);
+      overflow-x: auto; font-size: 0.82rem; line-height: 1.5; color: var(--ink);
     }
-    .repo-links a {
-      font-weight: 600; min-height: 44px; display: inline-flex; align-items: center;
-    }
+    .copy-status { margin: 8px 0 0; font-size: 0.82rem; color: var(--muted); min-height: 1.2em; }
+    .repo-links { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 0.9rem; }
+    .repo-links a { font-weight: 600; }
 
-    /* Footer Colophon */
+    /* Compact Manga Colophon Footer */
     footer {
-      border-top: 2px solid var(--rule);
-      padding: 24px 0 42px;
+      border-top: 2px solid var(--rule); padding: 24px 0 42px;
       display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
       gap: 14px; color: var(--muted); font-size: 0.88rem;
     }
     .colophon-brand { display: inline-flex; align-items: center; gap: 10px; }
     .colophon-brand img { width: 24px; height: 24px; border-radius: 4px; display: block; }
-    .foot-links { display: flex; flex-wrap: wrap; gap: 8px 16px; }
-    .foot-links a { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; }
-
-    /* Sticky Mobile Download Bar (shown only <= 720px after scrolling past hero) */
-    .mobile-sticky-cta {
-      display: none;
-    }
+    .foot-links { display: flex; flex-wrap: wrap; gap: 16px; }
+    .foot-links a { min-height: 40px; display: inline-flex; align-items: center; }
 
     /* Lightbox Dialog */
     dialog.lightbox {
       max-width: min(94vw, 1140px); max-height: 92vh;
-      padding: 0; border: 2px solid var(--control-border); border-radius: 3px;
+      padding: 0; border: 2px solid var(--control-border); border-radius: 4px;
       background: var(--surface); color: var(--ink);
       box-shadow: 8px 8px 0 var(--cel-shadow);
     }
@@ -824,128 +680,96 @@
     .lb-title { font-weight: 700; font-size: 0.92rem; }
     .lb-actions { display: flex; gap: 8px; }
     .lb-btn {
-      min-height: 44px; min-width: 44px; padding: 6px 14px; border-radius: 3px;
+      min-height: 40px; padding: 6px 12px; border-radius: 4px;
       border: 1px solid var(--control-border); background: var(--surface);
       font-size: 0.85rem; font-weight: 700;
     }
     .lb-btn:hover { border-color: var(--accent); }
     .lb-body {
       padding: 12px; display: grid; place-items: center;
-      background: var(--bg); max-height: calc(92vh - 68px); overflow: auto;
+      background: var(--bg); max-height: calc(92vh - 64px); overflow: auto;
     }
     .lb-body img {
-      max-width: 100%; max-height: calc(92vh - 96px);
+      max-width: 100%; max-height: calc(92vh - 92px);
       width: auto; height: auto; display: block; border-radius: 2px;
     }
 
+    /* Choreographed Scroll Reveal (only when motion is allowed) */
+    @media (prefers-reduced-motion: no-preference) {
+      .reveal {
+        opacity: 0; transform: translateY(16px);
+        transition: opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1), transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .reveal.is-in { opacity: 1; transform: translateY(0); }
+      .reveal.is-in .panel-card,
+      .reveal.is-in .flow-step {
+        animation: panel-cut-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+      .reveal.is-in .panel-card:nth-child(2),
+      .reveal.is-in .flow-step:nth-child(2) { animation-delay: 0.05s; }
+      .reveal.is-in .panel-card:nth-child(3),
+      .reveal.is-in .flow-step:nth-child(3) { animation-delay: 0.1s; }
+      .reveal.is-in .panel-card:nth-child(4),
+      .reveal.is-in .flow-step:nth-child(4) { animation-delay: 0.15s; }
+      .reveal.is-in .panel-card:nth-child(5),
+      .reveal.is-in .flow-step:nth-child(5) { animation-delay: 0.2s; }
+      @keyframes panel-cut-in {
+        from { opacity: 0; transform: translateY(12px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      dialog.lightbox[open] { animation: lb-pop 0.18s cubic-bezier(0.22, 1, 0.36, 1); }
+      @keyframes lb-pop {
+        from { opacity: 0; transform: scale(0.97); }
+        to { opacity: 1; transform: scale(1); }
+      }
+    }
     @media (prefers-reduced-motion: reduce) {
       html { scroll-behavior: auto; }
-      .btn, .stage-phone-dock, .os-chip { transition: none; }
-      .btn:hover, .stage-phone-dock:hover { transform: none; }
+      .btn, .btn-web, .panel-card, .flow-step, .stage-frame-img { transition: none; }
+      .btn:hover, .btn-web:hover, .panel-card:hover, .flow-step:hover { transform: none; }
     }
 
-    /* Tablet & Small Laptop State (641px .. 1040px) */
-    @media (max-width: 1040px) {
-      .hero {
-        grid-template-columns: 1fr;
-        gap: 30px;
-        padding: 32px 0 44px;
+    /* Responsive Breakpoints (Mobile -> Tablet -> Desktop) */
+    @media (max-width: 980px) {
+      .spread { grid-template-columns: 1fr; padding: 30px 0 42px; gap: 26px; }
+      .mode-spread { grid-template-columns: 1fr; }
+      .gutter-web { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .gutter-web .panel-wide { grid-column: 1 / -1; }
+      .flow-strip {
+        grid-auto-flow: column; grid-template-columns: none;
+        grid-auto-columns: minmax(210px, 64%);
+        overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 6px;
       }
-      .hero-visual {
-        max-width: 760px;
-      }
-      .mechanics-layout {
-        grid-template-columns: 1fr;
-        gap: 32px;
-      }
-      .keymap-rail {
-        border-left: none;
-        border-top: 2px solid var(--rule);
-        padding-left: 0;
-        padding-top: 24px;
-      }
-      .ledger {
-        grid-template-columns: 1fr;
-      }
+      .flow-step { scroll-snap-align: start; }
+      .ledger { grid-template-columns: 1fr; }
     }
-
-    /* Navigation & Mode Reflow <= 780px */
-    @media (max-width: 780px) {
-      .nav-links, .nav-dl-cta { display: none; }
+    @media (max-width: 720px) {
+      .nav-links { display: none; }
       .menu-btn { display: inline-flex; }
       .mode-view { grid-template-columns: 1fr; }
     }
-
-    /* Phone State <= 640px */
-    @media (max-width: 640px) {
+    @media (max-width: 600px) {
       .wrap { padding: 0 16px; }
-      .hero { padding: 24px 0 36px; gap: 24px; }
+      .sec { padding: 40px 0; }
+      .gutter-2, .gutter-web { grid-template-columns: 1fr; }
       .cta-row .btn { width: 100%; }
-      .hero-stage-stack { padding-left: 0; padding-bottom: 0; display: grid; gap: 12px; }
-      .tonbo-tl { left: 8px; }
-      .stage-phone-dock {
-        position: static;
-        width: 100%; max-width: 240px;
-        margin: 0 auto;
-        box-shadow: 4px 4px 0 var(--cel-shadow);
-      }
-      .strip-band { padding: 28px 0 30px; }
-      .strip-head { margin-bottom: 12px; gap: 12px; }
-      .scrubber-wrap { margin-bottom: 10px; }
-      .strip-panel { min-width: 204px; }
-      .strip-panel-head { padding: 7px 12px; font-size: 0.72rem; }
-      .strip-shot { padding: 10px 12px 6px; }
-      .strip-shot img { height: 292px; }
-      .strip-panel-wide {
-        min-width: calc(100vw - 44px);
-        max-width: calc(100vw - 44px);
-      }
-      .strip-panel-wide .strip-shot { width: 100%; }
-      .strip-panel-wide .strip-shot img {
-        width: 100%;
-        height: auto;
-        max-height: 240px;
-      }
-      .strip-cap { padding: 4px 12px 10px; }
-      .strip-live-note { display: none; }
-      .mechanics-band, .downloads-band { padding: 42px 0; }
-      .dl-table th, .dl-table td { padding: 10px 8px; font-size: 0.84rem; }
-
-      body.has-sticky-dl { padding-bottom: 76px; }
-      .mobile-sticky-cta {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        position: fixed;
-        left: 0; right: 0; bottom: 0;
-        z-index: 25;
-        padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
-        background: var(--surface);
-        border-top: 2px solid var(--accent);
-      }
-      .mobile-sticky-cta[hidden] { display: none !important; }
-      .mobile-sticky-dl {
-        flex: 1 1 auto;
-        min-height: 44px; padding: 8px 14px;
-        display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-        background: var(--accent); color: var(--on-accent);
-        font-weight: 700; font-size: 0.9rem; border-radius: 3px;
-      }
-      .mobile-sticky-dl:hover { text-decoration: none; }
-      .mobile-sticky-web {
-        min-height: 44px; min-width: 44px; padding: 8px 12px;
-        display: inline-flex; align-items: center; justify-content: center;
-        background: var(--panel); color: var(--ink);
-        border: 1px solid var(--control-border); border-radius: 3px;
-        font-weight: 700; font-size: 0.85rem;
-      }
-      .mobile-sticky-web:hover { text-decoration: none; border-color: var(--accent); }
+      .web-launch-bar { padding: 12px; }
+      .web-launch-actions { width: 100%; }
+      .btn-web { flex: 1 1 auto; justify-content: center; }
+      .dl-table th, .dl-table td { padding: 10px 8px; font-size: 0.83rem; }
     }
   </style>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to main content</a>
+
+  <nav class="chapter-rail" aria-label="Chapter index">
+    <a class="rail-item" href="#top" aria-current="location"><span>00</span><span class="rail-tick" aria-hidden="true"></span></a>
+    <a class="rail-item" href="#modes"><span>01</span><span class="rail-tick" aria-hidden="true"></span></a>
+    <a class="rail-item" href="#screens"><span>02</span><span class="rail-tick" aria-hidden="true"></span></a>
+    <a class="rail-item" href="#flow"><span>03</span><span class="rail-tick" aria-hidden="true"></span></a>
+    <a class="rail-item" href="#downloads"><span>04</span><span class="rail-tick" aria-hidden="true"></span></a>
+  </nav>
 
   <header class="masthead">
     <div class="wrap masthead-inner">
@@ -955,259 +779,104 @@
       </a>
       <div class="nav-group">
         <nav class="nav-links" aria-label="Primary navigation">
-          <a href="#carousel">App Strip</a>
-          <a href="#modes">Reading Modes</a>
+          <a href="#modes">Modes</a>
+          <a href="#screens">Surfaces</a>
+          <a href="#flow">Flow</a>
           <a href="#downloads">Downloads</a>
-          <a href="https://github.com/MasFana/FanaCumik-App" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://github.com/MasFana/FanaCumik-App">GitHub</a>
         </nav>
         <button type="button" class="theme-btn" id="theme-toggle" aria-label="Switch color theme">
-          <span class="swatch-box" aria-hidden="true"></span>
+          <span class="swatch-dot" aria-hidden="true"></span>
           <span id="theme-label">Paper Theme</span>
         </button>
-        <a class="nav-dl-cta" href="#downloads">Get v1.0.1</a>
         <button type="button" class="menu-btn" id="menu-toggle" aria-expanded="false" aria-controls="mobile-drawer">Menu</button>
       </div>
     </div>
     <div class="mobile-drawer" id="mobile-drawer" hidden>
       <nav class="wrap" aria-label="Mobile navigation">
-        <a href="#carousel">App Strip Carousel</a>
-        <a href="#modes">Reading Modes &amp; Shortcuts</a>
-        <a href="#downloads">Downloads &amp; Checksums</a>
-        <a href="https://app.fmo.qzz.io" target="_blank" rel="noopener noreferrer">Open Web App</a>
-        <a href="https://github.com/MasFana/FanaCumik-App" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
+        <a href="#modes">01 Reading Modes</a>
+        <a href="#screens">02 Desktop &amp; Web Surfaces</a>
+        <a href="#flow">03 Five-Screen Flow</a>
+        <a href="#downloads">04 Releases &amp; Checksums</a>
+        <a href="https://github.com/MasFana/FanaCumik-App">GitHub Repository</a>
       </nav>
     </div>
   </header>
 
-  <main id="main">
-    <section class="wrap hero" id="top" aria-label="Download and overview">
-      <div class="hero-copy">
-        <p class="hero-kicker">v1.0.1 · MIT License · Android, Desktop &amp; Web</p>
+  <main class="wrap" id="main">
+    <section class="spread" id="top" aria-label="Overview">
+      <div class="spread-copy">
         <h1>Read manga and webtoons without the clutter.</h1>
-        <p class="hero-lead">
+        <p class="lead">
           Open-source Kotlin Multiplatform reader for Android, Desktop, and WebAssembly, built for long vertical strips and right-to-left tankobon pages via
           <a href="https://github.com/MasFana/FanaCumik-API">MasFana/FanaCumik-API</a>.
         </p>
 
-        <div class="download-desk" id="hero-download-desk">
-          <div class="cta-row">
-            <a class="btn btn-primary" id="primary-download" href="download/?target=android">
-              <span id="primary-download-label">Download Android APK</span>
-              <span class="btn-size" id="primary-download-size">7.2 MiB</span>
-            </a>
-            <a class="btn" href="https://app.fmo.qzz.io" target="_blank" rel="noopener noreferrer">Open Web App</a>
-            <a class="btn" id="star-repo" href="https://github.com/MasFana/FanaCumik-App" target="_blank" rel="noopener noreferrer">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                <path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.75.75 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z" />
-              </svg>
-              <span>Star</span>
-              <span class="star-count" id="star-count" hidden>0</span>
-            </a>
-          </div>
+        <div class="cta-row">
+          <a class="btn btn-primary" id="primary-download" href="download/">
+            <span id="primary-download-label">Download Latest Release</span>
+          </a>
+          <a class="btn" id="star-repo" href="https://github.com/MasFana/FanaCumik-App" target="_blank" rel="noopener noreferrer">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <path d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.75.75 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z" />
+            </svg>
+            <span>Star on GitHub</span>
+            <span class="star-count" id="star-count" hidden>0</span>
+          </a>
+        </div>
 
+        <div class="platform-bar">
+          <span id="platform-detail">Latest Release · Select your platform:</span>
           <div class="platform-switch" role="group" aria-label="Choose download platform">
             <button type="button" class="os-chip" data-os="android" aria-pressed="false">Android APK</button>
-            <button type="button" class="os-chip" data-os="linux" aria-pressed="false">Linux x64</button>
+            <button type="button" class="os-chip" data-os="windows" aria-pressed="false">Windows EXE</button>
+            <button type="button" class="os-chip" data-os="linux" aria-pressed="false">Linux AppImage</button>
             <button type="button" class="os-chip" data-os="desktop" aria-pressed="false">Desktop JAR</button>
           </div>
+        </div>
 
-          <div class="desk-meta">
-            <span id="platform-detail">v1.0.1 · Signed APK (7.2 MiB) · Android 7.0+</span>
-            <div class="desk-links">
-              <a href="https://fana-cumik-c7t.pages.dev" target="_blank" rel="noopener noreferrer">Web mirror</a>
-              <a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer">SHA256SUMS.txt</a>
-            </div>
+        <div class="web-launch-bar">
+          <div class="web-launch-info">
+            <strong>Explore via Web</strong>
+            <span>Runs Kotlin/Wasm in your browser with no install.</span>
+          </div>
+          <div class="web-launch-actions">
+            <a class="btn-web" href="https://app.fmo.qzz.io" target="_blank" rel="noopener noreferrer">Launch Web App</a>
+            <a class="mirror-link" href="https://fana-cumik-c7t.pages.dev" target="_blank" rel="noopener noreferrer">Pages mirror</a>
           </div>
         </div>
       </div>
 
-      <div class="hero-visual">
-        <div class="hero-stage-stack">
-          <span class="tonbo tonbo-tl" aria-hidden="true"></span>
-          <span class="tonbo tonbo-tr" aria-hidden="true"></span>
-          <button type="button" class="stage-desktop-frame" data-shot="desktop-reader" aria-label="Inspect Desktop Webtoon Reader at full resolution">
-            <img src="screenshots/desktop-reader.png" width="1120" height="700" fetchpriority="high" alt="Fana Cumik Desktop Webtoon Reader showing the 280dp chapter dock and page scrubber" />
-          </button>
-          <button type="button" class="stage-phone-dock" data-shot="mobile-reader" aria-label="Inspect Mobile Reader at full resolution">
-            <img src="screenshots/mobile-reader.png" width="520" height="1125" fetchpriority="high" alt="Fana Cumik Android Webtoon Reader running the same chapter at phone width" />
-          </button>
-        </div>
-        <p class="hero-visual-caption">
-          <span>Desktop 280dp chapter dock + Android long-strip reader (v1.0.1)</span>
-          <span>Click any screen to zoom</span>
-        </p>
-      </div>
-    </section>
-
-    <section class="strip-band" id="carousel" aria-label="Continuous app reading strip">
-      <div class="wrap">
-        <div class="strip-head">
-          <div>
-            <h2>Reading Flow Across Every Screen</h2>
-            <p>From source picker to exact scroll-offset restore, shared across mobile, desktop, and browser builds.</p>
+      <div class="hero-stage">
+        <span class="tonbo tonbo-tl" aria-hidden="true"></span>
+        <span class="tonbo tonbo-tr" aria-hidden="true"></span>
+        <span class="tonbo tonbo-bl" aria-hidden="true"></span>
+        <span class="tonbo tonbo-br" aria-hidden="true"></span>
+        <button type="button" class="stage-frame-btn" id="hero-zoom" data-shot="og-cover" aria-label="Open current cover or screenshot in full resolution">
+          <img class="stage-frame-img" id="hero-stage-img" src="og.png" width="1200" height="630" fetchpriority="high" alt="Fana Cumik wordmark beside the manga mascot, with the reader chapter dock and a resume marker on the left edge" />
+        </button>
+        <div class="stage-bar">
+          <div class="stage-tabs" role="tablist" aria-label="Hero preview switcher">
+            <button type="button" class="stage-tab" role="tab" aria-selected="true" data-stage="og-cover">Cover Visual</button>
+            <button type="button" class="stage-tab" role="tab" aria-selected="false" data-stage="desktop-reader">Desktop Reader</button>
+            <button type="button" class="stage-tab" role="tab" aria-selected="false" data-stage="web-desktop">Web (Wasm)</button>
           </div>
-          <div class="strip-controls" role="group" aria-label="Strip carousel controls">
-            <button type="button" class="strip-btn" id="strip-prev" aria-label="Previous panel">Prev</button>
-            <button type="button" class="strip-btn" id="strip-play" aria-pressed="false">Pause strip</button>
-            <button type="button" class="strip-btn" id="strip-next" aria-label="Next panel">Next</button>
-            <span class="strip-folio" id="strip-folio" aria-live="off">01 / 08</span>
-          </div>
+          <span class="stage-meta-tag" id="hero-stage-tag">1200 x 630 COVER</span>
         </div>
-
-        <div class="scrubber-wrap">
-          <div class="scrubber-steps" role="group" aria-label="Jump to screen in strip">
-            <button type="button" class="scrub-step" data-jump="0" aria-current="step">01 Sources</button>
-            <button type="button" class="scrub-step" data-jump="1">02 Browse</button>
-            <button type="button" class="scrub-step" data-jump="2">03 Details</button>
-            <button type="button" class="scrub-step" data-jump="3">04 Desktop Reader</button>
-            <button type="button" class="scrub-step" data-jump="4">05 Mobile Reader</button>
-            <button type="button" class="scrub-step" data-jump="5">06 Web Desktop</button>
-            <button type="button" class="scrub-step" data-jump="6">07 Web Phone</button>
-            <button type="button" class="scrub-step" data-jump="7">08 History</button>
-          </div>
-          <div class="scrubber-track" aria-hidden="true">
-            <div class="scrubber-fill" id="scrubber-fill"></div>
-          </div>
-        </div>
-      </div>
-
-      <div class="strip-viewport" id="strip-viewport" tabindex="0" aria-roledescription="carousel" aria-label="Fana Cumik application screenshots strip">
-        <div class="strip-track" id="strip-track">
-          <div class="strip-set" id="strip-primary">
-            <figure class="strip-panel" data-panel-idx="0">
-              <div class="strip-panel-head">
-                <span class="strip-panel-num">01 / SOURCES</span>
-                <span class="strip-panel-tag">520 x 1125</span>
-              </div>
-              <button type="button" class="strip-shot" data-shot="mobile-sources" aria-label="Inspect 01 Sources screen at full resolution">
-                <img src="screenshots/mobile-sources.png" width="520" height="1125" decoding="async" alt="Sources list showing eight live catalogs and a Continue reading card" />
-              </button>
-              <figcaption class="strip-cap">
-                <strong>Eight live catalogs</strong>
-                <span>Continue reading card sits above Asura, MangaDex, Komiku, and five more sources.</span>
-              </figcaption>
-            </figure>
-
-            <figure class="strip-panel" data-panel-idx="1">
-              <div class="strip-panel-head">
-                <span class="strip-panel-num">02 / BROWSE</span>
-                <span class="strip-panel-tag">520 x 1125</span>
-              </div>
-              <button type="button" class="strip-shot" data-shot="mobile-browse" aria-label="Inspect 02 Browse screen at full resolution">
-                <img src="screenshots/mobile-browse.png" width="520" height="1125" decoding="async" alt="Catalog cover grid with auto-hiding top bar and debounced search" />
-              </button>
-              <figcaption class="strip-cap">
-                <strong>Adaptive cover grid</strong>
-                <span>350ms debounced search and auto-hiding header while scrolling titles.</span>
-              </figcaption>
-            </figure>
-
-            <figure class="strip-panel" data-panel-idx="2">
-              <div class="strip-panel-head">
-                <span class="strip-panel-num">03 / DETAILS</span>
-                <span class="strip-panel-tag">520 x 1125</span>
-              </div>
-              <button type="button" class="strip-shot" data-shot="mobile-details" aria-label="Inspect 03 Manga Details screen at full resolution">
-                <img src="screenshots/mobile-details.png" width="520" height="1125" decoding="async" alt="Manga details screen with synopsis, chapter list, and Resume button" />
-              </button>
-              <figcaption class="strip-cap">
-                <strong>Chapter-aware resume</strong>
-                <span>Reads stored history to surface Resume Ch. X with per-chapter status labels.</span>
-              </figcaption>
-            </figure>
-
-            <figure class="strip-panel strip-panel-wide" data-panel-idx="3">
-              <div class="strip-panel-head">
-                <span class="strip-panel-num">04 / DESKTOP READER</span>
-                <span class="strip-panel-tag">1120 x 700</span>
-              </div>
-              <button type="button" class="strip-shot" data-shot="desktop-reader" aria-label="Inspect 04 Desktop Reader screen at full resolution">
-                <img src="screenshots/desktop-reader.png" width="1120" height="700" decoding="async" alt="Desktop Webtoon reader with 280dp side chapter dock and auto-scroll" />
-              </button>
-              <figcaption class="strip-cap">
-                <strong>280dp chapter dock</strong>
-                <span>Side-by-side chapter rail, scrubber, timed auto-scroll, and F11 fullscreen.</span>
-              </figcaption>
-            </figure>
-
-            <figure class="strip-panel" data-panel-idx="4">
-              <div class="strip-panel-head">
-                <span class="strip-panel-num">05 / MOBILE READER</span>
-                <span class="strip-panel-tag">520 x 1125</span>
-              </div>
-              <button type="button" class="strip-shot" data-shot="mobile-reader" aria-label="Inspect 05 Mobile Reader screen at full resolution">
-                <img src="screenshots/mobile-reader.png" width="520" height="1125" decoding="async" alt="Mobile long-strip webtoon reader with page scrubber and zoom action" />
-              </button>
-              <figcaption class="strip-cap">
-                <strong>2048px GPU-safe tiles</strong>
-                <span>BitmapRegionDecoder slices tall strips so dialogue stays sharp on phones.</span>
-              </figcaption>
-            </figure>
-
-            <figure class="strip-panel strip-panel-wide" data-panel-idx="5">
-              <div class="strip-panel-head">
-                <span class="strip-panel-num">06 / WEB DESKTOP</span>
-                <span class="strip-panel-tag">1100 x 619</span>
-              </div>
-              <button type="button" class="strip-shot" data-shot="web-desktop" aria-label="Inspect 06 Web Desktop screen at full resolution">
-                <img src="screenshots/web-desktop.png" width="1100" height="619" decoding="async" alt="Kotlin/Wasm web build running full-width catalog in desktop browser" />
-              </button>
-              <figcaption class="strip-cap">
-                <strong>Kotlin/Wasm in browser</strong>
-                <span>Same Compose UI compiled to WebAssembly at app.fmo.qzz.io without install.</span>
-              </figcaption>
-            </figure>
-
-            <figure class="strip-panel" data-panel-idx="6">
-              <div class="strip-panel-head">
-                <span class="strip-panel-num">07 / WEB PHONE</span>
-                <span class="strip-panel-tag">390 x 844</span>
-              </div>
-              <button type="button" class="strip-shot" data-shot="web-browse" aria-label="Inspect 07 Web Phone screen at full resolution">
-                <img src="screenshots/web-browse.png" width="390" height="844" decoding="async" alt="WebAssembly catalog grid running in a 390px mobile browser viewport" />
-              </button>
-              <figcaption class="strip-cap">
-                <strong>Responsive Wasm layout</strong>
-                <span>Reflows cleanly at 390px with localStorage checkpoints and Cloudflare Pages proxy.</span>
-              </figcaption>
-            </figure>
-
-            <figure class="strip-panel" data-panel-idx="7">
-              <div class="strip-panel-head">
-                <span class="strip-panel-num">08 / HISTORY</span>
-                <span class="strip-panel-tag">520 x 1125</span>
-              </div>
-              <button type="button" class="strip-shot" data-shot="mobile-history" aria-label="Inspect 08 Reading History screen at full resolution">
-                <img src="screenshots/mobile-history.png" width="520" height="1125" decoding="async" alt="Compacted reading history showing one latest row per manga title" />
-              </button>
-              <figcaption class="strip-cap">
-                <strong>Compacted SQLite checkpoints</strong>
-                <span>Saves Page X of Y and fractional vertical offsets every 2s and on exit.</span>
-              </figcaption>
-            </figure>
-          </div>
-        </div>
-      </div>
-
-      <div class="wrap strip-live-note">
-        <div>
-          <strong id="strip-active-title">01 / Sources</strong>
-          <span id="strip-active-desc">Pick a catalog from FanaCumik-API or jump right back in from Continue reading.</span>
-        </div>
-        <span>Click any frame for full resolution</span>
       </div>
     </section>
 
-    <section class="wrap mechanics-band" id="modes" aria-label="Reading mechanics and keyboard shortcuts">
-      <div class="band-header">
+    <section class="sec reveal" id="modes">
+      <div class="sec-head">
         <div>
+          <span class="chapter-tag">Chapter 01</span>
           <h2>Reading Modes &amp; Engine</h2>
-          <p>Switch modes below to inspect how Fana Cumik handles vertical strips, paged manga, and offline checkpoints.</p>
+          <p class="sec-sub">Switch modes below to inspect how Fana Cumik handles vertical strips, paged manga, and offline checkpoints.</p>
         </div>
       </div>
 
-      <div class="mechanics-layout">
-        <div>
+      <div class="mode-spread">
+        <div class="mode-panel">
           <div class="mode-tabs" role="tablist" aria-label="Reader engine modes">
             <button type="button" class="mode-btn" role="tab" id="m-tab-webtoon" aria-selected="true" aria-controls="m-panel-webtoon">Webtoon Strip</button>
             <button type="button" class="mode-btn" role="tab" id="m-tab-rtl" aria-selected="false" aria-controls="m-panel-rtl">Paged RTL</button>
@@ -1225,33 +894,9 @@
                 <li>Timed auto-scroll stops instantly on any drag or wheel</li>
               </ul>
             </div>
-            <div class="mode-visual-col">
-              <div class="schematic-box">
-                <svg viewBox="0 0 360 156" role="img" aria-label="Diagram of an 8-tile vertical webtoon strip capped at 2048 pixels per tile">
-                  <rect x="20" y="10" width="66" height="136" fill="none" stroke="var(--control-border)" stroke-width="1.5" />
-                  <line x1="20" y1="37" x2="86" y2="37" stroke="var(--rule)" stroke-width="1" />
-                  <line x1="20" y1="64" x2="86" y2="64" stroke="var(--rule)" stroke-width="1" />
-                  <rect x="21" y="65" width="64" height="26" fill="var(--accent)" />
-                  <line x1="20" y1="91" x2="86" y2="91" stroke="var(--rule)" stroke-width="1" />
-                  <line x1="20" y1="118" x2="86" y2="118" stroke="var(--rule)" stroke-width="1" />
-                  <text x="53" y="28" text-anchor="middle" fill="var(--muted)" font-family="monospace" font-size="10">TILE 01</text>
-                  <text x="53" y="54" text-anchor="middle" fill="var(--muted)" font-family="monospace" font-size="10">TILE 02</text>
-                  <text x="53" y="82" text-anchor="middle" fill="var(--on-accent)" font-family="monospace" font-weight="700" font-size="10">VISIBLE</text>
-                  <text x="53" y="108" text-anchor="middle" fill="var(--muted)" font-family="monospace" font-size="10">TILE 04</text>
-                  <text x="53" y="136" text-anchor="middle" fill="var(--muted)" font-family="monospace" font-size="10">TILE 05</text>
-                  <text x="110" y="34" fill="var(--ink)" font-family="sans-serif" font-weight="700" font-size="13">900 x 16,000 px strip</text>
-                  <text x="110" y="56" fill="var(--muted)" font-family="monospace" font-size="11">Each slice &lt;= 2048 px</text>
-                  <text x="110" y="78" fill="var(--muted)" font-family="monospace" font-size="11">Max 2 active + 1 preload</text>
-                  <text x="110" y="100" fill="var(--muted)" font-family="monospace" font-size="11">FilterQuality.High draw</text>
-                  <text x="110" y="128" fill="var(--accent)" font-family="monospace" font-weight="700" font-size="11">Zero seam lines between cuts</text>
-                </svg>
-                <p class="schematic-cap">WEBTOON STRIP DECODER · MAX 2048 PX TILE HEIGHT</p>
-              </div>
-              <button type="button" class="mode-shot-btn" data-shot="desktop-reader">
-                <span>Inspect Desktop Webtoon Reader</span>
-                <span class="mono">1120x700</span>
-              </button>
-            </div>
+            <button type="button" class="mode-shot" data-shot="desktop-reader" aria-label="Inspect Desktop Webtoon Reader">
+              <img src="screenshots/desktop-reader.png" width="1120" height="700" loading="lazy" decoding="async" alt="Desktop Webtoon Reader with docked chapter list" />
+            </button>
           </div>
 
           <div class="mode-view" id="m-panel-rtl" role="tabpanel" aria-labelledby="m-tab-rtl" hidden>
@@ -1264,24 +909,9 @@
                 <li>Jump-to-page scrubber and 220ms shared title bounds transition</li>
               </ul>
             </div>
-            <div class="mode-visual-col">
-              <div class="schematic-box">
-                <svg viewBox="0 0 360 156" role="img" aria-label="Diagram of Right-to-Left manga spread where page 01 sits on the right and page 02 on the left">
-                  <rect x="34" y="16" width="128" height="122" fill="none" stroke="var(--control-border)" stroke-width="1.5" />
-                  <rect x="198" y="16" width="128" height="122" fill="var(--accent)" />
-                  <line x1="180" y1="12" x2="180" y2="144" stroke="var(--rule)" stroke-width="2" />
-                  <text x="98" y="80" text-anchor="middle" fill="var(--muted)" font-family="monospace" font-weight="700" font-size="18">02</text>
-                  <text x="262" y="80" text-anchor="middle" fill="var(--on-accent)" font-family="monospace" font-weight="700" font-size="18">01</text>
-                  <text x="98" y="106" text-anchor="middle" fill="var(--muted)" font-family="monospace" font-size="10">NEXT PAGE</text>
-                  <text x="262" y="106" text-anchor="middle" fill="var(--on-accent)" font-family="monospace" font-size="10">START HERE</text>
-                </svg>
-                <p class="schematic-cap">PAGED RTL · BINDING RIGHT · TAP LEFT TO ADVANCE</p>
-              </div>
-              <button type="button" class="mode-shot-btn" data-shot="mobile-details">
-                <span>Inspect Per-Title Chapter Entry</span>
-                <span class="mono">520x1125</span>
-              </button>
-            </div>
+            <button type="button" class="mode-shot" data-shot="web-reader" aria-label="Inspect Web Reader overlay controls">
+              <img src="screenshots/web-reader.png" width="390" height="844" loading="lazy" decoding="async" alt="Reader screen with page scrubber and mode switcher" />
+            </button>
           </div>
 
           <div class="mode-view" id="m-panel-ltr" role="tabpanel" aria-labelledby="m-tab-ltr" hidden>
@@ -1294,24 +924,9 @@
                 <li>Press M at any time to cycle Webtoon, RTL, and LTR</li>
               </ul>
             </div>
-            <div class="mode-visual-col">
-              <div class="schematic-box">
-                <svg viewBox="0 0 360 156" role="img" aria-label="Diagram of Left-to-Right spread where page 01 sits on the left and page 02 on the right">
-                  <rect x="34" y="16" width="128" height="122" fill="var(--accent)" />
-                  <rect x="198" y="16" width="128" height="122" fill="none" stroke="var(--control-border)" stroke-width="1.5" />
-                  <line x1="180" y1="12" x2="180" y2="144" stroke="var(--rule)" stroke-width="2" />
-                  <text x="98" y="80" text-anchor="middle" fill="var(--on-accent)" font-family="monospace" font-weight="700" font-size="18">01</text>
-                  <text x="262" y="80" text-anchor="middle" fill="var(--muted)" font-family="monospace" font-weight="700" font-size="18">02</text>
-                  <text x="98" y="106" text-anchor="middle" fill="var(--on-accent)" font-family="monospace" font-size="10">START HERE</text>
-                  <text x="262" y="106" text-anchor="middle" fill="var(--muted)" font-family="monospace" font-size="10">NEXT PAGE</text>
-                </svg>
-                <p class="schematic-cap">PAGED LTR · CHROME HIDES ON 48 DP FORWARD</p>
-              </div>
-              <button type="button" class="mode-shot-btn" data-shot="mobile-reader">
-                <span>Inspect Mobile Reader Chrome</span>
-                <span class="mono">520x1125</span>
-              </button>
-            </div>
+            <button type="button" class="mode-shot" data-shot="mobile-reader" aria-label="Inspect Mobile Reader">
+              <img src="screenshots/mobile-reader.png" width="520" height="1125" loading="lazy" decoding="async" alt="Mobile reader view" />
+            </button>
           </div>
 
           <div class="mode-view" id="m-panel-cache" role="tabpanel" aria-labelledby="m-tab-cache" hidden>
@@ -1324,51 +939,176 @@
                 <li>Compacted reading history: one latest row per manga</li>
               </ul>
             </div>
-            <div class="mode-visual-col">
-              <div class="schematic-box">
-                <svg viewBox="0 0 360 156" role="img" aria-label="Diagram of three-tier persistence: SQLite history, 48 MiB Coil RAM, and 128 to 1024 MB disk cache">
-                  <rect x="18" y="18" width="324" height="34" fill="var(--accent)" />
-                  <rect x="18" y="62" width="324" height="34" fill="none" stroke="var(--control-border)" stroke-width="1.5" />
-                  <rect x="18" y="106" width="324" height="34" fill="none" stroke="var(--control-border)" stroke-width="1.5" />
-                  <text x="30" y="39" fill="var(--on-accent)" font-family="monospace" font-weight="700" font-size="11">SQLITE HISTORY · PAGE INDEX + OFFSET FRACTION</text>
-                  <text x="30" y="83" fill="var(--ink)" font-family="monospace" font-size="11">COIL RAM · 48 MiB DECODED PAGE BITMAPS</text>
-                  <text x="30" y="127" fill="var(--muted)" font-family="monospace" font-size="11">DISK LRU · 128-1024 MB IMAGES + 7D METADATA</text>
-                </svg>
-                <p class="schematic-cap">PERSISTENCE · SAVES EVERY 2S + 750MS SETTLE</p>
-              </div>
-              <button type="button" class="mode-shot-btn" data-shot="mobile-history">
-                <span>Inspect Compacted History List</span>
-                <span class="mono">520x1125</span>
-              </button>
-            </div>
+            <button type="button" class="mode-shot" data-shot="mobile-history" aria-label="Inspect Compacted Reading History">
+              <img src="screenshots/mobile-history.png" width="520" height="1125" loading="lazy" decoding="async" alt="Compacted reading history list" />
+            </button>
           </div>
         </div>
 
-        <aside class="keymap-rail" aria-label="Mascot and keyboard shortcuts">
-          <div class="mascot-mark-block">
+        <aside class="cutin-card" aria-label="Mascot and keyboard shortcuts">
+          <div class="cutin-art">
             <img src="mascot.png" width="512" height="512" loading="lazy" decoding="async" alt="Fana Cumik mascot illustration" />
-            <div>
-              <strong>One codebase, three targets</strong>
-              <span>Kotlin 2.4, Compose 1.12, Ktor 3.6.2, Coil 3.4.0, and Bundled SQLite 2.6.2.</span>
-            </div>
           </div>
-          <h3>Reader Shortcuts</h3>
-          <ul class="key-list">
-            <li><span>Show / Hide Chrome</span><kbd>Tab / Esc</kbd></li>
-            <li><span>Turn Page (Paged)</span><kbd>ArrowLeft / Right</kbd></li>
-            <li><span>Scroll Webtoon</span><kbd>PageUp / PageDown</kbd></li>
-            <li><span>Cycle Reading Mode</span><kbd>M</kbd></li>
-            <li><span>Toggle Fullscreen</span><kbd>F / F11</kbd></li>
-          </ul>
+          <div class="cutin-shortcuts">
+            <h3>Desktop &amp; Hardware Shortcuts</h3>
+            <ul class="key-list">
+              <li><span>Show / Hide Chrome</span><kbd>Tab / Esc</kbd></li>
+              <li><span>Turn Page (Paged)</span><kbd>ArrowLeft / Right</kbd></li>
+              <li><span>Scroll Webtoon</span><kbd>PageUp / PageDown</kbd></li>
+              <li><span>Cycle Reading Mode</span><kbd>M</kbd></li>
+              <li><span>Toggle Fullscreen</span><kbd>F / F11</kbd></li>
+            </ul>
+          </div>
         </aside>
       </div>
     </section>
 
-    <section class="wrap downloads-band" id="downloads" aria-label="Downloads and install verification">
-      <div class="band-header">
+    <section class="sec reveal" id="screens">
+      <div class="sec-head">
         <div>
-          <h2>Downloads &amp; Checksums (v1.0.1)</h2>
-          <p>Signed GitHub Release packages, portable Linux bundle, and live Cloudflare Pages build.</p>
+          <span class="chapter-tag">Chapter 02</span>
+          <h2>Desktop, Web &amp; Adaptive Surfaces</h2>
+          <p class="sec-sub">One shared Compose UI across Desktop JVM and Cloudflare Pages WebAssembly. Click any panel to inspect at full resolution.</p>
+        </div>
+        <div class="tablist" role="tablist" aria-label="Platform screenshots">
+          <button type="button" class="tab-btn" role="tab" id="tab-desktop" aria-selected="true" aria-controls="panel-desktop">Desktop</button>
+          <button type="button" class="tab-btn" role="tab" id="tab-web" aria-selected="false" aria-controls="panel-web">Web (Wasm)</button>
+          <button type="button" class="tab-btn" role="tab" id="tab-all" aria-selected="false" aria-controls="panel-all">All Surfaces</button>
+        </div>
+      </div>
+
+      <div class="tab-panel" id="panel-desktop" role="tabpanel" aria-labelledby="tab-desktop">
+        <div class="gutter-grid gutter-2">
+          <figure class="panel-card">
+            <button type="button" class="panel-shot" data-shot="desktop-browse">
+              <img src="screenshots/desktop-browse.png" width="1120" height="700" loading="lazy" decoding="async" alt="Desktop Catalog Grid" />
+            </button>
+            <figcaption class="panel-cap"><strong>Catalog Grid</strong><span>Adaptive covers &amp; 350ms debounced search</span></figcaption>
+          </figure>
+          <figure class="panel-card">
+            <button type="button" class="panel-shot" data-shot="desktop-reader">
+              <img src="screenshots/desktop-reader.png" width="1120" height="700" loading="lazy" decoding="async" alt="Desktop Webtoon Reader and Chapter Dock" />
+            </button>
+            <figcaption class="panel-cap"><strong>Webtoon Reader &amp; Dock</strong><span>280dp side chapter list &amp; auto-scroll</span></figcaption>
+          </figure>
+        </div>
+      </div>
+
+      <div class="tab-panel" id="panel-web" role="tabpanel" aria-labelledby="tab-web" hidden>
+        <div class="gutter-grid gutter-web">
+          <figure class="panel-card panel-wide">
+            <button type="button" class="panel-shot" data-shot="web-desktop">
+              <img src="screenshots/web-desktop.png" width="1100" height="619" loading="lazy" decoding="async" alt="Web build on desktop viewport" />
+            </button>
+            <figcaption class="panel-cap"><strong>Browser Desktop</strong><span>Kotlin/Wasm via Cloudflare Pages</span></figcaption>
+          </figure>
+          <figure class="panel-card">
+            <button type="button" class="panel-shot" data-shot="web-browse">
+              <img src="screenshots/web-browse.png" width="390" height="844" loading="lazy" decoding="async" alt="Web browse at phone width" />
+            </button>
+            <figcaption class="panel-cap"><strong>Web Browse</strong><span>390px phone viewport</span></figcaption>
+          </figure>
+          <figure class="panel-card">
+            <button type="button" class="panel-shot" data-shot="web-reader">
+              <img src="screenshots/web-reader.png" width="390" height="844" loading="lazy" decoding="async" alt="Web reader at phone width" />
+            </button>
+            <figcaption class="panel-cap"><strong>Web Reader</strong><span>Overlay scrubber &amp; HD tiles</span></figcaption>
+          </figure>
+        </div>
+      </div>
+
+      <div class="tab-panel" id="panel-all" role="tabpanel" aria-labelledby="tab-all" hidden>
+        <div class="gutter-grid gutter-all">
+          <figure class="panel-card">
+            <button type="button" class="panel-shot" data-shot="desktop-browse">
+              <img src="screenshots/desktop-browse.png" width="1120" height="700" loading="lazy" decoding="async" alt="Desktop Catalog Grid" />
+            </button>
+            <figcaption class="panel-cap"><strong>Desktop Browse</strong><span>1120x700</span></figcaption>
+          </figure>
+          <figure class="panel-card">
+            <button type="button" class="panel-shot" data-shot="desktop-reader">
+              <img src="screenshots/desktop-reader.png" width="1120" height="700" loading="lazy" decoding="async" alt="Desktop Reader" />
+            </button>
+            <figcaption class="panel-cap"><strong>Desktop Reader</strong><span>1120x700</span></figcaption>
+          </figure>
+          <figure class="panel-card">
+            <button type="button" class="panel-shot" data-shot="web-desktop">
+              <img src="screenshots/web-desktop.png" width="1100" height="619" loading="lazy" decoding="async" alt="Web Desktop" />
+            </button>
+            <figcaption class="panel-cap"><strong>Web Desktop</strong><span>1100x619</span></figcaption>
+          </figure>
+          <figure class="panel-card">
+            <button type="button" class="panel-shot" data-shot="web-browse">
+              <img src="screenshots/web-browse.png" width="390" height="844" loading="lazy" decoding="async" alt="Web Browse" />
+            </button>
+            <figcaption class="panel-cap"><strong>Web Browse</strong><span>390x844</span></figcaption>
+          </figure>
+          <figure class="panel-card">
+            <button type="button" class="panel-shot" data-shot="web-reader">
+              <img src="screenshots/web-reader.png" width="390" height="844" loading="lazy" decoding="async" alt="Web Reader" />
+            </button>
+            <figcaption class="panel-cap"><strong>Web Reader</strong><span>390x844</span></figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec reveal" id="flow">
+      <div class="sec-head">
+        <div>
+          <span class="chapter-tag">Chapter 03</span>
+          <h2>Five-Screen Reading Flow</h2>
+          <p class="sec-sub">From source picker to exact scroll-offset restore, shared across mobile, desktop, and browser builds.</p>
+        </div>
+      </div>
+
+      <div class="flow-strip">
+        <figure class="flow-step is-active" data-flow-step="0">
+          <button type="button" class="panel-shot" data-shot="mobile-sources" data-flow-idx="0">
+            <img src="screenshots/mobile-sources.png" width="520" height="1125" loading="lazy" decoding="async" alt="Mobile Sources Screen" />
+          </button>
+          <figcaption class="panel-cap"><strong><span class="flow-num">01</span> Sources</strong><span>Continue card</span></figcaption>
+        </figure>
+        <figure class="flow-step" data-flow-step="1">
+          <button type="button" class="panel-shot" data-shot="mobile-browse" data-flow-idx="1">
+            <img src="screenshots/mobile-browse.png" width="520" height="1125" loading="lazy" decoding="async" alt="Mobile Browse Screen" />
+          </button>
+          <figcaption class="panel-cap"><strong><span class="flow-num">02</span> Browse</strong><span>Auto-hide header</span></figcaption>
+        </figure>
+        <figure class="flow-step" data-flow-step="2">
+          <button type="button" class="panel-shot" data-shot="mobile-details" data-flow-idx="2">
+            <img src="screenshots/mobile-details.png" width="520" height="1125" loading="lazy" decoding="async" alt="Mobile Manga Details Screen" />
+          </button>
+          <figcaption class="panel-cap"><strong><span class="flow-num">03</span> Details</strong><span>Resume Ch. X</span></figcaption>
+        </figure>
+        <figure class="flow-step" data-flow-step="3">
+          <button type="button" class="panel-shot" data-shot="mobile-reader" data-flow-idx="3">
+            <img src="screenshots/mobile-reader.png" width="520" height="1125" loading="lazy" decoding="async" alt="Mobile Webtoon Reader Screen" />
+          </button>
+          <figcaption class="panel-cap"><strong><span class="flow-num">04</span> Reader</strong><span>Webtoon &amp; Paged</span></figcaption>
+        </figure>
+        <figure class="flow-step" data-flow-step="4">
+          <button type="button" class="panel-shot" data-shot="mobile-history" data-flow-idx="4">
+            <img src="screenshots/mobile-history.png" width="520" height="1125" loading="lazy" decoding="async" alt="Mobile Reading History Screen" />
+          </button>
+          <figcaption class="panel-cap"><strong><span class="flow-num">05</span> History</strong><span>Per-manga rows</span></figcaption>
+        </figure>
+      </div>
+
+      <div class="flow-caption-bar" id="flow-caption-bar">
+        <div>
+          <strong id="flow-bar-title">01 Sources</strong>
+          <span id="flow-bar-desc">Pick a live catalog from FanaCumik-API or jump right back in from the Continue reading card.</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec reveal" id="downloads">
+      <div class="sec-head">
+        <div>
+          <span class="chapter-tag">Chapter 04</span>
+          <h2>Downloads &amp; Checksums (<span data-release-version>Latest Release</span>)</h2>
+          <p class="sec-sub">Signed GitHub Release packages, portable Windows and Linux builds, and live Cloudflare Pages build.</p>
         </div>
       </div>
 
@@ -1381,105 +1121,87 @@
             <tbody>
               <tr data-row-os="android">
                 <td>Android 7.0+ <span class="match-note" hidden>Your device</span></td>
-                <td>Signed Release APK (7.2 MiB)</td>
-                <td><a class="dl-link" href="download/?target=android">Download APK</a></td>
+                <td>Signed APK (<span data-asset-size="fana-cumik-android-release.apk">Latest</span>)</td>
+                <td><a class="dl-link" href="download/?target=android" data-asset-link="fana-cumik-android-release.apk">Download APK</a></td>
+              </tr>
+              <tr data-row-os="aab">
+                <td>Android Play Bundle</td>
+                <td>Signed AAB (<span data-asset-size="fana-cumik-android-release.aab">Latest</span>)</td>
+                <td><a class="dl-link" href="download/?target=aab" data-asset-link="fana-cumik-android-release.aab">Download AAB</a></td>
+              </tr>
+              <tr data-row-os="windows">
+                <td>Windows x64 <span class="match-note" hidden>Your device</span></td>
+                <td>Portable .exe (<span data-asset-size="fana-cumik-windows-x64.exe">Latest</span>)</td>
+                <td><a class="dl-link" href="download/?target=windows" data-asset-link="fana-cumik-windows-x64.exe">Download EXE</a></td>
+              </tr>
+              <tr data-row-os="appimage">
+                <td>Linux x64 AppImage <span class="match-note" hidden>Your device</span></td>
+                <td>Linux AppImage (<span data-asset-size="fana-cumik-linux-x64.AppImage">Latest</span>)</td>
+                <td><a class="dl-link" href="download/?target=appimage" data-asset-link="fana-cumik-linux-x64.AppImage">Download AppImage</a></td>
               </tr>
               <tr data-row-os="linux">
-                <td>Linux x64 <span class="match-note" hidden>Your device</span></td>
-                <td>Self-Contained .tar.xz (76.5 MiB)</td>
-                <td><a class="dl-link" href="download/?target=linux">Download Bundle</a></td>
+                <td>Linux x64 Archive</td>
+                <td>Linux .tar.xz (<span data-asset-size="fana-cumik-linux-x64.tar.xz">Latest</span>)</td>
+                <td><a class="dl-link" href="download/?target=linux" data-asset-link="fana-cumik-linux-x64.tar.xz">Download .tar.xz</a></td>
               </tr>
               <tr data-row-os="desktop">
                 <td>Desktop (Java 21+) <span class="match-note" hidden>Your device</span></td>
-                <td>Executable JAR (47.0 MiB)</td>
-                <td><a class="dl-link" href="download/?target=jar">Download JAR</a></td>
+                <td>Executable JAR (<span data-asset-size="fana-cumik-desktop.jar">Latest</span>)</td>
+                <td><a class="dl-link" href="download/?target=jar" data-asset-link="fana-cumik-desktop.jar">Download JAR</a></td>
               </tr>
               <tr data-row-os="web">
-                <td>Web (Browser) <span class="match-note" hidden>Your device</span></td>
+                <td>Web (Browser)</td>
                 <td>Kotlin/Wasm on Cloudflare Pages</td>
-                <td><a class="dl-link" href="https://app.fmo.qzz.io" target="_blank" rel="noopener noreferrer">Open Web App</a></td>
-              </tr>
-              <tr>
-                <td>Android Play Bundle</td>
-                <td>Signed Release AAB (8.0 MiB)</td>
-                <td><a class="dl-link" href="download/?target=aab">Download AAB</a></td>
+                <td><a class="dl-link" href="https://app.fmo.qzz.io" target="_blank" rel="noopener noreferrer">Launch Web App</a></td>
               </tr>
               <tr>
                 <td>Verification</td>
                 <td>SHA256SUMS.txt &amp; Release Notes</td>
-                <td><a class="dl-link" href="https://github.com/MasFana/FanaCumik-App/releases/latest" target="_blank" rel="noopener noreferrer">View v1.0.1</a></td>
+                <td><a class="dl-link" href="https://github.com/MasFana/FanaCumik-App/releases/latest" target="_blank" rel="noopener noreferrer" data-release-link>View <span data-release-version>Latest Release</span></a></td>
               </tr>
             </tbody>
           </table>
         </div>
 
-        <div class="install-desk">
-          <div class="install-tabs" role="tablist" aria-label="Install and verification instructions">
-            <button type="button" class="install-tab" role="tab" id="i-tab-obtainium" aria-selected="true" aria-controls="i-panel-obtainium">Obtainium</button>
-            <button type="button" class="install-tab" role="tab" id="i-tab-linux" aria-selected="false" aria-controls="i-panel-linux">Linux x64</button>
-            <button type="button" class="install-tab" role="tab" id="i-tab-jar" aria-selected="false" aria-controls="i-panel-jar">Java JAR</button>
-            <button type="button" class="install-tab" role="tab" id="i-tab-sha" aria-selected="false" aria-controls="i-panel-sha">SHA256</button>
-          </div>
-
-          <div class="install-panel" id="i-panel-obtainium" role="tabpanel" aria-labelledby="i-tab-obtainium">
-            <p class="install-desc">Add the GitHub repository URL in Obtainium on Android to receive signed APK updates automatically.</p>
-            <div class="cmd-box">
-              <pre class="cmd">https://github.com/MasFana/FanaCumik-App</pre>
-              <div class="copy-row">
-                <button type="button" class="copy-btn" data-copy="https://github.com/MasFana/FanaCumik-App">Copy Obtainium URL</button>
-                <span class="copy-status" role="status" aria-live="polite"></span>
-              </div>
+        <div class="aside-stack">
+          <div class="box">
+            <div class="box-head">
+              <h3>Desktop Launch</h3>
+              <button type="button" class="copy-btn" id="copy-cmd" data-copy="java -jar fana-cumik-desktop.jar">Copy JAR command</button>
             </div>
+            <pre class="cmd"># Windows x64 portable (no JDK needed):
+fana-cumik-windows-x64.exe
+
+# Linux x64 AppImage (no JDK needed):
+chmod +x fana-cumik-linux-x64.AppImage &amp;&amp; ./fana-cumik-linux-x64.AppImage
+
+# Linux x64 portable bundle (no JDK needed):
+tar -xf fana-cumik-linux-x64.tar.xz
+"./Fana Cumik/bin/Fana Cumik"
+
+# Cross-platform JAR (Java 21+):
+java -jar fana-cumik-desktop.jar</pre>
+            <p class="copy-status" id="copy-status" role="status" aria-live="polite"></p>
           </div>
 
-          <div class="install-panel" id="i-panel-linux" role="tabpanel" aria-labelledby="i-tab-linux" hidden>
-            <p class="install-desc">Self-contained Linux x64 build bundles its own runtime; no system JDK required.</p>
-            <div class="cmd-box">
-              <pre class="cmd">tar -xf fana-cumik-linux-x64.tar.xz
-"./Fana Cumik/bin/Fana Cumik"</pre>
-              <div class="copy-row">
-                <button type="button" class="copy-btn" data-copy='tar -xf fana-cumik-linux-x64.tar.xz && "./Fana Cumik/bin/Fana Cumik"'>Copy Linux command</button>
-                <span class="copy-status" role="status" aria-live="polite"></span>
-              </div>
+          <div class="box">
+            <div class="box-head">
+              <h3>Source &amp; Checksums</h3>
             </div>
+            <ul class="repo-links">
+              <li><a href="https://github.com/MasFana/FanaCumik-App" target="_blank" rel="noopener noreferrer">MasFana/FanaCumik-App (MIT Source)</a></li>
+              <li><a href="https://github.com/MasFana/FanaCumik-API" target="_blank" rel="noopener noreferrer">MasFana/FanaCumik-API (Catalog Backend)</a></li>
+              <li><a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer" data-asset-link="SHA256SUMS.txt">SHA256SUMS.txt (<span data-release-version>Latest</span> Checksums)</a></li>
+            </ul>
           </div>
-
-          <div class="install-panel" id="i-panel-jar" role="tabpanel" aria-labelledby="i-tab-jar" hidden>
-            <p class="install-desc">Cross-platform desktop JAR for Linux, Windows, and macOS with Java 21+.</p>
-            <div class="cmd-box">
-              <pre class="cmd">java -jar fana-cumik-desktop.jar</pre>
-              <div class="copy-row">
-                <button type="button" class="copy-btn" data-copy="java -jar fana-cumik-desktop.jar">Copy JAR command</button>
-                <span class="copy-status" role="status" aria-live="polite"></span>
-              </div>
-            </div>
-          </div>
-
-          <div class="install-panel" id="i-panel-sha" role="tabpanel" aria-labelledby="i-tab-sha" hidden>
-            <p class="install-desc">Verify downloaded artifacts against the v1.0.1 release manifest before installing.</p>
-            <div class="cmd-box">
-              <pre class="cmd">curl -LO https://github.com/MasFana/FanaCumik-App/releases/latest/download/SHA256SUMS.txt
-sha256sum -c SHA256SUMS.txt --ignore-missing</pre>
-              <div class="copy-row">
-                <button type="button" class="copy-btn" data-copy="curl -LO https://github.com/MasFana/FanaCumik-App/releases/latest/download/SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt --ignore-missing">Copy verify command</button>
-                <span class="copy-status" role="status" aria-live="polite"></span>
-              </div>
-            </div>
-          </div>
-
-          <ul class="repo-links">
-            <li><a href="https://github.com/MasFana/FanaCumik-App" target="_blank" rel="noopener noreferrer">MasFana/FanaCumik-App (MIT Source)</a></li>
-            <li><a href="https://github.com/MasFana/FanaCumik-API" target="_blank" rel="noopener noreferrer">MasFana/FanaCumik-API (Catalog Backend)</a></li>
-            <li><a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer">SHA256SUMS.txt (v1.0.1 Checksums)</a></li>
-          </ul>
         </div>
       </div>
     </section>
 
-    <footer class="wrap">
+    <footer>
       <div class="colophon-brand">
         <img src="mascot.png" width="24" height="24" loading="lazy" decoding="async" alt="" />
-        <span>Fana Cumik v1.0.1 · MIT License, 2026 MasFana</span>
+        <span>Fana Cumik <span data-release-version>Latest Release</span> · MIT License, 2026 MasFana</span>
       </div>
       <nav class="foot-links" aria-label="Footer links">
         <a href="https://app.fmo.qzz.io" target="_blank" rel="noopener noreferrer">Web App</a>
@@ -1492,11 +1214,6 @@ sha256sum -c SHA256SUMS.txt --ignore-missing</pre>
     </footer>
   </main>
 
-  <div class="mobile-sticky-cta" id="mobile-sticky-cta" hidden>
-    <a class="mobile-sticky-dl" id="sticky-download-link" href="download/?target=android">Download APK (7.2 MiB)</a>
-    <a class="mobile-sticky-web" href="https://app.fmo.qzz.io" target="_blank" rel="noopener noreferrer">Web</a>
-  </div>
-
   <dialog class="lightbox" id="lightbox" aria-labelledby="lb-title">
     <div class="lb-bar">
       <span class="lb-title" id="lb-title">Preview</span>
@@ -1507,7 +1224,7 @@ sha256sum -c SHA256SUMS.txt --ignore-missing</pre>
       </div>
     </div>
     <div class="lb-body">
-      <img id="lb-img" width="1120" height="700" alt="" />
+      <img id="lb-img" width="1200" height="630" alt="" />
     </div>
   </dialog>
 
@@ -1543,7 +1260,9 @@ sha256sum -c SHA256SUMS.txt --ignore-missing</pre>
         mobileDrawer.hidden = !open;
       }
       if (menuToggle && mobileDrawer) {
-        menuToggle.addEventListener("click", function () { setDrawer(mobileDrawer.hidden); });
+        menuToggle.addEventListener("click", function () {
+          setDrawer(mobileDrawer.hidden);
+        });
         mobileDrawer.querySelectorAll("a").forEach(function (link) {
           link.addEventListener("click", function () { setDrawer(false); });
         });
@@ -1555,37 +1274,68 @@ sha256sum -c SHA256SUMS.txt --ignore-missing</pre>
         });
       }
 
-      /* Platform Detection & Download Desk Switcher */
+      /* Platform Detection & Manual OS Switcher */
+      var releaseTag = "";
+      var releaseAssets = {};
+      var currentPlatformKey = "";
+      var currentUserPicked = false;
+
       var platforms = {
         android: {
           label: "Download for Android (APK)",
-          size: "7.2 MiB",
           href: "download/?target=android",
-          detail: "v1.0.1 · Signed APK (7.2 MiB) · Android 7.0+",
+          asset: "fana-cumik-android-release.apk",
+          kind: "Signed APK",
+          note: "Android 7.0+",
           row: "android"
         },
+        windows: {
+          label: "Download for Windows (EXE)",
+          href: "download/?target=windows",
+          asset: "fana-cumik-windows-x64.exe",
+          kind: "Portable .exe",
+          note: "Windows x64 · No JDK needed",
+          row: "windows"
+        },
         linux: {
-          label: "Download for Linux (x64)",
-          size: "76.5 MiB",
-          href: "download/?target=linux",
-          detail: "v1.0.1 · Portable .tar.xz (76.5 MiB) · No JDK needed",
-          row: "linux"
+          label: "Download for Linux (AppImage)",
+          href: "download/?target=appimage",
+          asset: "fana-cumik-linux-x64.AppImage",
+          kind: "Linux AppImage",
+          note: "No JDK needed",
+          row: "appimage"
         },
         desktop: {
           label: "Download for Desktop (JAR)",
-          size: "47.0 MiB",
           href: "download/?target=jar",
-          detail: "v1.0.1 · Executable JAR (47.0 MiB) · Windows / macOS / Java 21+",
+          asset: "fana-cumik-desktop.jar",
+          kind: "Executable JAR",
+          note: "macOS / Java 21+",
           row: "desktop"
         },
         ios: {
-          label: "Open Web App",
-          size: "Wasm",
-          href: "https://app.fmo.qzz.io",
-          detail: "v1.0.1 · Native builds ship for Android & Desktop; use Web App on iOS",
+          label: "Download Android / Desktop",
+          href: "download/",
+          asset: null,
+          kind: "Native builds ship for Android & Desktop; use Explore via Web below on iOS",
+          note: "",
           row: "web"
         }
       };
+
+      function formatMb(bytes) {
+        return (bytes / 1048576).toFixed(1) + " MB";
+      }
+
+      function buildPlatformDetail(spec) {
+        var ver = releaseTag || "Latest Release";
+        if (!spec.asset) return ver + " · " + spec.kind;
+        var asset = releaseAssets[spec.asset];
+        var pkg = asset && typeof asset.size === "number"
+          ? spec.kind + " (" + formatMb(asset.size) + ")"
+          : spec.kind;
+        return ver + " · " + pkg + " · " + spec.note;
+      }
 
       function detectPlatform() {
         var ua = navigator.userAgent || "";
@@ -1594,32 +1344,28 @@ sha256sum -c SHA256SUMS.txt --ignore-missing</pre>
         if (/android/.test(combined)) return "android";
         if (/iphone|ipad|ipod/.test(combined)) return "ios";
         if (/mac/.test(combined) && navigator.maxTouchPoints > 1) return "ios";
+        if (/win/.test(combined)) return "windows";
         if (/linux/.test(combined) && !/android/.test(combined)) return "linux";
-        if (/win|mac|cros/.test(combined)) return "desktop";
-        return "android";
+        if (/mac|cros/.test(combined)) return "desktop";
+        return "desktop";
       }
 
       var primaryLink = document.getElementById("primary-download");
       var primaryLabel = document.getElementById("primary-download-label");
-      var primarySize = document.getElementById("primary-download-size");
-      var stickyDl = document.getElementById("sticky-download-link");
       var detailEl = document.getElementById("platform-detail");
       var osChips = Array.prototype.slice.call(document.querySelectorAll("[data-os]"));
       var tableRows = Array.prototype.slice.call(document.querySelectorAll("[data-row-os]"));
 
       function applyPlatform(key, userPicked) {
-        var spec = platforms[key] || platforms.android;
-        if (primaryLink && primaryLabel && primarySize) {
+        currentPlatformKey = key;
+        currentUserPicked = userPicked;
+        var spec = platforms[key] || platforms.desktop;
+        if (primaryLink && primaryLabel) {
           primaryLink.href = spec.href;
           primaryLabel.textContent = spec.label;
-          primarySize.textContent = spec.size;
-        }
-        if (stickyDl) {
-          stickyDl.href = spec.href;
-          stickyDl.textContent = spec.label + " (" + spec.size + ")";
         }
         if (detailEl) {
-          detailEl.textContent = (userPicked ? "" : "Detected: ") + spec.detail;
+          detailEl.textContent = (userPicked ? "" : "Detected: ") + buildPlatformDetail(spec);
         }
         osChips.forEach(function (chip) {
           chip.setAttribute("aria-pressed", chip.getAttribute("data-os") === key ? "true" : "false");
@@ -1628,12 +1374,7 @@ sha256sum -c SHA256SUMS.txt --ignore-missing</pre>
           var match = row.getAttribute("data-row-os") === spec.row;
           row.classList.toggle("is-detected", match);
           var note = row.querySelector(".match-note");
-          if (note) {
-            note.hidden = !match;
-            note.textContent = userPicked ? "Selected" : "Your device";
-          }
-          var dlLink = row.querySelector(".dl-link");
-          if (dlLink) dlLink.classList.toggle("dl-link-primary", match);
+          if (note) note.hidden = !match;
         });
       }
 
@@ -1644,21 +1385,94 @@ sha256sum -c SHA256SUMS.txt --ignore-missing</pre>
         });
       });
 
-      /* Sticky Mobile Download Bar after Hero leaves viewport */
-      var heroDesk = document.getElementById("hero-download-desk");
-      var stickyBar = document.getElementById("mobile-sticky-cta");
-      if (heroDesk && stickyBar && "IntersectionObserver" in window) {
-        var stickyObs = new IntersectionObserver(function (entries) {
-          entries.forEach(function (entry) {
-            var showSticky = !entry.isIntersecting && entry.boundingClientRect.top < 0;
-            stickyBar.hidden = !showSticky;
-            document.body.classList.toggle("has-sticky-dl", showSticky);
+      function hydrateRelease(release) {
+        if (!release || !release.tag_name) return;
+        releaseTag = release.tag_name;
+        releaseAssets = {};
+        if (Array.isArray(release.assets)) {
+          release.assets.forEach(function (asset) {
+            if (asset && asset.name) releaseAssets[asset.name] = asset;
           });
-        }, { threshold: 0 });
-        stickyObs.observe(heroDesk);
+        }
+
+        document.querySelectorAll("[data-release-version]").forEach(function (el) {
+          el.textContent = releaseTag;
+        });
+
+        if (release.html_url) {
+          document.querySelectorAll("[data-release-link]").forEach(function (el) {
+            el.href = release.html_url;
+          });
+        }
+
+        document.querySelectorAll("[data-asset-size]").forEach(function (el) {
+          var name = el.getAttribute("data-asset-size");
+          var asset = releaseAssets[name];
+          if (asset && typeof asset.size === "number") {
+            el.textContent = formatMb(asset.size);
+          }
+        });
+
+        document.querySelectorAll("[data-asset-link]").forEach(function (el) {
+          var name = el.getAttribute("data-asset-link");
+          var asset = releaseAssets[name];
+          if (asset && asset.browser_download_url) {
+            el.href = asset.browser_download_url;
+          }
+        });
+
+        var ldEl = document.getElementById("ld-json");
+        if (ldEl) {
+          try {
+            var ld = JSON.parse(ldEl.textContent);
+            if (ld && Array.isArray(ld["@graph"])) {
+              ld["@graph"].forEach(function (node) {
+                if (node && node["@type"] === "SoftwareApplication") {
+                  node.softwareVersion = releaseTag.replace(/^v/, "");
+                  if (release.published_at) {
+                    node.datePublished = String(release.published_at).slice(0, 10);
+                  }
+                }
+              });
+              ldEl.textContent = JSON.stringify(ld);
+            }
+          } catch (e) {}
+        }
+
+        applyPlatform(currentPlatformKey, currentUserPicked);
       }
 
-      /* Live GitHub Star Count Lookup (only displayed when > 0) */
+      var RELEASE_CACHE_KEY = "fc-latest-release";
+      var RELEASE_CACHE_TTL = 5 * 60 * 1000;
+      var cachedRelease = null;
+      try {
+        var rawCache = sessionStorage.getItem(RELEASE_CACHE_KEY);
+        if (rawCache) {
+          var parsedCache = JSON.parse(rawCache);
+          if (parsedCache && parsedCache.data && (Date.now() - parsedCache.ts) < RELEASE_CACHE_TTL) {
+            cachedRelease = parsedCache.data;
+          }
+        }
+      } catch (e) {}
+
+      if (cachedRelease) {
+        hydrateRelease(cachedRelease);
+      } else if (typeof window.fetch === "function") {
+        fetch("https://api.github.com/repos/MasFana/FanaCumik-App/releases/latest", {
+          headers: { Accept: "application/vnd.github+json" }
+        })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (data) {
+            if (!data || !data.tag_name) return;
+            try {
+              sessionStorage.setItem(RELEASE_CACHE_KEY, JSON.stringify({ ts: Date.now(), data: data }));
+            } catch (e) {}
+            hydrateRelease(data);
+          })
+          .catch(function () {});
+      }
+
+      /* Real GitHub Star Count Lookup (shows integer only when live API succeeds) */
       var starCountEl = document.getElementById("star-count");
       if (starCountEl && typeof window.fetch === "function") {
         fetch("https://api.github.com/repos/MasFana/FanaCumik-App", {
@@ -1674,240 +1488,49 @@ sha256sum -c SHA256SUMS.txt --ignore-missing</pre>
           .catch(function () {});
       }
 
-      /* Continuous Reading Strip Carousel */
-      var stripViewport = document.getElementById("strip-viewport");
-      var stripTrack = document.getElementById("strip-track");
-      var stripPrimary = document.getElementById("strip-primary");
-      var playBtn = document.getElementById("strip-play");
-      var prevStripBtn = document.getElementById("strip-prev");
-      var nextStripBtn = document.getElementById("strip-next");
-      var folioEl = document.getElementById("strip-folio");
-      var scrubberFill = document.getElementById("scrubber-fill");
-      var stepsBar = document.querySelector(".scrubber-steps");
-      var scrubSteps = Array.prototype.slice.call(document.querySelectorAll("[data-jump]"));
-      var activeTitleEl = document.getElementById("strip-active-title");
-      var activeDescEl = document.getElementById("strip-active-desc");
-
-      var stripMeta = [
-        { title: "01 / Sources", desc: "Pick a catalog from FanaCumik-API or jump back in from Continue reading." },
-        { title: "02 / Browse", desc: "Adaptive cover grid with 350ms debounced search and an auto-hiding header." },
-        { title: "03 / Details", desc: "Chapter list with per-chapter reading checkpoints and one-tap Resume Ch. X." },
-        { title: "04 / Desktop Reader", desc: "280dp side chapter dock, timed auto-scroll, and F11 fullscreen on JVM." },
-        { title: "05 / Mobile Reader", desc: "2048px GPU-safe BitmapRegionDecoder tiles and 48dp forward chrome auto-hide." },
-        { title: "06 / Web Desktop", desc: "Full-width Kotlin/Wasm reader running live in browser at app.fmo.qzz.io." },
-        { title: "07 / Web Phone", desc: "390px responsive web build backed by localStorage and Cloudflare Pages." },
-        { title: "08 / History", desc: "Compacted SQLite checkpoints store one latest row per manga with exact scroll offsets." }
-      ];
-
-      if (stripViewport && stripTrack && stripPrimary) {
-        var cloneSet = stripPrimary.cloneNode(true);
-        cloneSet.removeAttribute("id");
-        cloneSet.setAttribute("aria-hidden", "true");
-        cloneSet.setAttribute("data-clone", "true");
-        if ("inert" in cloneSet) cloneSet.inert = true;
-        cloneSet.querySelectorAll("button, a").forEach(function (el) { el.tabIndex = -1; });
-        stripTrack.appendChild(cloneSet);
-
-        var primaryPanels = Array.prototype.slice.call(stripPrimary.querySelectorAll(".strip-panel"));
-        var reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        var userPaused = reducedMotion;
-        var hoverOrFocus = false;
-        var isDragging = false;
-        var dragMoved = false;
-        var dragStartX = 0;
-        var dragStartScroll = 0;
-        var floatScroll = 0;
-        var lastFrameTime = 0;
-        var lastActiveStep = -1;
-
-        function syncPlayButton() {
-          if (!playBtn) return;
-          playBtn.textContent = userPaused ? "Play strip" : "Pause strip";
-          playBtn.setAttribute("aria-pressed", userPaused ? "true" : "false");
+      /* Hero Stage Cover / Preview Switcher */
+      var stageAssets = {
+        "og-cover": {
+          src: "og.png",
+          tag: "1200 x 630 COVER",
+          alt: "Fana Cumik wordmark beside the manga mascot, with the reader chapter dock and a resume marker on the left edge"
+        },
+        "desktop-reader": {
+          src: "screenshots/desktop-reader.png",
+          tag: "1120 x 700 DESKTOP",
+          alt: "Desktop Webtoon Reader with 280dp docked chapter list"
+        },
+        "web-desktop": {
+          src: "screenshots/web-desktop.png",
+          tag: "1100 x 619 WASM",
+          alt: "Kotlin/Wasm web reader running in desktop browser"
         }
-        syncPlayButton();
+      };
+      var stageImg = document.getElementById("hero-stage-img");
+      var stageTag = document.getElementById("hero-stage-tag");
+      var heroZoom = document.getElementById("hero-zoom");
+      var stageTabs = Array.prototype.slice.call(document.querySelectorAll("[data-stage]"));
 
-        function getLoopWidth() {
-          return stripPrimary.offsetWidth || 1;
-        }
-
-        function updateTelemetry() {
-          var loopW = getLoopWidth();
-          var pos = ((stripViewport.scrollLeft % loopW) + loopW) % loopW;
-          var progress = pos / loopW;
-          if (scrubberFill) {
-            var barScale = Math.max(0.08, Math.min(1, progress + 1 / primaryPanels.length));
-            scrubberFill.style.transform = "scaleX(" + barScale.toFixed(4) + ")";
-          }
-          var anchor = pos + (stripViewport.clientWidth <= 640 ? stripViewport.clientWidth * 0.45 : stripViewport.clientWidth * 0.18);
-          var activeIdx = 0;
-          var bestDist = Infinity;
-          primaryPanels.forEach(function (p, idx) {
-            var center = p.offsetLeft + p.offsetWidth * 0.5;
-            var rawDist = Math.abs(center - anchor);
-            var dist = Math.min(rawDist, Math.abs(rawDist - loopW));
-            if (dist < bestDist) {
-              bestDist = dist;
-              activeIdx = idx;
-            }
-          });
-          if (folioEl) {
-            folioEl.textContent = String(activeIdx + 1).padStart(2, "0") + " / " + String(primaryPanels.length).padStart(2, "0");
-          }
-          if (activeIdx !== lastActiveStep) {
-            lastActiveStep = activeIdx;
-            scrubSteps.forEach(function (step, idx) {
-              if (idx === activeIdx) {
-                step.setAttribute("aria-current", "step");
-                if (stepsBar && stepsBar.scrollWidth > stepsBar.clientWidth) {
-                  var pillLeft = step.offsetLeft - (stepsBar.clientWidth - step.offsetWidth) / 2;
-                  stepsBar.scrollTo({ left: Math.max(0, pillLeft), behavior: reducedMotion ? "auto" : "smooth" });
-                }
-              } else {
-                step.removeAttribute("aria-current");
-              }
-            });
-          }
-          var info = stripMeta[activeIdx];
-          if (info && activeTitleEl && activeDescEl) {
-            activeTitleEl.textContent = info.title;
-            activeDescEl.textContent = info.desc;
-          }
-        }
-
-        function jumpToPanel(idx) {
-          var normIdx = (idx + primaryPanels.length) % primaryPanels.length;
-          var target = primaryPanels[normIdx];
-          if (!target) return;
-          var dest = target.offsetLeft;
-          if (stripViewport.clientWidth <= 640) {
-            dest = normIdx === 0 ? 0 : Math.max(0, target.offsetLeft - (stripViewport.clientWidth - target.offsetWidth) / 2);
-          }
-          floatScroll = dest;
-          stripViewport.scrollTo({ left: dest, behavior: reducedMotion ? "auto" : "smooth" });
-          updateTelemetry();
-        }
-
-        function currentPanelIndex() {
-          var loopW = getLoopWidth();
-          var pos = ((stripViewport.scrollLeft % loopW) + loopW) % loopW;
-          var anchor = pos + (stripViewport.clientWidth <= 640 ? stripViewport.clientWidth * 0.45 : stripViewport.clientWidth * 0.18);
-          var bestIdx = 0;
-          var bestDist = Infinity;
-          primaryPanels.forEach(function (p, idx) {
-            var center = p.offsetLeft + p.offsetWidth * 0.5;
-            var rawDist = Math.abs(center - anchor);
-            var d = Math.min(rawDist, Math.abs(rawDist - loopW));
-            if (d < bestDist) { bestDist = d; bestIdx = idx; }
-          });
-          return bestIdx;
-        }
-
-        if (playBtn) {
-          playBtn.addEventListener("click", function () {
-            userPaused = !userPaused;
-            floatScroll = stripViewport.scrollLeft;
-            syncPlayButton();
-          });
-        }
-        if (prevStripBtn) {
-          prevStripBtn.addEventListener("click", function () {
-            userPaused = true;
-            syncPlayButton();
-            jumpToPanel(currentPanelIndex() - 1);
-          });
-        }
-        if (nextStripBtn) {
-          nextStripBtn.addEventListener("click", function () {
-            userPaused = true;
-            syncPlayButton();
-            jumpToPanel(currentPanelIndex() + 1);
-          });
-        }
-        scrubSteps.forEach(function (step) {
-          step.addEventListener("click", function () {
-            userPaused = true;
-            syncPlayButton();
-            jumpToPanel(Number(step.getAttribute("data-jump") || 0));
-          });
+      function setHeroStage(id) {
+        var asset = stageAssets[id];
+        if (!asset || !stageImg) return;
+        stageTabs.forEach(function (t) {
+          t.setAttribute("aria-selected", t.getAttribute("data-stage") === id ? "true" : "false");
         });
-
-        stripViewport.addEventListener("mouseenter", function () { hoverOrFocus = true; });
-        stripViewport.addEventListener("mouseleave", function () { hoverOrFocus = false; floatScroll = stripViewport.scrollLeft; });
-        stripViewport.addEventListener("focusin", function () { hoverOrFocus = true; });
-        stripViewport.addEventListener("focusout", function () { hoverOrFocus = false; floatScroll = stripViewport.scrollLeft; });
-
-        stripViewport.addEventListener("pointerdown", function (e) {
-          if (e.pointerType === "touch") return;
-          isDragging = true;
-          dragMoved = false;
-          dragStartX = e.clientX;
-          dragStartScroll = stripViewport.scrollLeft;
-          stripViewport.classList.add("is-dragging");
-        });
-        window.addEventListener("pointermove", function (e) {
-          if (!isDragging) return;
-          var dx = e.clientX - dragStartX;
-          if (Math.abs(dx) > 4) dragMoved = true;
-          stripViewport.scrollLeft = dragStartScroll - dx;
-          floatScroll = stripViewport.scrollLeft;
-        });
-        window.addEventListener("pointerup", function () {
-          if (!isDragging) return;
-          isDragging = false;
-          stripViewport.classList.remove("is-dragging");
-          floatScroll = stripViewport.scrollLeft;
-        });
-
-        stripViewport.addEventListener("click", function (e) {
-          if (dragMoved) {
-            e.preventDefault();
-            e.stopPropagation();
-            dragMoved = false;
-          }
-        }, true);
-
-        stripViewport.addEventListener("keydown", function (e) {
-          if (e.key === "ArrowRight") {
-            e.preventDefault();
-            userPaused = true;
-            syncPlayButton();
-            jumpToPanel(currentPanelIndex() + 1);
-          } else if (e.key === "ArrowLeft") {
-            e.preventDefault();
-            userPaused = true;
-            syncPlayButton();
-            jumpToPanel(currentPanelIndex() - 1);
-          }
-        });
-
-        stripViewport.addEventListener("scroll", function () {
-          var loopW = getLoopWidth();
-          if (stripViewport.scrollLeft >= loopW) {
-            stripViewport.scrollLeft -= loopW;
-            floatScroll = stripViewport.scrollLeft;
-          }
-          updateTelemetry();
-        }, { passive: true });
-
-        function tick(now) {
-          if (!lastFrameTime) lastFrameTime = now;
-          var dt = Math.min(0.05, (now - lastFrameTime) / 1000);
-          lastFrameTime = now;
-          if (!userPaused && !hoverOrFocus && !isDragging) {
-            var loopW = getLoopWidth();
-            floatScroll += 34 * dt;
-            if (floatScroll >= loopW) floatScroll -= loopW;
-            stripViewport.scrollLeft = floatScroll;
-            updateTelemetry();
-          }
-          requestAnimationFrame(tick);
-        }
-        requestAnimationFrame(tick);
-        updateTelemetry();
+        stageImg.classList.add("is-switching");
+        setTimeout(function () {
+          stageImg.src = asset.src;
+          stageImg.alt = asset.alt;
+          if (stageTag) stageTag.textContent = asset.tag;
+          if (heroZoom) heroZoom.setAttribute("data-shot", id);
+          stageImg.classList.remove("is-switching");
+        }, 120);
       }
+      stageTabs.forEach(function (t) {
+        t.addEventListener("click", function () { setHeroStage(t.getAttribute("data-stage")); });
+      });
 
-      /* Accessible Tablists (Reading Modes + Install Tabs) */
+      /* Reusable Accessible Tablists (Modes + Surface Gallery) */
       function bindTablist(containerSelector) {
         var root = document.querySelector(containerSelector);
         if (!root) return;
@@ -1939,38 +1562,66 @@ sha256sum -c SHA256SUMS.txt --ignore-missing</pre>
         });
       }
       bindTablist(".mode-tabs");
-      bindTablist(".install-tabs");
+      bindTablist("#screens .tablist");
 
-      /* Copy Install & Verify Commands */
-      document.querySelectorAll(".copy-btn[data-copy]").forEach(function (btn) {
-        var origText = btn.textContent;
-        btn.addEventListener("click", function () {
-          var text = btn.getAttribute("data-copy") || "";
-          var status = btn.parentElement ? btn.parentElement.querySelector(".copy-status") : null;
+      /* Storyboard Active Step Sync */
+      var flowNotes = [
+        { title: "01 Sources", desc: "Pick a live catalog from FanaCumik-API or jump right back in from the Continue reading card." },
+        { title: "02 Browse", desc: "Adaptive cover grid with 350ms debounced search, incremental paging, and an auto-hiding header." },
+        { title: "03 Details", desc: "Chapter list with per-chapter progress markers and one-tap Resume Ch. X." },
+        { title: "04 Reader", desc: "Webtoon continuous scroll, RTL/LTR paged view, 2x zoom, and HD 2048px vertical slice decoding." },
+        { title: "05 History", desc: "SQLite or browser localStorage keeps one latest-read entry per manga with exact scroll offsets." }
+      ];
+      var flowSteps = Array.prototype.slice.call(document.querySelectorAll("[data-flow-step]"));
+      var flowBarTitle = document.getElementById("flow-bar-title");
+      var flowBarDesc = document.getElementById("flow-bar-desc");
+      flowSteps.forEach(function (step) {
+        var idx = Number(step.getAttribute("data-flow-step") || 0);
+        function highlightStep() {
+          flowSteps.forEach(function (s) { s.classList.toggle("is-active", s === step); });
+          var info = flowNotes[idx];
+          if (info && flowBarTitle && flowBarDesc) {
+            flowBarTitle.textContent = info.title;
+            flowBarDesc.textContent = info.desc;
+          }
+        }
+        step.addEventListener("mouseenter", highlightStep);
+        step.addEventListener("focusin", highlightStep);
+      });
+
+      /* Copy Launch Command */
+      var copyBtn = document.getElementById("copy-cmd");
+      var copyStatus = document.getElementById("copy-status");
+      if (copyBtn) {
+        copyBtn.addEventListener("click", function () {
+          var text = copyBtn.getAttribute("data-copy") || "";
           if (!navigator.clipboard) {
-            if (status) status.textContent = "Clipboard unavailable. Copy the line above manually.";
+            if (copyStatus) copyStatus.textContent = "Clipboard unavailable here. Copy the command above manually.";
             return;
           }
           navigator.clipboard.writeText(text).then(function () {
-            btn.textContent = "Copied";
-            if (status) status.textContent = "Copied to clipboard";
-            setTimeout(function () { btn.textContent = origText; }, 1800);
+            copyBtn.textContent = "Copied";
+            if (copyStatus) copyStatus.textContent = "Copied: " + text;
+            setTimeout(function () { copyBtn.textContent = "Copy JAR command"; }, 1800);
           }).catch(function () {
-            if (status) status.textContent = "Copy failed. Select and copy manually.";
+            if (copyStatus) copyStatus.textContent = "Could not write to clipboard. Copy the command above manually.";
           });
         });
-      });
+      }
 
       /* Lightbox Dialog */
       var shots = [
-        { id: "desktop-reader", src: "screenshots/desktop-reader.png", w: 1120, h: 700, title: "Desktop Webtoon Reader & 280dp Chapter Dock (1120x700)" },
-        { id: "mobile-reader", src: "screenshots/mobile-reader.png", w: 520, h: 1125, title: "Mobile Webtoon Reader (520x1125)" },
+        { id: "og-cover", src: "og.png", w: 1200, h: 630, title: "Fana Cumik Cover Key Visual (1200x630)" },
+        { id: "desktop-reader", src: "screenshots/desktop-reader.png", w: 1120, h: 700, title: "Desktop Webtoon Reader & Chapter Dock (1120x700)" },
+        { id: "desktop-browse", src: "screenshots/desktop-browse.png", w: 1120, h: 700, title: "Desktop Catalog Grid (1120x700)" },
+        { id: "web-desktop", src: "screenshots/web-desktop.png", w: 1100, h: 619, title: "Web Build on Desktop Viewport (1100x619)" },
+        { id: "web-browse", src: "screenshots/web-browse.png", w: 390, h: 844, title: "Web Browse at Phone Width (390x844)" },
+        { id: "web-reader", src: "screenshots/web-reader.png", w: 390, h: 844, title: "Web Reader at Phone Width (390x844)" },
         { id: "mobile-sources", src: "screenshots/mobile-sources.png", w: 520, h: 1125, title: "01 Sources & Continue Reading (520x1125)" },
         { id: "mobile-browse", src: "screenshots/mobile-browse.png", w: 520, h: 1125, title: "02 Browse Grid & Search (520x1125)" },
         { id: "mobile-details", src: "screenshots/mobile-details.png", w: 520, h: 1125, title: "03 Manga Details & Chapters (520x1125)" },
-        { id: "web-desktop", src: "screenshots/web-desktop.png", w: 1100, h: 619, title: "Web Build on Desktop Viewport (1100x619)" },
-        { id: "web-browse", src: "screenshots/web-browse.png", w: 390, h: 844, title: "Web Browse at Phone Width (390x844)" },
-        { id: "mobile-history", src: "screenshots/mobile-history.png", w: 520, h: 1125, title: "08 Compacted Reading History (520x1125)" }
+        { id: "mobile-reader", src: "screenshots/mobile-reader.png", w: 520, h: 1125, title: "04 Mobile Webtoon Reader (520x1125)" },
+        { id: "mobile-history", src: "screenshots/mobile-history.png", w: 520, h: 1125, title: "05 Compacted Reading History (520x1125)" }
       ];
       var dialog = document.getElementById("lightbox");
       var lbImg = document.getElementById("lb-img");
@@ -1987,20 +1638,13 @@ sha256sum -c SHA256SUMS.txt --ignore-missing</pre>
         lbTitle.textContent = s.title;
       }
 
-      document.addEventListener("click", function (e) {
-        var btn = e.target && e.target.closest ? e.target.closest("[data-shot]") : null;
-        if (!btn) return;
-        if (btn.closest && btn.closest("[data-clone='true']")) {
+      document.querySelectorAll("[data-shot]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
           var id = btn.getAttribute("data-shot");
-          var foundClone = shots.findIndex(function (s) { return s.id === id; });
-          showShot(foundClone >= 0 ? foundClone : 0);
+          var found = shots.findIndex(function (s) { return s.id === id; });
+          showShot(found >= 0 ? found : 0);
           if (dialog && dialog.showModal) dialog.showModal();
-          return;
-        }
-        var shotId = btn.getAttribute("data-shot");
-        var found = shots.findIndex(function (s) { return s.id === shotId; });
-        showShot(found >= 0 ? found : 0);
-        if (dialog && dialog.showModal) dialog.showModal();
+        });
       });
 
       var prevBtn = document.getElementById("lb-prev");
@@ -2015,6 +1659,39 @@ sha256sum -c SHA256SUMS.txt --ignore-missing</pre>
           if (e.key === "ArrowLeft") showShot(activeIdx - 1);
           else if (e.key === "ArrowRight") showShot(activeIdx + 1);
         });
+      }
+
+      /* Scroll Reveal + Chapter Rail Highlight */
+      var reveals = Array.prototype.slice.call(document.querySelectorAll(".reveal"));
+      if ("IntersectionObserver" in window) {
+        var revealObs = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (entry.isIntersecting) {
+              entry.target.classList.add("is-in");
+              revealObs.unobserve(entry.target);
+            }
+          });
+        }, { threshold: 0.1 });
+        reveals.forEach(function (el) { revealObs.observe(el); });
+
+        var railLinks = Array.prototype.slice.call(document.querySelectorAll(".chapter-rail a"));
+        var sections = railLinks.map(function (a) {
+          var id = a.getAttribute("href").slice(1);
+          return { link: a, el: document.getElementById(id) };
+        }).filter(function (item) { return item.el; });
+
+        var railObs = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (!entry.isIntersecting) return;
+            sections.forEach(function (item) {
+              if (item.el === entry.target) item.link.setAttribute("aria-current", "location");
+              else item.link.removeAttribute("aria-current");
+            });
+          });
+        }, { rootMargin: "-35% 0px -55% 0px" });
+        sections.forEach(function (item) { railObs.observe(item.el); });
+      } else {
+        reveals.forEach(function (el) { el.classList.add("is-in"); });
       }
     })();
   </script>

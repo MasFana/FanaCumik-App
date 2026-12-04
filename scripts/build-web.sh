@@ -22,6 +22,14 @@ rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR"
 cp -R "$SRC_DIR"/. "$OUT_DIR"/
 
+if command -v wasm-opt >/dev/null 2>&1; then
+  echo "==> Optimizing wasm bundles with wasm-opt..."
+  for f in "$OUT_DIR"/*.wasm; do
+    [ -f "$f" ] || continue
+    { wasm-opt -Oz --enable-gc --enable-reference-types --enable-exception-handling --enable-simd -o "$f.opt" "$f" && mv "$f.opt" "$f"; } || rm -f "$f.opt"
+  done
+fi
+
 # Skiko/Compose wasm needs cross-origin isolation for stable canvas rendering.
 cat > "$OUT_DIR/_headers" <<'EOF'
 /*
@@ -31,10 +39,12 @@ cat > "$OUT_DIR/_headers" <<'EOF'
   Referrer-Policy: strict-origin-when-cross-origin
 /*.wasm
   Content-Type: application/wasm
-  Cache-Control: public, max-age=31536000, immutable
+  Cache-Control: public, max-age=0, must-revalidate
 /*.mjs
-  Cache-Control: public, max-age=31536000, immutable
+  Cache-Control: public, max-age=0, must-revalidate
 /*.svg
+  Cache-Control: public, max-age=604800
+/*.png
   Cache-Control: public, max-age=604800
 /index.html
   Cache-Control: public, max-age=0, must-revalidate

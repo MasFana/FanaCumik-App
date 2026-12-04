@@ -1,5 +1,6 @@
 package com.masfana.fanacumik
 
+import androidx.compose.runtime.Immutable
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
@@ -26,6 +27,7 @@ internal data class SourcesPayload(
     val sources: List<Source>,
 )
 
+@Immutable
 @Serializable
 internal data class Manga(
     val id: String,
@@ -34,6 +36,7 @@ internal data class Manga(
     val sourceId: String,
 )
 
+@Immutable
 @Serializable
 internal data class Chapter(
     val id: String,
@@ -43,6 +46,7 @@ internal data class Chapter(
     val ago: String,
 )
 
+@Immutable
 @Serializable
 internal data class MangaDetails(
     val id: String,
@@ -88,7 +92,7 @@ internal sealed class ApiException(
         ApiException(detail?.takeIf { it.isNotBlank() } ?: "Request was rejected ($status).")
 
     class Unavailable(val status: Int, detail: String? = null) :
-        ApiException(detail?.takeIf { it.isNotBlank() } ?: "This title or chapter is unavailable.")
+        ApiException(detail?.takeIf { it.isNotBlank() } ?: "Request failed (404). The API endpoint or source is unavailable.")
 
     class RateLimited(detail: String? = null) :
         ApiException(detail?.takeIf { it.isNotBlank() } ?: "Rate limit reached. Try again shortly.")

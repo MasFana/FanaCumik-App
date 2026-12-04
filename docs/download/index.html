@@ -22,16 +22,24 @@
         android: base + "/download/fana-cumik-android-release.apk",
         apk: base + "/download/fana-cumik-android-release.apk",
         aab: base + "/download/fana-cumik-android-release.aab",
+        windows: base + "/download/fana-cumik-windows-x64.exe",
+        win: base + "/download/fana-cumik-windows-x64.exe",
+        exe: base + "/download/fana-cumik-windows-x64.exe",
+        appimage: base + "/download/fana-cumik-linux-x64.AppImage",
         jar: base + "/download/fana-cumik-desktop.jar",
         desktop: base + "/download/fana-cumik-desktop.jar",
         linux: base + "/download/fana-cumik-linux-x64.tar.xz"
       };
       var params = new URLSearchParams(window.location.search);
       var key = (params.get("target") || "").toLowerCase();
-      var dest = map[key] || base;
+      var dest = map[key];
       var meta = document.getElementById("meta-refresh");
-      if (meta) meta.setAttribute("content", "0; url=" + dest);
-      window.location.replace(dest);
+      if (dest) {
+        if (meta) meta.setAttribute("content", "0; url=" + dest);
+        window.location.replace(dest);
+      } else if (meta && meta.parentNode) {
+        meta.parentNode.removeChild(meta);
+      }
     })();
   </script>
   <style>
@@ -52,7 +60,7 @@
       --panel: #E7E0D5;
       --ink: #101115;
       --muted: #4B4A50;
-      --accent: #AA320E;
+      --accent: #C23F16;
       --on-accent: #FFFFFF;
       --border: #C8BFB1;
     }
@@ -78,6 +86,8 @@
       background: var(--panel); color: var(--ink); font-size: 0.92rem;
     }
     a.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+    a .size { font-size: 0.82rem; color: var(--muted); font-weight: 500; margin-left: 12px; white-space: nowrap; }
+    a.primary .size { color: var(--on-accent); opacity: 0.9; }
     a:hover { border-color: var(--accent); }
     a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .back { margin-top: 16px; display: inline-block; background: none; border: 0; padding: 4px 0; color: var(--accent); font-size: 0.88rem; }
@@ -87,17 +97,101 @@
   <main class="box">
     <div class="head">
       <img src="../mascot.png" width="40" height="40" alt="Fana Cumik" />
-      <h1>Redirecting to Latest Release&hellip;</h1>
+      <h1 id="dl-heading">Download Fana Cumik <span data-release-version>Latest Release</span></h1>
     </div>
-    <p>If your download does not start automatically, pick a platform below:</p>
+    <p id="dl-subtitle">Pick a platform below or open the latest GitHub release:</p>
     <nav class="links" aria-label="Latest release downloads">
-      <a class="primary" href="https://github.com/MasFana/FanaCumik-App/releases/latest">Open Latest Release Page</a>
-      <a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-android-release.apk">Android Release APK</a>
-      <a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-android-release.aab">Android Release AAB</a>
-      <a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-desktop.jar">Desktop Executable JAR (Java 21+)</a>
-      <a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-linux-x64.tar.xz">Desktop Linux x64 Bundle (.tar.xz)</a>
+      <a class="primary" href="https://github.com/MasFana/FanaCumik-App/releases/latest" data-release-link>
+        <span>Open Latest Release Page</span>
+        <span class="size" data-release-version>Latest</span>
+      </a>
+      <a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-android-release.apk" data-asset-link="fana-cumik-android-release.apk">
+        <span>Android Release APK</span>
+        <span class="size" data-asset-size="fana-cumik-android-release.apk">Latest</span>
+      </a>
+      <a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-android-release.aab" data-asset-link="fana-cumik-android-release.aab">
+        <span>Android Release AAB</span>
+        <span class="size" data-asset-size="fana-cumik-android-release.aab">Latest</span>
+      </a>
+      <a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-windows-x64.exe" data-asset-link="fana-cumik-windows-x64.exe">
+        <span>Windows x64 Portable (.exe)</span>
+        <span class="size" data-asset-size="fana-cumik-windows-x64.exe">Latest</span>
+      </a>
+      <a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-linux-x64.AppImage" data-asset-link="fana-cumik-linux-x64.AppImage">
+        <span>Linux x64 AppImage</span>
+        <span class="size" data-asset-size="fana-cumik-linux-x64.AppImage">Latest</span>
+      </a>
+      <a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-linux-x64.tar.xz" data-asset-link="fana-cumik-linux-x64.tar.xz">
+        <span>Linux x64 Bundle (.tar.xz)</span>
+        <span class="size" data-asset-size="fana-cumik-linux-x64.tar.xz">Latest</span>
+      </a>
+      <a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-desktop.jar" data-asset-link="fana-cumik-desktop.jar">
+        <span>Desktop Executable JAR (Java 21+)</span>
+        <span class="size" data-asset-size="fana-cumik-desktop.jar">Latest</span>
+      </a>
     </nav>
     <a class="back" href="../">Back to showcase</a>
   </main>
+  <script>
+    (function () {
+      function hydrate(release) {
+        if (!release || !release.tag_name) return;
+        var assets = {};
+        if (Array.isArray(release.assets)) {
+          release.assets.forEach(function (a) {
+            if (a && a.name) assets[a.name] = a;
+          });
+        }
+        document.querySelectorAll("[data-release-version]").forEach(function (el) {
+          el.textContent = release.tag_name;
+        });
+        if (release.html_url) {
+          document.querySelectorAll("[data-release-link]").forEach(function (el) {
+            el.href = release.html_url;
+          });
+        }
+        document.querySelectorAll("[data-asset-size]").forEach(function (el) {
+          var a = assets[el.getAttribute("data-asset-size")];
+          if (a && typeof a.size === "number") {
+            el.textContent = (a.size / 1048576).toFixed(1) + " MB";
+          }
+        });
+        document.querySelectorAll("[data-asset-link]").forEach(function (el) {
+          var a = assets[el.getAttribute("data-asset-link")];
+          if (a && a.browser_download_url) {
+            el.href = a.browser_download_url;
+          }
+        });
+      }
+
+      var KEY = "fc-latest-release";
+      var TTL = 5 * 60 * 1000;
+      try {
+        var raw = sessionStorage.getItem(KEY);
+        if (raw) {
+          var cached = JSON.parse(raw);
+          if (cached && cached.data && (Date.now() - cached.ts) < TTL) {
+            hydrate(cached.data);
+            return;
+          }
+        }
+      } catch (e) {}
+
+      if (typeof window.fetch === "function") {
+        fetch("https://api.github.com/repos/MasFana/FanaCumik-App/releases/latest", {
+          headers: { Accept: "application/vnd.github+json" }
+        })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (data) {
+            if (!data || !data.tag_name) return;
+            try {
+              sessionStorage.setItem(KEY, JSON.stringify({ ts: Date.now(), data: data }));
+            } catch (e) {}
+            hydrate(data);
+          })
+          .catch(function () {});
+      }
+    })();
+  </script>
 </body>
 </html>

@@ -1,5 +1,9 @@
 package com.masfana.fanacumik
 
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.disk.DiskCache
@@ -13,6 +17,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okio.Path.Companion.toPath
 import java.awt.image.BufferedImage
@@ -249,5 +256,154 @@ class ReaderBehaviorTest {
         assertEquals(4, resolveWebtoonScrollTarget(loadedMore, chapterIndex = 0, pageIndex = 1))
         assertEquals(3, resolveWebtoonScrollTarget(loadedMore, chapterIndex = 0, pageIndex = 99))
         assertEquals(-1, resolveWebtoonScrollTarget(loadedMore, chapterIndex = 99, pageIndex = 0))
+    }
+
+    @Test
+    fun `computePagedAutoScrollDelayMs scales wide spreads and tall strips with bounds`() {
+        // Normal 2:3 page uses exact baseSeconds
+        assertEquals(12_000L, computePagedAutoScrollDelayMs(12, imageWidthPx = 800, imageHeightPx = 1200))
+        assertEquals(5_000L, computePagedAutoScrollDelayMs(5, imageWidthPx = 800, imageHeightPx = 1200))
+
+        // Wide double spread (width > height * 1.25) uses 1.5x
+        assertEquals(18_000L, computePagedAutoScrollDelayMs(12, imageWidthPx = 2000, imageHeightPx = 1200))
+
+        // Tall panel scales linearly (aspect / 1.6) up to 3x cap
+        assertEquals(22_500L, computePagedAutoScrollDelayMs(12, imageWidthPx = 800, imageHeightPx = 2400))
+        assertEquals(36_000L, computePagedAutoScrollDelayMs(12, imageWidthPx = 800, imageHeightPx = 8000))
+
+        // Invalid dimensions fall back to clamped baseSeconds; out-of-range baseSeconds clamp to [1, 300]
+        assertEquals(1_000L, computePagedAutoScrollDelayMs(0, imageWidthPx = 0, imageHeightPx = 0))
+        assertEquals(300_000L, computePagedAutoScrollDelayMs(999, imageWidthPx = 800, imageHeightPx = 1200))
+    }
+
+    @Test
+    fun `reader preferences persist custom autoScrollSeconds and clamp out-of-range values`() = runBlocking<Unit> {
+        val store = InMemorySettingsStore()
+        val prefs = ReaderPreferences(
+            store = store,
+            defaultFullscreen = false,
+            defaultKeepScreenOn = true,
+        )
+
+        assertEquals(12, prefs.settings.first().autoScrollSeconds)
+
+        for (custom in listOf(3, 45, 180)) {
+            prefs.setAutoScrollSeconds(custom)
+            assertEquals(custom, prefs.settings.first().autoScrollSeconds)
+        }
+
+        prefs.setAutoScrollSeconds(0)
+        assertEquals(1, prefs.settings.first().autoScrollSeconds)
+
+        prefs.setAutoScrollSeconds(999)
+        assertEquals(300, prefs.settings.first().autoScrollSeconds)
+
+        // Out-of-range raw stored values also clamp on read
+        val key = intPreferencesKey("auto_scroll_seconds")
+        store.edit { it[key] = 0 }
+        assertEquals(1, prefs.settings.first().autoScrollSeconds)
+        store.edit { it[key] = 999 }
+        assertEquals(300, prefs.settings.first().autoScrollSeconds)
+    }
+
+    @Test
+    fun `reader preferences persist custom maxCacheSizeMb clearCacheOnClose and cacheOnUnmeteredOnly`() = runBlocking<Unit> {
+        val store = InMemorySettingsStore()
+        val prefs = ReaderPreferences(
+            store = store,
+            defaultFullscreen = false,
+            defaultKeepScreenOn = true,
+        )
+
+        val defaults = prefs.settings.first()
+        assertEquals(512, defaults.maxCacheSizeMb)
+        assertFalse(defaults.clearCacheOnClose)
+        assertFalse(defaults.cacheOnUnmeteredOnly)
+
+        for (custom in listOf(64, 768, 4096)) {
+            assertFalse(custom in ReaderSettings.MAX_CACHE_SIZE_CHOICES)
+            prefs.setMaxCacheSizeMb(custom)
+            assertEquals(custom, prefs.settings.first().maxCacheSizeMb)
+        }
+
+        prefs.setMaxCacheSizeMb(10)
+        assertEquals(32, prefs.settings.first().maxCacheSizeMb)
+
+        prefs.setMaxCacheSizeMb(99999)
+        assertEquals(8192, prefs.settings.first().maxCacheSizeMb)
+
+        // Out-of-range raw stored values also clamp on read
+        val maxCacheKey = intPreferencesKey("max_cache_size_mb")
+        store.edit { it[maxCacheKey] = 10 }
+        assertEquals(32, prefs.settings.first().maxCacheSizeMb)
+        store.edit { it[maxCacheKey] = 99999 }
+        assertEquals(8192, prefs.settings.first().maxCacheSizeMb)
+
+        prefs.setClearCacheOnClose(true)
+        prefs.setCacheOnUnmeteredOnly(true)
+        val updated = prefs.settings.first()
+        assertTrue(updated.clearCacheOnClose)
+        assertTrue(updated.cacheOnUnmeteredOnly)
+    }
+
+    @Test
+    fun `reader preferences persist imageScaleType and default to FIT_SCREEN`() = runBlocking<Unit> {
+        val store = InMemorySettingsStore()
+        val prefs = ReaderPreferences(
+            store = store,
+            defaultFullscreen = false,
+            defaultKeepScreenOn = true,
+        )
+        val untouchedPrefs = ReaderPreferences(
+            store = InMemorySettingsStore(),
+            defaultFullscreen = false,
+            defaultKeepScreenOn = true,
+        )
+
+        prefs.setImageScaleType(ImageScaleType.FIT_WIDTH)
+
+        val reopened = ReaderPreferences(
+            store = store,
+            defaultFullscreen = false,
+            defaultKeepScreenOn = true,
+        )
+        assertEquals(ImageScaleType.FIT_WIDTH, reopened.settings.first().imageScaleType)
+        assertEquals(ImageScaleType.FIT_SCREEN, ReaderSettings().imageScaleType)
+        assertEquals(ImageScaleType.FIT_SCREEN, untouchedPrefs.settings.first().imageScaleType)
+    }
+
+    @Test
+    @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+    fun `controlled pull state clears drag fraction across settle and snap transitions`() = runBlocking<Unit> {
+        val state = ControlledPullToRefreshState()
+        assertEquals(0f, state.distanceFraction)
+
+        state.updateDrag(1.4f)
+        assertEquals(1.4f, state.distanceFraction)
+
+        // Interrupted drag must clear back to 0 without leaking stale dragFraction.
+        assertEquals(1.4f, state.clearDragImmediately())
+        assertEquals(0f, state.distanceFraction)
+
+        state.updateDrag(1.6f)
+        state.settleToThreshold(reduceMotion = true)
+        assertEquals(1f, state.distanceFraction)
+
+        state.settleToHidden(reduceMotion = true)
+        assertEquals(0f, state.distanceFraction)
+
+        state.updateDrag(0.75f)
+        state.snapTo(0f)
+        assertEquals(0f, state.distanceFraction)
+    }
+
+    private class InMemorySettingsStore : SettingsStore {
+        private val state = MutableStateFlow(emptyPreferences())
+        override val data: Flow<Preferences> = state
+        override suspend fun edit(block: (MutablePreferences) -> Unit) {
+            val mutable = state.value.toMutablePreferences()
+            block(mutable)
+            state.value = mutable.toPreferences()
+        }
     }
 }

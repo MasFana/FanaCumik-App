@@ -233,6 +233,66 @@ internal object AppIcons {
         }
     }
 
+    val Download: ImageVector by lazy {
+        icon("Download") {
+            moveTo(12f, 4f)
+            lineTo(12f, 15f)
+            moveTo(7.5f, 10.5f)
+            lineTo(12f, 15f)
+            lineTo(16.5f, 10.5f)
+            moveTo(4f, 16f)
+            lineTo(4f, 19f)
+            lineTo(20f, 19f)
+            lineTo(20f, 16f)
+        }
+    }
+
+    val CheckCircle: ImageVector by lazy {
+        icon("CheckCircle") {
+            moveTo(21f, 12f)
+            arcTo(9f, 9f, 0f, isMoreThanHalf = true, isPositiveArc = true, 3f, 12f)
+            arcTo(9f, 9f, 0f, isMoreThanHalf = true, isPositiveArc = true, 21f, 12f)
+            moveTo(8.5f, 12.2f)
+            lineTo(11f, 14.7f)
+            lineTo(15.8f, 9.5f)
+        }
+    }
+
+    val Storage: ImageVector by lazy {
+        icon("Storage") {
+            moveTo(4f, 6f)
+            lineTo(20f, 6f)
+            lineTo(20f, 10.5f)
+            lineTo(4f, 10.5f)
+            close()
+            moveTo(4f, 13.5f)
+            lineTo(20f, 13.5f)
+            lineTo(20f, 18f)
+            lineTo(4f, 18f)
+            close()
+            moveTo(7.5f, 8.25f)
+            lineTo(8.5f, 8.25f)
+            moveTo(7.5f, 15.75f)
+            lineTo(8.5f, 15.75f)
+        }
+    }
+
+    val ExpandMore: ImageVector by lazy {
+        icon("ExpandMore") {
+            moveTo(6f, 9f)
+            lineTo(12f, 15f)
+            lineTo(18f, 9f)
+        }
+    }
+
+    val ExpandLess: ImageVector by lazy {
+        icon("ExpandLess") {
+            moveTo(6f, 15f)
+            lineTo(12f, 9f)
+            lineTo(18f, 15f)
+        }
+    }
+
     private inline fun icon(
         name: String,
         block: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit,

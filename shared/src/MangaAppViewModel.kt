@@ -4,18 +4,27 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil3.PlatformContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 
 internal sealed interface AppRoute {
@@ -24,10 +33,14 @@ internal sealed interface AppRoute {
     data object History : AppRoute
     data class Details(val mangaKey: MangaKey) : AppRoute
     data class Reader(val mangaKey: MangaKey) : AppRoute
+    data object CacheManager : AppRoute
 }
 
 internal fun chapterHeroKey(sourceId: String, mangaId: String, chapterId: String): String =
     "chapter_title|$sourceId|$mangaId|$chapterId"
+
+// Local reads finish in a few ms; hold the spinner briefly so the pull gesture visibly completes.
+private const val MIN_REFRESH_SPINNER_MS = 350L
 
 internal fun deduplicateChapters(chapters: List<Chapter>): List<Chapter> {
     if (chapters.size <= 1) return chapters
@@ -105,6 +118,7 @@ internal data class DetailsUiState(
     val primaryAction: DetailsPrimaryAction? = null,
     val unavailableNotice: String? = null,
     val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
     val isStaleSavedData: Boolean = false,
     val error: String? = null,
 )
@@ -114,6 +128,7 @@ internal data class HistoryUiState(
     val searchQuery: String = "",
     val searchExpanded: Boolean = false,
     val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
     val isLoadingMore: Boolean = false,
     val hasMore: Boolean = true,
     val error: String? = null,
@@ -181,15 +196,93 @@ internal data class SettingsSheetUiState(
     val clearingCache: Boolean = false,
 )
 
+internal data class CacheManagerUiState(
+    val isLoading: Boolean = false,
+    val snapshot: CacheSnapshot? = null,
+    val workingKey: String? = null,
+    val feedback: String? = null,
+)
+
 internal class MangaAppViewModel(
     private val services: AppServices,
     platformContext: PlatformContext,
     private val clockMs: () -> Long = { currentTimeMillis() },
 ) : ViewModel() {
+    @Volatile
+    private var webtoonFlatSlotMeta: List<Pair<Chapter, Int>> = emptyList()
+    @Volatile
+    private var webtoonChapterPageCounts: Map<String, Int> = emptyMap()
+    @Volatile
+    private var cachedWebtoonSegmentsRef: List<ReaderChapterSegment>? = null
+    @Volatile
+    private var cachedWebtoonSingleChapterId: String? = null
+    @Volatile
+    private var cachedWebtoonSinglePagesRef: List<String>? = null
+
     val imageController = ReaderImageController(
         imageLoader = services.imageLoader,
         platformContext = platformContext,
         scope = viewModelScope,
+        localPagePathResolver = { chapterId, pageIndex ->
+            val readerState = _reader.value
+            val sourceId = readerState.mangaKey?.sourceId ?: return@ReaderImageController null
+            if (chapterId.startsWith("webtoon:")) {
+                val (ch, realIdx) = webtoonFlatSlotMeta.getOrNull(pageIndex) ?: return@ReaderImageController null
+                services.cacheManager.resolveLocalPagePath(sourceId, ch.id, realIdx)
+            } else {
+                services.cacheManager.resolveLocalPagePath(sourceId, chapterId, pageIndex)
+            }
+        },
+        onPageImageCached = { chapterId, pageIndex, url, diskKey, bytes, widthPx, heightPx ->
+            val readerState = _reader.value
+            val key = readerState.mangaKey ?: return@ReaderImageController
+            val resolvedChapter: Chapter?
+            val resolvedPageIndex: Int
+            val resolvedTotalPages: Int
+            if (chapterId.startsWith("webtoon:")) {
+                val meta = webtoonFlatSlotMeta.getOrNull(pageIndex) ?: return@ReaderImageController
+                resolvedChapter = meta.first
+                resolvedPageIndex = meta.second
+                resolvedTotalPages = webtoonChapterPageCounts[resolvedChapter.id]
+                    ?: readerState.webtoonSegments.firstOrNull { it.chapter.id == resolvedChapter.id }?.pages?.size
+                    ?: 0
+            } else {
+                resolvedChapter = readerState.chapters.firstOrNull { it.id == chapterId }
+                    ?: readerState.currentChapter?.takeIf { it.id == chapterId }
+                resolvedPageIndex = pageIndex
+                resolvedTotalPages = if (readerState.currentChapter?.id == chapterId) {
+                    readerState.pages.size
+                } else {
+                    readerState.webtoonSegments.firstOrNull { it.chapter.id == chapterId }?.pages?.size ?: 0
+                }
+            }
+            if (resolvedChapter != null) {
+                services.cacheManager.recordReaderPageCached(
+                    sourceId = key.sourceId,
+                    mangaId = key.mangaId,
+                    mangaTitle = readerState.mangaTitle,
+                    coverUrl = readerState.coverUrl,
+                    chapterId = resolvedChapter.id,
+                    chapterTitle = resolvedChapter.title,
+                    chapterNumber = resolvedChapter.number,
+                    totalPages = resolvedTotalPages,
+                    pageIndex = resolvedPageIndex,
+                    url = url,
+                    diskKey = diskKey,
+                    bytes = bytes,
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                )
+            }
+        },
+        diskSizeLookup = { diskKey ->
+            runCatching {
+                services.imageDiskCache?.openSnapshot(diskKey)?.use { snap ->
+                    services.imageDiskCache?.fileSystem?.metadataOrNull(snap.data)?.size
+                }
+            }.getOrNull()
+        },
+        httpClient = services.httpClient,
     )
 
     private val _backStack = MutableStateFlow<List<AppRoute>>(listOf(AppRoute.Sources))
@@ -213,6 +306,15 @@ internal class MangaAppViewModel(
     private val _settingsSheet = MutableStateFlow(SettingsSheetUiState())
     val settingsSheet: StateFlow<SettingsSheetUiState> = _settingsSheet.asStateFlow()
 
+    private val _cacheManagerState = MutableStateFlow(CacheManagerUiState())
+    val cacheManagerState: StateFlow<CacheManagerUiState> = _cacheManagerState.asStateFlow()
+
+    val localDownloads: StateFlow<Map<ChapterDownloadKey, ChapterDownloadProgress>> =
+        services.cacheManager.downloadProgress
+
+    val localCompletedDownloads: StateFlow<Map<MangaKey, Map<String, ChapterDownloadProgress>>> =
+        services.cacheManager.localCompletedChapters
+
     val isUnmeteredNetwork: StateFlow<Boolean> = services.isUnmeteredNetwork
 
     private var browseJob: Job? = null
@@ -220,6 +322,12 @@ internal class MangaAppViewModel(
     private var browseGeneration: Long = 0L
 
     private var detailsJob: Job? = null
+    private var detailsGeneration: Long = 0L
+    private var cacheRefreshJob: Job? = null
+    private var cacheRefreshGeneration: Long = 0L
+    private var sourcesJob: Job? = null
+    private var sourcesGeneration: Long = 0L
+    private var historyGeneration: Long = 0L
     private var manifestJob: Job? = null
     private var autoNextJob: Job? = null
     private var modeObserveJob: Job? = null
@@ -251,7 +359,12 @@ internal class MangaAppViewModel(
     private var lastPersistedAtMs: Long = 0L
     private var lastPersistedScrollPx: Float = 0f
     private var lastPersistedPageIndex: Int = -1
-    private var settleFlushJob: Job? = null
+    private var detailsHistoryDirty: Boolean = false
+    private var latestHistoryDirty: Boolean = false
+    private val settleFlushEvents = MutableSharedFlow<PendingCheckpoint?>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
 
     init {
         services.registerBeforeCacheClear {
@@ -268,9 +381,23 @@ internal class MangaAppViewModel(
         }
 
         viewModelScope.launch {
-            services.history.revision.collectLatest {
-                refreshHistoryIndicators()
-            }
+            @OptIn(FlowPreview::class)
+            services.history.revision
+                .debounce(250L)
+                .collectLatest {
+                    refreshHistoryIndicators()
+                }
+        }
+
+        viewModelScope.launch {
+            @OptIn(FlowPreview::class)
+            settleFlushEvents
+                .debounce(750L)
+                .collect { emitted ->
+                    if (emitted != null && pendingCheckpoint != null) {
+                        pendingCheckpoint?.let { flushSpecificCheckpoint(it) }
+                    }
+                }
         }
 
         loadSources(forceRefresh = false)
@@ -283,47 +410,93 @@ internal class MangaAppViewModel(
     }
 
     private suspend fun refreshHistoryIndicators() {
-        val latest = runCatching { services.history.latestGlobal() }.getOrNull()
-        _browse.update { it.copy(latestHistory = latest) }
-        if (latest != null) backfillMissingHistoryCovers(listOf(latest))
+        val stack = _backStack.value
+        val topRoute = stack.lastOrNull()
+
+        if (topRoute == AppRoute.Sources || topRoute == AppRoute.History) {
+            latestHistoryDirty = false
+            val latest = runCatching { services.history.latestGlobal() }.getOrNull()
+            _browse.update { it.copy(latestHistory = latest) }
+            if (latest != null) {
+                backfillMissingHistoryCovers(listOf(latest))
+            }
+        } else {
+            latestHistoryDirty = true
+        }
 
         val detailsKey = _details.value.mangaKey
         if (detailsKey != null) {
-            val map = runCatching {
-                services.history.entriesForManga(detailsKey.sourceId, detailsKey.mangaId)
-            }.getOrNull()
-            if (map != null) {
-                val latestManga = map.values.maxWithOrNull(
-                    compareBy<HistoryCheckpoint> { it.updatedAtMs }.thenBy { it.chapterId },
-                )
-                _details.update { st ->
-                    val (action, _) = resolveDetailsPrimaryAction(st.chapters, map, latestManga)
-                    st.copy(
-                        historyByChapterId = map,
-                        latestForManga = latestManga,
-                        primaryAction = action ?: st.primaryAction,
-                    )
-                }
+            if (topRoute is AppRoute.Reader) {
+                detailsHistoryDirty = true
+            } else if (stack.any { it is AppRoute.Details && it.mangaKey == detailsKey }) {
+                detailsHistoryDirty = false
+                refreshDetailsHistory(detailsKey)
             }
         }
 
         val readerKey = _reader.value.mangaKey
-        if (readerKey != null) {
-            val map = runCatching {
-                services.history.entriesForManga(readerKey.sourceId, readerKey.mangaId)
-            }.getOrNull()
-            if (map != null) {
-                _reader.update { it.copy(historyByChapterId = map) }
+        if (readerKey != null && topRoute is AppRoute.Reader) {
+            val pending = pendingCheckpoint
+            if (pending != null &&
+                pending.sourceId == readerKey.sourceId &&
+                pending.mangaId == readerKey.mangaId &&
+                pending.clearGeneration == historyClearGeneration
+            ) {
+                // Reader writes only the current chapter, so patch that row instead of re-querying.
+                _reader.update { st ->
+                    if (st.mangaKey != readerKey) {
+                        st
+                    } else {
+                        val existing = st.historyByChapterId[pending.chapterId]
+                        val entry = pending.toHistoryCheckpoint(
+                            updatedAtMs = existing?.updatedAtMs ?: 0L,
+                            coverFallback = existing?.coverUrl.orEmpty(),
+                        )
+                        if (existing == entry) {
+                            st
+                        } else {
+                            st.copy(historyByChapterId = st.historyByChapterId + (pending.chapterId to entry))
+                        }
+                    }
+                }
+            } else {
+                val map = runCatching {
+                    services.history.entriesForManga(readerKey.sourceId, readerKey.mangaId)
+                }.getOrNull()
+                if (map != null) {
+                    _reader.update { it.copy(historyByChapterId = map) }
+                }
             }
         }
 
-        if (_backStack.value.lastOrNull() == AppRoute.History) {
+        if (topRoute == AppRoute.History) {
             loadHistory(refresh = true)
         }
     }
 
+    private suspend fun refreshDetailsHistory(detailsKey: MangaKey) {
+        val map = runCatching {
+            services.history.entriesForManga(detailsKey.sourceId, detailsKey.mangaId)
+        }.getOrNull() ?: return
+        val latestManga = map.values.maxWithOrNull(
+            compareBy<HistoryCheckpoint> { it.updatedAtMs }.thenBy { it.chapterId },
+        )
+        _details.update { st ->
+            if (st.mangaKey != detailsKey) return@update st
+            val (action, _) = resolveDetailsPrimaryAction(st.chapters, map, latestManga)
+            st.copy(
+                historyByChapterId = map,
+                latestForManga = latestManga,
+                primaryAction = action ?: st.primaryAction,
+            )
+        }
+    }
+
     fun loadSources(forceRefresh: Boolean = false) {
-        viewModelScope.launch {
+        sourcesJob?.cancel()
+        val gen = ++sourcesGeneration
+        sourcesJob = viewModelScope.launch {
+            val startedAtMs = currentTimeMillis()
             _browse.update { it.copy(sourcesLoading = true, sourcesError = null) }
             try {
                 val res = services.repository.sources(forceRefresh = forceRefresh)
@@ -334,6 +507,10 @@ internal class MangaAppViewModel(
                     current != null && list.any { it.id == current } -> current
                     savedSource != null && list.any { it.id == savedSource } -> savedSource
                     else -> list.firstOrNull()?.id
+                }
+                if (forceRefresh) {
+                    val remaining = MIN_REFRESH_SPINNER_MS - (currentTimeMillis() - startedAtMs)
+                    if (remaining > 0L) delay(remaining)
                 }
                 _browse.update {
                     it.copy(
@@ -354,6 +531,10 @@ internal class MangaAppViewModel(
                         sourcesLoading = false,
                         sourcesError = t.message ?: "Could not load sources.",
                     )
+                }
+            } finally {
+                if (gen == sourcesGeneration) {
+                    _browse.update { if (it.sourcesLoading) it.copy(sourcesLoading = false) else it }
                 }
             }
         }
@@ -450,15 +631,17 @@ internal class MangaAppViewModel(
         val gen = browseGeneration
 
         browseJob = viewModelScope.launch {
+            val startedAtMs = currentTimeMillis()
             _browse.update { st ->
                 if (reset) {
+                    val keepItems = st.items.isNotEmpty() && st.items.first().sourceId == sourceId
                     st.copy(
-                        isInitialLoading = st.items.isEmpty() || !forceRefresh,
-                        isRefreshing = forceRefresh && st.items.isNotEmpty(),
+                        isInitialLoading = !keepItems,
+                        isRefreshing = keepItems,
                         isAppending = false,
                         initialError = null,
                         appendError = null,
-                        items = if (forceRefresh) st.items else emptyList(),
+                        items = if (keepItems) st.items else emptyList(),
                         nextPage = 1,
                         hasMore = true,
                     )
@@ -473,6 +656,11 @@ internal class MangaAppViewModel(
                     services.repository.search(sourceId, trimmed, targetPage, forceRefresh)
                 }
                 if (gen != browseGeneration) return@launch
+                if (reset && forceRefresh) {
+                    val remaining = MIN_REFRESH_SPINNER_MS - (currentTimeMillis() - startedAtMs)
+                    if (remaining > 0L) delay(remaining)
+                    if (gen != browseGeneration) return@launch
+                }
                 val incoming = res.value
                 _browse.update { st ->
                     val existingKeys = if (reset) HashSet() else st.items.mapTo(HashSet()) { it.sourceId to it.id }
@@ -515,6 +703,17 @@ internal class MangaAppViewModel(
                         )
                     }
                 }
+            } finally {
+                // Cancellation skips the branches above; never leave the pull indicator waiting.
+                if (gen == browseGeneration) {
+                    _browse.update { st ->
+                        if (st.isInitialLoading || st.isRefreshing || st.isAppending) {
+                            st.copy(isInitialLoading = false, isRefreshing = false, isAppending = false)
+                        } else {
+                            st
+                        }
+                    }
+                }
             }
         }
     }
@@ -530,6 +729,7 @@ internal class MangaAppViewModel(
         seedCover: String,
         unavailableNotice: String?,
     ) {
+        detailsHistoryDirty = false
         _details.value = DetailsUiState(
             mangaKey = key,
             seedTitle = seedTitle,
@@ -550,10 +750,25 @@ internal class MangaAppViewModel(
 
     private fun loadDetails(key: MangaKey, forceRefresh: Boolean) {
         detailsJob?.cancel()
+        val gen = ++detailsGeneration
         detailsJob = viewModelScope.launch {
-            _details.update { it.copy(isLoading = true, error = null) }
+            val startedAtMs = currentTimeMillis()
+            _details.update { st ->
+                val hasDetails = st.mangaKey == key && st.details != null
+                st.copy(
+                    isLoading = !forceRefresh || !hasDetails,
+                    isRefreshing = forceRefresh && hasDetails,
+                    error = null,
+                )
+            }
             try {
                 val res = services.repository.details(key.sourceId, key.mangaId, forceRefresh)
+                if (gen != detailsGeneration) return@launch
+                if (forceRefresh) {
+                    val remaining = MIN_REFRESH_SPINNER_MS - (currentTimeMillis() - startedAtMs)
+                    if (remaining > 0L) delay(remaining)
+                    if (gen != detailsGeneration) return@launch
+                }
                 val deduped = deduplicateChapters(res.value.chapters)
                 val historyMap = runCatching {
                     services.history.entriesForManga(key.sourceId, key.mangaId)
@@ -572,6 +787,7 @@ internal class MangaAppViewModel(
                         primaryAction = action,
                         unavailableNotice = unavailable ?: st.unavailableNotice,
                         isLoading = false,
+                        isRefreshing = false,
                         isStaleSavedData = res.isStaleSavedData,
                         error = null,
                     )
@@ -579,12 +795,57 @@ internal class MangaAppViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                _details.update { st ->
-                    if (st.mangaKey != key) return@update st
-                    st.copy(
-                        isLoading = false,
-                        error = t.message ?: "Could not load manga details.",
+                val currentHasDetails = _details.value.let { it.mangaKey == key && it.details != null }
+                val localDetails = if (!forceRefresh || !currentHasDetails) {
+                    runCatching {
+                        services.cacheManager.readOfflineSeriesDetails(key.sourceId, key.mangaId)
+                    }.getOrNull()
+                } else {
+                    null
+                }
+                if (localDetails != null) {
+                    val deduped = deduplicateChapters(localDetails.chapters)
+                    val historyMap = runCatching {
+                        services.history.entriesForManga(key.sourceId, key.mangaId)
+                    }.getOrDefault(emptyMap())
+                    val latest = historyMap.values.maxWithOrNull(
+                        compareBy<HistoryCheckpoint> { it.updatedAtMs }.thenBy { it.chapterId },
                     )
+                    val (action, unavailable) = resolveDetailsPrimaryAction(deduped, historyMap, latest)
+                    _details.update { st ->
+                        if (st.mangaKey != key) return@update st
+                        st.copy(
+                            details = localDetails,
+                            chapters = deduped,
+                            historyByChapterId = historyMap,
+                            latestForManga = latest,
+                            primaryAction = action,
+                            unavailableNotice = unavailable ?: st.unavailableNotice,
+                            isLoading = false,
+                            isRefreshing = false,
+                            isStaleSavedData = true,
+                            error = null,
+                        )
+                    }
+                } else {
+                    _details.update { st ->
+                        if (st.mangaKey != key) return@update st
+                        st.copy(
+                            isLoading = false,
+                            isRefreshing = false,
+                            error = t.message ?: "Could not load manga details.",
+                        )
+                    }
+                }
+            } finally {
+                if (gen == detailsGeneration) {
+                    _details.update { st ->
+                        if (st.mangaKey == key && (st.isLoading || st.isRefreshing)) {
+                            st.copy(isLoading = false, isRefreshing = false)
+                        } else {
+                            st
+                        }
+                    }
                 }
             }
         }
@@ -609,37 +870,70 @@ internal class MangaAppViewModel(
     }
 
     fun loadHistory(refresh: Boolean) {
+        val gen = if (refresh) ++historyGeneration else historyGeneration
         viewModelScope.launch {
+            val startedAtMs = currentTimeMillis()
             if (refresh) {
-                _history.update { it.copy(isLoading = true, error = null) }
+                _history.update { cur ->
+                    val hasItems = cur.items.isNotEmpty()
+                    cur.copy(
+                        isLoading = !hasItems,
+                        isRefreshing = hasItems,
+                        error = null,
+                    )
+                }
             } else {
                 val cur = _history.value
-                if (cur.isLoading || cur.isLoadingMore || !cur.hasMore) return@launch
+                if (cur.isLoading || cur.isRefreshing || cur.isLoadingMore || !cur.hasMore) return@launch
                 _history.update { it.copy(isLoadingMore = true, error = null) }
             }
             try {
                 val offset = if (refresh) 0 else _history.value.items.size
                 val page = services.history.listRecent(limit = 50, offset = offset)
+                if (gen != historyGeneration) {
+                    // A newer refresh replaced the list; drop this stale page instead of duplicating keys.
+                    _history.update { it.copy(isLoadingMore = false) }
+                    return@launch
+                }
+                if (refresh) {
+                    val remaining = MIN_REFRESH_SPINNER_MS - (currentTimeMillis() - startedAtMs)
+                    if (remaining > 0L) delay(remaining)
+                    if (gen != historyGeneration) return@launch
+                }
                 _history.update { st ->
                     val merged = if (refresh) page else st.items + page
                     st.copy(
                         items = merged,
                         isLoading = false,
+                        isRefreshing = false,
                         isLoadingMore = false,
                         hasMore = page.size >= 50,
                         error = null,
                     )
                 }
-                backfillMissingHistoryCovers(page)
+                if (_backStack.value.lastOrNull() == AppRoute.History) {
+                    backfillMissingHistoryCovers(page)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
                 _history.update {
                     it.copy(
                         isLoading = false,
+                        isRefreshing = false,
                         isLoadingMore = false,
                         error = "Could not load reading history",
                     )
+                }
+            } finally {
+                if (gen == historyGeneration) {
+                    _history.update { st ->
+                        if (st.isLoading || st.isRefreshing || st.isLoadingMore) {
+                            st.copy(isLoading = false, isRefreshing = false, isLoadingMore = false)
+                        } else {
+                            st
+                        }
+                    }
                 }
             }
         }
@@ -651,7 +945,7 @@ internal class MangaAppViewModel(
                 historyClearGeneration += 1L
                 pendingCheckpoint = null
                 lastPersistedSignature = null
-                settleFlushJob?.cancel()
+                settleFlushEvents.tryEmit(null)
                 runCatching { services.history.clearAll() }
             }
             _history.update {
@@ -667,6 +961,7 @@ internal class MangaAppViewModel(
                 )
             }
             _reader.update { it.copy(historyByChapterId = emptyMap()) }
+            runCatching { services.pruneDanglingData() }
         }
     }
 
@@ -680,7 +975,7 @@ internal class MangaAppViewModel(
                 ) {
                     pendingCheckpoint = null
                     lastPersistedSignature = null
-                    settleFlushJob?.cancel()
+                    settleFlushEvents.tryEmit(null)
                 }
                 runCatching {
                     services.history.deleteManga(entry.sourceId, entry.mangaId)
@@ -726,12 +1021,60 @@ internal class MangaAppViewModel(
                 val nextLatest = runCatching { services.history.latestGlobal() }.getOrNull()
                 _browse.update { it.copy(latestHistory = nextLatest) }
             }
+            runCatching { services.pruneDanglingData() }
         }
+    }
+
+    fun setChaptersRead(chapterIds: Set<String>, read: Boolean) {
+        if (chapterIds.isEmpty()) return
+        val st = _details.value
+        val key = st.mangaKey ?: return
+        val chapters = st.chapters.filter { it.id in chapterIds }
+        if (chapters.isEmpty()) return
+        val title = st.details?.title ?: st.seedTitle
+        val cover = st.details?.cover ?: st.seedCover
+        viewModelScope.launch {
+            flushPendingCheckpoint()
+            historyWriteMutex.withLock {
+                runCatching {
+                    if (read) {
+                        services.history.markChaptersRead(
+                            sourceId = key.sourceId,
+                            mangaId = key.mangaId,
+                            mangaTitle = title,
+                            coverUrl = cover,
+                            chapters = chapters.filter { st.historyByChapterId[it.id]?.completed != true },
+                        )
+                    } else {
+                        services.history.markChaptersUnread(
+                            sourceId = key.sourceId,
+                            mangaId = key.mangaId,
+                            chapterIds = chapters.map { it.id },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun openContinueDetails() {
+        val cp = _browse.value.latestHistory ?: return
+        pushDetails(
+            key = MangaKey(cp.sourceId, cp.mangaId),
+            seedTitle = cp.mangaTitle,
+            seedCover = cp.coverUrl,
+            unavailableNotice = null,
+        )
     }
 
     fun continueFromBrowse() {
         val cp = _browse.value.latestHistory ?: return
+        if (!cp.completed) {
+            openHistoryCheckpointInReader(cp)
+            return
+        }
         val key = MangaKey(cp.sourceId, cp.mangaId)
+        detailsHistoryDirty = false
         _details.value = DetailsUiState(
             mangaKey = key,
             seedTitle = cp.mangaTitle,
@@ -742,6 +1085,7 @@ internal class MangaAppViewModel(
             stack.filterNot { it is AppRoute.Reader || it is AppRoute.Details } + AppRoute.Details(key)
         }
         detailsJob?.cancel()
+        val gen = ++detailsGeneration
         detailsJob = viewModelScope.launch {
             try {
                 val res = services.repository.details(key.sourceId, key.mangaId, forceRefresh = false)
@@ -783,47 +1127,84 @@ internal class MangaAppViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
+                if (gen != detailsGeneration) return@launch
                 _details.update {
                     it.copy(
                         isLoading = false,
                         error = t.message ?: "Could not load manga details.",
                     )
                 }
+            } finally {
+                if (gen == detailsGeneration) {
+                    _details.update { if (it.mangaKey == key && it.isLoading) it.copy(isLoading = false) else it }
+                }
             }
         }
     }
 
-    fun openFromHistory(checkpoint: HistoryCheckpoint) {
-        val key = MangaKey(checkpoint.sourceId, checkpoint.mangaId)
-        _details.value = DetailsUiState(
-            mangaKey = key,
+    fun openDetailsFromHistory(checkpoint: HistoryCheckpoint) {
+        pushDetails(
+            key = MangaKey(checkpoint.sourceId, checkpoint.mangaId),
             seedTitle = checkpoint.mangaTitle,
             seedCover = checkpoint.coverUrl,
-            isLoading = true,
+            unavailableNotice = null,
         )
-        val placeholderChapter = Chapter(
-            id = checkpoint.chapterId,
-            title = checkpoint.chapterTitle,
-            number = 0.0,
-            date = "",
-            ago = "",
-        )
-        _backStack.update { stack ->
-            val base = stack.filterNot { it is AppRoute.Reader || it is AppRoute.Details }
-            base + AppRoute.Details(key) + AppRoute.Reader(key)
-        }
-        startReaderSession(
-            mangaKey = key,
-            mangaTitle = checkpoint.mangaTitle,
-            coverUrl = checkpoint.coverUrl,
-            chapters = listOf(placeholderChapter),
-            targetIndex = 0,
-            isReread = false,
-            heroOriginKey = null,
-            seedCheckpoint = checkpoint,
-        )
+    }
+
+    fun openFromHistory(checkpoint: HistoryCheckpoint) {
+        openHistoryCheckpointInReader(checkpoint)
+    }
+
+    private fun openHistoryCheckpointInReader(checkpoint: HistoryCheckpoint) {
+        val key = MangaKey(checkpoint.sourceId, checkpoint.mangaId)
+        detailsHistoryDirty = false
         detailsJob?.cancel()
+        val gen = ++detailsGeneration
         detailsJob = viewModelScope.launch {
+            val offlineDetails = runCatching {
+                services.cacheManager.readOfflineSeriesDetails(key.sourceId, key.mangaId)
+            }.getOrNull()
+            if (gen != detailsGeneration) return@launch
+            val placeholderChapter = Chapter(
+                id = checkpoint.chapterId,
+                title = checkpoint.chapterTitle,
+                number = 0.0,
+                date = "",
+                ago = "",
+            )
+            val offlineChapters = offlineDetails?.chapters?.let { deduplicateChapters(it) }.orEmpty()
+            val seedChapters = if (offlineChapters.any { it.id == checkpoint.chapterId }) {
+                offlineChapters
+            } else if (offlineChapters.isNotEmpty()) {
+                deduplicateChapters(listOf(placeholderChapter) + offlineChapters)
+            } else {
+                listOf(placeholderChapter)
+            }
+            val seedTargetIndex = seedChapters.indexOfFirst { it.id == checkpoint.chapterId }.coerceAtLeast(0)
+            val seedTitle = offlineDetails?.title?.ifBlank { checkpoint.mangaTitle } ?: checkpoint.mangaTitle
+            val seedCover = offlineDetails?.cover?.ifBlank { checkpoint.coverUrl } ?: checkpoint.coverUrl
+            _details.value = DetailsUiState(
+                mangaKey = key,
+                seedTitle = seedTitle,
+                seedCover = seedCover,
+                details = offlineDetails,
+                chapters = if (offlineDetails != null) seedChapters else emptyList(),
+                isLoading = true,
+            )
+            _backStack.update { stack ->
+                val base = stack.filterNot { it is AppRoute.Reader || it is AppRoute.Details }
+                base + AppRoute.Details(key) + AppRoute.Reader(key)
+            }
+            startReaderSession(
+                mangaKey = key,
+                mangaTitle = seedTitle,
+                coverUrl = seedCover,
+                chapters = seedChapters,
+                targetIndex = seedTargetIndex,
+                isReread = false,
+                heroOriginKey = null,
+                seedCheckpoint = checkpoint,
+            )
             try {
                 val res = services.repository.details(key.sourceId, key.mangaId, forceRefresh = false)
                 val deduped = deduplicateChapters(res.value.chapters)
@@ -878,11 +1259,16 @@ internal class MangaAppViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
+                if (gen != detailsGeneration) return@launch
                 _details.update {
                     it.copy(
                         isLoading = false,
                         error = t.message ?: "Could not load manga details.",
                     )
+                }
+            } finally {
+                if (gen == detailsGeneration) {
+                    _details.update { if (it.mangaKey == key && it.isLoading) it.copy(isLoading = false) else it }
                 }
             }
         }
@@ -944,7 +1330,13 @@ internal class MangaAppViewModel(
         isReread: Boolean,
         heroOriginKey: String?,
         seedCheckpoint: HistoryCheckpoint?,
+        fallbackPages: List<String> = emptyList(),
     ) {
+        webtoonFlatSlotMeta = emptyList()
+        webtoonChapterPageCounts = emptyMap()
+        cachedWebtoonSegmentsRef = null
+        cachedWebtoonSingleChapterId = null
+        cachedWebtoonSinglePagesRef = null
         modeObserveJob?.cancel()
         modeObserveJob = viewModelScope.launch {
             services.preferences.readerModeFor(mangaKey).distinctUntilChanged().collect { mode ->
@@ -1007,6 +1399,7 @@ internal class MangaAppViewModel(
                 preserveAutoScroll = false,
                 preserveChromeHidden = false,
                 seedCheckpoint = seedCheckpoint,
+                fallbackPages = fallbackPages,
             )
         }
     }
@@ -1069,7 +1462,7 @@ internal class MangaAppViewModel(
         lastPersistedSignature = null
         lastPersistedPageIndex = -1
         lastPersistedScrollPx = 0f
-        settleFlushJob?.cancel()
+        settleFlushEvents.tryEmit(null)
 
         viewModelScope.launch {
             imageController.cancelSpeculation()
@@ -1104,6 +1497,7 @@ internal class MangaAppViewModel(
         preserveAutoScroll: Boolean,
         preserveChromeHidden: Boolean,
         seedCheckpoint: HistoryCheckpoint?,
+        fallbackPages: List<String> = emptyList(),
     ) {
         manifestJob?.cancel()
         autoNextJob?.cancel()
@@ -1132,8 +1526,19 @@ internal class MangaAppViewModel(
                 )
             }
             try {
-                val res = services.repository.pages(key.sourceId, chapter.id, forceRefresh)
+                val res = try {
+                    services.repository.pages(key.sourceId, chapter.id, forceRefresh)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    if (!forceRefresh && fallbackPages.isNotEmpty()) {
+                        RepoResult(ChapterPages(id = chapter.id, pages = fallbackPages), isStaleSavedData = true)
+                    } else {
+                        throw t
+                    }
+                }
                 val pages = res.value.pages
+                syncChapterManifestIfFresh(key, chapter, res, forceRefresh)
                 if (pages.isEmpty()) {
                     _reader.update { cur ->
                         if (cur.currentChapter?.id != chapter.id) return@update cur
@@ -1190,6 +1595,29 @@ internal class MangaAppViewModel(
         }
     }
 
+    private suspend fun syncChapterManifestIfFresh(
+        key: MangaKey,
+        chapter: Chapter,
+        res: RepoResult<ChapterPages>,
+        forceRefresh: Boolean,
+    ) {
+        if (!res.isStaleSavedData || forceRefresh) {
+            try {
+                services.cacheManager.syncChapterManifest(
+                    sourceId = key.sourceId,
+                    mangaId = key.mangaId,
+                    chapterId = chapter.id,
+                    chapterTitle = chapter.title,
+                    chapterNumber = chapter.number,
+                    pageUrls = res.value.pages,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     private fun curModeIsWebtoon(): Boolean = _reader.value.mode == ReaderMode.WEBTOON
 
     fun onRestoreCompleted() {
@@ -1208,7 +1636,13 @@ internal class MangaAppViewModel(
                 targetSize = targetSize,
                 onRefreshManifestOnce = {
                     runCatching {
-                        val refreshed = services.repository.pages(key.sourceId, slot.chapterId, forceRefresh = true).value.pages
+                        val res = services.repository.pages(key.sourceId, slot.chapterId, forceRefresh = true)
+                        val refreshed = res.value.pages
+                        val slotChapter = _reader.value.chapters.firstOrNull { it.id == slot.chapterId }
+                            ?: _reader.value.webtoonSegments.firstOrNull { it.chapter.id == slot.chapterId }?.chapter
+                        if (slotChapter != null) {
+                            syncChapterManifestIfFresh(key, slotChapter, res, forceRefresh = true)
+                        }
                         _reader.update { cur ->
                             val updatedSegments = cur.webtoonSegments.map { seg ->
                                 if (seg.chapter.id == slot.chapterId) {
@@ -1276,10 +1710,13 @@ internal class MangaAppViewModel(
             var nextPage1Url: String? = null
             if (prefetchAllowed && nearEnd && allVisibleReady && strictNext != null) {
                 nextChapterId = strictNext.id
-                val nextPages = runCatching {
-                    services.repository.pages(key.sourceId, strictNext.id, forceRefresh = false).value.pages
+                val nextRes = runCatching {
+                    services.repository.pages(key.sourceId, strictNext.id, forceRefresh = false)
                 }.getOrNull()
-                nextPage1Url = nextPages?.firstOrNull()
+                if (nextRes != null) {
+                    syncChapterManifestIfFresh(key, strictNext, nextRes, forceRefresh = false)
+                }
+                nextPage1Url = nextRes?.value?.pages?.firstOrNull()
             }
 
             imageController.updatePlan(
@@ -1291,6 +1728,7 @@ internal class MangaAppViewModel(
                 prefetchEnabled = prefetchAllowed,
                 nextChapterId = nextChapterId,
                 nextChapterFirstPageUrl = nextPage1Url,
+                cacheEnabled = services.isAutoDiskCachingAllowed(),
             )
         }
     }
@@ -1316,6 +1754,7 @@ internal class MangaAppViewModel(
             try {
                 val res = services.repository.pages(key.sourceId, nextChapter.id, forceRefresh = false)
                 val pages = res.value.pages
+                syncChapterManifestIfFresh(key, nextChapter, res, forceRefresh = false)
                 _reader.update { cur ->
                     if (cur.mangaKey != key) return@update cur
                     if (cur.webtoonSegments.none { it.chapter.id == nextChapter.id }) return@update cur
@@ -1367,6 +1806,11 @@ internal class MangaAppViewModel(
             try {
                 val res = services.repository.pages(key.sourceId, chapterId, forceRefresh = true)
                 val pages = res.value.pages
+                val segChapter = st.chapters.firstOrNull { it.id == chapterId }
+                    ?: st.webtoonSegments.firstOrNull { it.chapter.id == chapterId }?.chapter
+                if (segChapter != null) {
+                    syncChapterManifestIfFresh(key, segChapter, res, forceRefresh = true)
+                }
                 _reader.update { cur ->
                     if (cur.mangaKey != key) return@update cur
                     if (cur.webtoonSegments.none { it.chapter.id == chapterId }) return@update cur
@@ -1410,6 +1854,45 @@ internal class MangaAppViewModel(
         if (flatPages.isEmpty()) return
         val st = _reader.value
         val key = st.mangaKey ?: return
+        val hasWebtoonSegments = st.webtoonSegments.isNotEmpty()
+        val cacheHit = if (hasWebtoonSegments) {
+            st.webtoonSegments === cachedWebtoonSegmentsRef && webtoonFlatSlotMeta.size == flatPages.size
+        } else {
+            val ch = st.currentChapter
+            ch != null &&
+                cachedWebtoonSegmentsRef == null &&
+                cachedWebtoonSingleChapterId == ch.id &&
+                cachedWebtoonSinglePagesRef === st.pages &&
+                webtoonFlatSlotMeta.size == flatPages.size
+        }
+        if (!cacheHit) {
+            val segments = if (hasWebtoonSegments) {
+                st.webtoonSegments
+            } else if (st.currentChapter != null && st.pages.isNotEmpty()) {
+                listOf(ReaderChapterSegment(st.currentChapterIndex, st.currentChapter!!, st.pages))
+            } else {
+                emptyList()
+            }
+            val meta = ArrayList<Pair<Chapter, Int>>(flatPages.size)
+            val counts = HashMap<String, Int>(segments.size)
+            for (seg in segments) {
+                counts[seg.chapter.id] = seg.pages.size
+                for (i in seg.pages.indices) {
+                    meta.add(seg.chapter to i)
+                }
+            }
+            webtoonFlatSlotMeta = meta
+            webtoonChapterPageCounts = counts
+            if (hasWebtoonSegments) {
+                cachedWebtoonSegmentsRef = st.webtoonSegments
+                cachedWebtoonSingleChapterId = null
+                cachedWebtoonSinglePagesRef = null
+            } else {
+                cachedWebtoonSegmentsRef = null
+                cachedWebtoonSingleChapterId = st.currentChapter?.id
+                cachedWebtoonSinglePagesRef = st.pages
+            }
+        }
         val prefetchAllowed = _settings.value.prefetch && isUnmeteredNetwork.value
         viewModelScope.launch {
             imageController.updatePlan(
@@ -1421,6 +1904,7 @@ internal class MangaAppViewModel(
                 prefetchEnabled = prefetchAllowed,
                 nextChapterId = null,
                 nextChapterFirstPageUrl = null,
+                cacheEnabled = services.isAutoDiskCachingAllowed(),
             )
         }
         if (visibleFlatPageIndices.isNotEmpty() && visibleFlatPageIndices.max() >= (flatPages.lastIndex - 2)) {
@@ -1472,7 +1956,7 @@ internal class MangaAppViewModel(
             lastPersistedSignature = null
             lastPersistedPageIndex = -1
             lastPersistedScrollPx = 0f
-            settleFlushJob?.cancel()
+            settleFlushEvents.tryEmit(null)
             _reader.update { cur ->
                 cur.copy(
                     currentChapterIndex = chapterIndex,
@@ -1493,36 +1977,45 @@ internal class MangaAppViewModel(
             .map { MangaKey(it.sourceId, it.mangaId) }
             .distinct()
             .filter { it !in attemptedCoverBackfillKeys }
+            .take(12)
             .toList()
         if (pendingKeys.isEmpty()) return
         pendingKeys.forEach { attemptedCoverBackfillKeys.add(it) }
+        coverBackfillJob?.cancel()
         coverBackfillJob = viewModelScope.launch {
-            for (key in pendingKeys) {
-                val cover = runCatching {
-                    services.repository.details(key.sourceId, key.mangaId, forceRefresh = false).value.cover
-                }.getOrNull()
-                if (cover != null && isValidHttpsImageUrl(cover)) {
-                    _history.update { st ->
-                        st.copy(
-                            items = st.items.map { item ->
-                                if (item.sourceId == key.sourceId && item.mangaId == key.mangaId && item.coverUrl.isBlank()) {
-                                    item.copy(coverUrl = cover)
-                                } else item
-                            },
-                        )
-                    }
-                    _browse.update { st ->
-                        val latest = st.latestHistory
-                        if (latest != null && latest.sourceId == key.sourceId && latest.mangaId == key.mangaId && latest.coverUrl.isBlank()) {
-                            st.copy(latestHistory = latest.copy(coverUrl = cover))
-                        } else st
-                    }
-                    val toUpdate = (_history.value.items + entries)
-                        .filter { it.sourceId == key.sourceId && it.mangaId == key.mangaId && it.coverUrl.isBlank() }
-                        .distinctBy { it.chapterId }
-                    for (entry in toUpdate) {
-                        runCatching { services.history.upsertCheckpoint(entry.copy(coverUrl = cover)) }
-                    }
+            delay(MIN_REFRESH_SPINNER_MS)
+            coroutineScope {
+                for (batch in pendingKeys.chunked(3)) {
+                    batch.map { key ->
+                        async {
+                            val cover = runCatching {
+                                services.repository.details(key.sourceId, key.mangaId, forceRefresh = false).value.cover
+                            }.getOrNull()
+                            if (cover != null && isValidHttpsImageUrl(cover)) {
+                                _history.update { st ->
+                                    st.copy(
+                                        items = st.items.map { item ->
+                                            if (item.sourceId == key.sourceId && item.mangaId == key.mangaId && item.coverUrl.isBlank()) {
+                                                item.copy(coverUrl = cover)
+                                            } else item
+                                        },
+                                    )
+                                }
+                                _browse.update { st ->
+                                    val latest = st.latestHistory
+                                    if (latest != null && latest.sourceId == key.sourceId && latest.mangaId == key.mangaId && latest.coverUrl.isBlank()) {
+                                        st.copy(latestHistory = latest.copy(coverUrl = cover))
+                                    } else st
+                                }
+                                val toUpdate = (_history.value.items + entries)
+                                    .filter { it.sourceId == key.sourceId && it.mangaId == key.mangaId && it.coverUrl.isBlank() }
+                                    .distinctBy { it.chapterId }
+                                for (entry in toUpdate) {
+                                    runCatching { services.history.upsertCheckpoint(entry.copy(coverUrl = cover), notify = false) }
+                                }
+                            }
+                        }
+                    }.awaitAll()
                 }
             }
         }
@@ -1586,11 +2079,7 @@ internal class MangaAppViewModel(
             }
         }
 
-        settleFlushJob?.cancel()
-        settleFlushJob = viewModelScope.launch {
-            delay(750L)
-            pendingCheckpoint?.let { flushSpecificCheckpoint(it) }
-        }
+        settleFlushEvents.tryEmit(candidate)
     }
 
     fun onReaderForwardEndReached(lastPageReady: Boolean) {
@@ -1669,6 +2158,7 @@ internal class MangaAppViewModel(
             try {
                 val pagesRes = services.repository.pages(key.sourceId, nextChapter.id, forceRefresh = false)
                 val pages = pagesRes.value.pages
+                syncChapterManifestIfFresh(key, nextChapter, pagesRes, forceRefresh = false)
                 if (pages.isEmpty()) {
                     _reader.update {
                         it.copy(
@@ -1689,12 +2179,25 @@ internal class MangaAppViewModel(
                         prefetchEnabled = false,
                         nextChapterId = null,
                         nextChapterFirstPageUrl = null,
+                        cacheEnabled = services.isAutoDiskCachingAllowed(),
                     )
                     val firstKey = ReaderImageKey(pages.first(), targetSize.width, targetSize.height)
-                    val readyOrError = imageController.pageStates.first { map ->
-                        val s = map[firstKey]
-                        s is PageImageState.Ready || s is PageImageState.Error
-                    }[firstKey]
+                    val readyOrError = withTimeoutOrNull(35_000L) {
+                        imageController.pageStates.first { map ->
+                            val s = map[firstKey]
+                            s is PageImageState.Ready || s is PageImageState.Error
+                        }[firstKey]
+                    }
+                    if (readyOrError == null) {
+                        _reader.update {
+                            it.copy(
+                                autoScrollPlaying = false,
+                                autoNextStatus = AutoNextStatus.FAILED,
+                                autoNextError = "Next chapter preview timed out",
+                            )
+                        }
+                        return@launch
+                    }
                     if (readyOrError is PageImageState.Error) {
                         _reader.update {
                             it.copy(
@@ -1821,6 +2324,19 @@ internal class MangaAppViewModel(
         }
         if (stack.size > 1) {
             _backStack.update { it.dropLast(1) }
+            val newTop = _backStack.value.lastOrNull()
+            if (newTop is AppRoute.Details && detailsHistoryDirty) {
+                detailsHistoryDirty = false
+                _details.value.mangaKey?.let { k ->
+                    viewModelScope.launch { refreshDetailsHistory(k) }
+                }
+            } else if ((newTop == AppRoute.Sources || newTop == AppRoute.History) && latestHistoryDirty) {
+                latestHistoryDirty = false
+                viewModelScope.launch {
+                    val latest = runCatching { services.history.latestGlobal() }.getOrNull()
+                    _browse.update { it.copy(latestHistory = latest) }
+                }
+            }
         }
     }
 
@@ -1829,16 +2345,15 @@ internal class MangaAppViewModel(
         manifestJob?.cancel()
         modeObserveJob?.cancel()
         webtoonSegmentJob?.cancel()
-        settleFlushJob?.cancel()
+        settleFlushEvents.tryEmit(null)
         val snapshot = pendingCheckpoint
         pendingCheckpoint = null
         lastPersistedSignature = null
-        viewModelScope.launch {
-            if (snapshot != null) {
-                flushSpecificCheckpoint(snapshot)
-            }
-            imageController.cancelAllAndClearState()
-        }
+        webtoonFlatSlotMeta = emptyList()
+        webtoonChapterPageCounts = emptyMap()
+        cachedWebtoonSegmentsRef = null
+        cachedWebtoonSingleChapterId = null
+        cachedWebtoonSinglePagesRef = null
         _reader.value = ReaderUiState()
         if (unavailableNotice != null) {
             _details.update { it.copy(unavailableNotice = unavailableNotice) }
@@ -1847,12 +2362,42 @@ internal class MangaAppViewModel(
             val dropped = stack.dropLastWhile { it is AppRoute.Reader }
             if (dropped.isEmpty()) listOf(AppRoute.Sources) else dropped
         }
+        val shouldRefreshDetails = detailsHistoryDirty && _backStack.value.lastOrNull() is AppRoute.Details
+        if (shouldRefreshDetails) {
+            detailsHistoryDirty = false
+        }
+        viewModelScope.launch {
+            if (snapshot != null) {
+                flushSpecificCheckpoint(snapshot)
+            }
+            if (shouldRefreshDetails) {
+                _details.value.mangaKey?.let { refreshDetailsHistory(it) }
+            }
+            imageController.cancelAllAndClearState()
+        }
     }
 
     suspend fun flushPendingCheckpoint(): Boolean {
         val snap = pendingCheckpoint ?: return true
         return flushSpecificCheckpoint(snap)
     }
+
+    private fun PendingCheckpoint.toHistoryCheckpoint(
+        updatedAtMs: Long,
+        coverFallback: String = "",
+    ): HistoryCheckpoint = HistoryCheckpoint(
+        sourceId = sourceId,
+        mangaId = mangaId,
+        chapterId = chapterId,
+        mangaTitle = mangaTitle,
+        chapterTitle = chapterTitle,
+        pageIndex = pageIndex,
+        pageCount = pageCount,
+        offsetFraction = offsetFraction,
+        completed = completed,
+        updatedAtMs = updatedAtMs,
+        coverUrl = coverUrl.ifEmpty { coverFallback },
+    )
 
     private suspend fun flushSpecificCheckpoint(cp: PendingCheckpoint): Boolean {
         return historyWriteMutex.withLock {
@@ -1864,19 +2409,7 @@ internal class MangaAppViewModel(
                 return@withLock true
             }
             val now = clockMs()
-            val entry = HistoryCheckpoint(
-                sourceId = cp.sourceId,
-                mangaId = cp.mangaId,
-                chapterId = cp.chapterId,
-                mangaTitle = cp.mangaTitle,
-                chapterTitle = cp.chapterTitle,
-                pageIndex = cp.pageIndex,
-                pageCount = cp.pageCount,
-                offsetFraction = cp.offsetFraction,
-                completed = cp.completed,
-                updatedAtMs = now,
-                coverUrl = cp.coverUrl,
-            )
+            val entry = cp.toHistoryCheckpoint(now)
             try {
                 services.history.upsertCheckpoint(entry)
                 lastPersistedSignature = sig
@@ -1898,10 +2431,12 @@ internal class MangaAppViewModel(
         if (fromReader) {
             _reader.update { it.copy(autoScrollPlaying = false) }
         }
+        val lastKnownBytes = _settingsSheet.value.cacheSizeBytes
+            ?: _cacheManagerState.value.snapshot?.totalBytes
         _settingsSheet.value = SettingsSheetUiState(
             open = true,
             showPerMangaMode = fromReader,
-            cacheSizeBytes = null,
+            cacheSizeBytes = lastKnownBytes,
             cacheFeedback = null,
         )
         viewModelScope.launch {
@@ -1915,7 +2450,12 @@ internal class MangaAppViewModel(
     }
 
     fun setAutoNext(enabled: Boolean) {
-        if (!enabled) autoNextJob?.cancel()
+        if (!enabled) {
+            autoNextJob?.cancel()
+            _reader.update {
+                it.copy(autoNextStatus = AutoNextStatus.IDLE, autoNextError = null)
+            }
+        }
         viewModelScope.launch { services.preferences.setAutoNext(enabled) }
     }
 
@@ -1930,6 +2470,23 @@ internal class MangaAppViewModel(
 
     fun setAutoScrollSeconds(seconds: Int) {
         viewModelScope.launch { services.preferences.setAutoScrollSeconds(seconds) }
+    }
+
+    fun setImageScaleType(type: ImageScaleType) {
+        viewModelScope.launch { services.preferences.setImageScaleType(type) }
+    }
+
+    // The resolver reads DnsConfig per new connection, so these apply without rebuilding clients.
+    fun setDnsEnabled(enabled: Boolean) {
+        viewModelScope.launch { services.preferences.setDnsEnabled(enabled) }
+    }
+
+    fun setDnsProvider(provider: DnsProvider) {
+        viewModelScope.launch { services.preferences.setDnsProvider(provider) }
+    }
+
+    fun setDnsCustomEndpoints(endpoints: List<String>) {
+        viewModelScope.launch { services.preferences.setDnsCustomEndpoints(endpoints) }
     }
 
     fun setAutoHideControls(enabled: Boolean) {
@@ -1954,11 +2511,60 @@ internal class MangaAppViewModel(
     }
 
     fun setCacheEnabled(enabled: Boolean) {
-        viewModelScope.launch { services.preferences.setCacheEnabled(enabled) }
+        viewModelScope.launch {
+            services.preferences.setCacheEnabled(enabled)
+            services.setCachePolicyState(
+                cacheEnabled = enabled,
+                cacheOnUnmeteredOnly = _settings.value.cacheOnUnmeteredOnly,
+                maxCacheSizeMb = _settings.value.maxCacheSizeMb,
+                clearCacheOnClose = _settings.value.clearCacheOnClose,
+            )
+        }
+    }
+
+    fun setClearCacheOnClose(enabled: Boolean) {
+        viewModelScope.launch {
+            services.preferences.setClearCacheOnClose(enabled)
+            services.setCachePolicyState(
+                cacheEnabled = _settings.value.cacheEnabled,
+                cacheOnUnmeteredOnly = _settings.value.cacheOnUnmeteredOnly,
+                maxCacheSizeMb = _settings.value.maxCacheSizeMb,
+                clearCacheOnClose = enabled,
+            )
+        }
+    }
+
+    fun setCacheOnUnmeteredOnly(enabled: Boolean) {
+        viewModelScope.launch {
+            services.preferences.setCacheOnUnmeteredOnly(enabled)
+            services.setCachePolicyState(
+                cacheEnabled = _settings.value.cacheEnabled,
+                cacheOnUnmeteredOnly = enabled,
+                maxCacheSizeMb = _settings.value.maxCacheSizeMb,
+                clearCacheOnClose = _settings.value.clearCacheOnClose,
+            )
+        }
     }
 
     fun setMaxCacheSizeMb(sizeMb: Int) {
-        viewModelScope.launch { services.preferences.setMaxCacheSizeMb(sizeMb) }
+        viewModelScope.launch {
+            services.preferences.setMaxCacheSizeMb(sizeMb)
+            services.setCachePolicyState(
+                cacheEnabled = _settings.value.cacheEnabled,
+                cacheOnUnmeteredOnly = _settings.value.cacheOnUnmeteredOnly,
+                maxCacheSizeMb = sizeMb,
+                clearCacheOnClose = _settings.value.clearCacheOnClose,
+            )
+            services.enforceCacheBudget()
+            if (_settingsSheet.value.open) {
+                val size = services.combinedCacheSizeBytes()
+                _settingsSheet.update { it.copy(cacheSizeBytes = size) }
+            }
+            if (_backStack.value.lastOrNull() == AppRoute.CacheManager || _cacheManagerState.value.snapshot != null) {
+                val snap = services.inspectCacheSnapshot()
+                _cacheManagerState.update { it.copy(snapshot = snap) }
+            }
+        }
     }
 
     fun toggleFullscreenFromShortcut() {
@@ -1971,18 +2577,538 @@ internal class MangaAppViewModel(
         viewModelScope.launch { services.preferences.setReaderMode(key, mode) }
     }
 
+    fun clearAutoCaches() = clearCaches()
+
     fun clearCaches() {
         viewModelScope.launch {
             _settingsSheet.update { it.copy(clearingCache = true, cacheFeedback = null) }
-            val result = services.clearCaches()
-            val newSize = services.combinedCacheSizeBytes()
-            _settingsSheet.update {
-                it.copy(
-                    clearingCache = false,
-                    cacheSizeBytes = newSize,
-                    cacheFeedback = if (result.isSuccess) "Cached images and metadata cleared." else "Could not clear cache.",
+            var feedback = "Could not clear cache."
+            try {
+                if (services.clearAutoCaches().isSuccess) {
+                    feedback = "Auto-cache cleared. Saved offline chapters kept."
+                }
+                val newSize = runCatching { services.combinedCacheSizeBytes() }
+                    .getOrElse { _settingsSheet.value.cacheSizeBytes ?: 0L }
+                _settingsSheet.update { it.copy(cacheSizeBytes = newSize) }
+                if (_cacheManagerState.value.snapshot != null) {
+                    val snap = runCatching { services.inspectCacheSnapshot() }.getOrNull()
+                    if (snap != null) {
+                        _cacheManagerState.update { it.copy(snapshot = snap) }
+                    }
+                }
+            } finally {
+                _settingsSheet.update { it.copy(clearingCache = false, cacheFeedback = feedback) }
+            }
+        }
+    }
+
+    fun cacheChapterLocal(chapter: Chapter, forceRefresh: Boolean = false) {
+        val d = _details.value
+        val key = d.mangaKey ?: return
+        val title = d.details?.title?.takeIf { it.isNotBlank() } ?: d.seedTitle
+        val cover = d.details?.cover?.takeIf { it.isNotBlank() } ?: d.seedCover
+        val details = d.details
+        viewModelScope.launch {
+            if (details != null) {
+                runCatching { services.cacheManager.syncSeriesManifest(key.sourceId, details) }
+            }
+            services.cacheManager.enqueueLocalChapter(
+                mangaKey = key,
+                mangaTitle = title,
+                coverUrl = cover,
+                chapter = chapter,
+                forceRefresh = forceRefresh,
+            )
+        }
+    }
+
+    fun cancelChapterLocal(chapterId: String) {
+        val key = _details.value.mangaKey ?: return
+        services.cacheManager.cancelLocalChapter(key, chapterId)
+    }
+
+    fun deleteChapterLocal(chapterId: String) {
+        val key = _details.value.mangaKey ?: return
+        viewModelScope.launch {
+            services.cacheManager.deleteLocalChapter(key, chapterId)
+        }
+    }
+
+    fun cacheSeriesLocal() {
+        val d = _details.value
+        val key = d.mangaKey ?: return
+        if (d.chapters.isEmpty()) return
+        val title = d.details?.title?.takeIf { it.isNotBlank() } ?: d.seedTitle
+        val cover = d.details?.cover?.takeIf { it.isNotBlank() } ?: d.seedCover
+        val details = d.details
+        viewModelScope.launch {
+            if (details != null) {
+                runCatching { services.cacheManager.syncSeriesManifest(key.sourceId, details) }
+            }
+            services.cacheManager.enqueueLocalSeries(key, title, cover, d.chapters)
+        }
+    }
+
+    fun cancelSeriesLocal() {
+        val key = _details.value.mangaKey ?: return
+        services.cacheManager.cancelLocalSeries(key)
+    }
+
+    fun deleteSeriesLocal() {
+        val key = _details.value.mangaKey ?: return
+        viewModelScope.launch {
+            services.cacheManager.deleteLocalSeries(key)
+        }
+    }
+
+    fun openCacheManager() {
+        closeSettingsSheet()
+        _backStack.update { stack ->
+            if (stack.lastOrNull() == AppRoute.CacheManager) stack else stack + AppRoute.CacheManager
+        }
+        refreshCacheManager()
+    }
+
+    fun refreshCacheManager() {
+        cacheRefreshJob?.cancel()
+        val gen = ++cacheRefreshGeneration
+        cacheRefreshJob = viewModelScope.launch {
+            val startedAtMs = currentTimeMillis()
+            _cacheManagerState.update { it.copy(isLoading = true) }
+            try {
+                val snap = runCatching { services.inspectCacheSnapshot() }.getOrNull()
+                if (gen != cacheRefreshGeneration) return@launch
+                val remaining = MIN_REFRESH_SPINNER_MS - (currentTimeMillis() - startedAtMs)
+                if (remaining > 0L) delay(remaining)
+                if (gen != cacheRefreshGeneration) return@launch
+                _cacheManagerState.update {
+                    it.copy(
+                        isLoading = false,
+                        snapshot = snap ?: it.snapshot,
+                    )
+                }
+            } finally {
+                if (gen == cacheRefreshGeneration) {
+                    _cacheManagerState.update { if (it.isLoading) it.copy(isLoading = false) else it }
+                }
+            }
+        }
+    }
+
+    fun deleteCachedImage(
+        sourceId: String,
+        mangaId: String,
+        chapterId: String,
+        image: CachedImageEntry,
+    ) {
+        runCacheManagerAction(
+            workingKey = "img|$sourceId|$mangaId|$chapterId|${image.pageIndex}",
+            feedbackOnSuccess = "Removed cached page ${image.pageIndex + 1}.",
+            feedbackOnError = "Could not remove cached page.",
+            patchSnapshot = { snap -> patchSnapshotRemoveImage(snap, sourceId, mangaId, chapterId, image) },
+        ) {
+            services.cacheManager.deleteCachedImage(sourceId, mangaId, chapterId, image)
+        }
+    }
+
+    fun deleteCachedChapter(
+        sourceId: String,
+        mangaId: String,
+        chapterId: String,
+    ) {
+        runCacheManagerAction(
+            workingKey = "ch|$sourceId|$mangaId|$chapterId",
+            feedbackOnSuccess = "Removed cached chapter.",
+            feedbackOnError = "Could not remove cached chapter.",
+            patchSnapshot = { snap -> patchSnapshotRemoveChapter(snap, sourceId, mangaId, chapterId) },
+        ) {
+            services.cacheManager.deleteCachedChapter(sourceId, mangaId, chapterId)
+        }
+    }
+
+    fun deleteCachedSeries(
+        sourceId: String,
+        mangaId: String,
+    ) {
+        runCacheManagerAction(
+            workingKey = "series|$sourceId|$mangaId",
+            feedbackOnSuccess = "Removed cached series.",
+            feedbackOnError = "Could not remove cached series.",
+            patchSnapshot = { snap -> patchSnapshotRemoveSeries(snap, sourceId, mangaId) },
+        ) {
+            services.cacheManager.deleteCachedSeries(sourceId, mangaId)
+        }
+    }
+
+    fun deleteOtherCacheCategory(category: OtherCacheCategory) {
+        val label = when (category) {
+            OtherCacheCategory.COVER -> "covers & thumbnails"
+            OtherCacheCategory.METADATA -> "API response cache"
+            OtherCacheCategory.SYSTEM -> "auto-cache"
+        }
+        runCacheManagerAction(
+            workingKey = "other_cat|${category.name}",
+            feedbackOnSuccess = "Cleared $label.",
+            feedbackOnError = "Could not clear $label.",
+            patchSnapshot = { snap -> patchSnapshotRemoveOtherCategory(snap, category) },
+        ) {
+            services.cacheManager.deleteOtherCategory(category)
+        }
+    }
+
+    fun deleteOtherCacheEntry(entry: CachedOtherEntry) {
+        runCacheManagerAction(
+            workingKey = "other|${entry.key}",
+            feedbackOnSuccess = "Removed ${entry.label}.",
+            feedbackOnError = "Could not remove ${entry.label}.",
+            patchSnapshot = { snap -> patchSnapshotRemoveOtherEntry(snap, entry) },
+        ) {
+            services.cacheManager.deleteOtherEntry(entry)
+        }
+    }
+
+    fun clearAutoCachesFromManager() {
+        runCacheManagerAction(
+            workingKey = "clear_auto",
+            feedbackOnSuccess = "Auto-cache cleared. Saved offline chapters kept.",
+            feedbackOnError = "Could not clear auto-cache.",
+        ) {
+            services.clearAutoCaches().getOrThrow()
+        }
+    }
+
+    fun clearAllLocalChaptersFromManager() {
+        runCacheManagerAction(
+            workingKey = "clear_local",
+            feedbackOnSuccess = "All saved offline chapters deleted.",
+            feedbackOnError = "Could not delete saved chapters.",
+        ) {
+            services.clearLocalChapters().getOrThrow()
+        }
+    }
+
+    fun clearAllCachesFromManager() {
+        runCacheManagerAction(
+            workingKey = "clear_all",
+            feedbackOnSuccess = "All caches and saved chapters cleared.",
+            feedbackOnError = "Could not clear caches.",
+        ) {
+            services.clearAllCaches().getOrThrow()
+        }
+    }
+
+    fun cleanDanglingCache() {
+        viewModelScope.launch {
+            _cacheManagerState.update { it.copy(workingKey = "prune_dangling", feedback = null) }
+            try {
+                val prune = runCatching { services.pruneDanglingData() }.getOrNull()
+                val snap = runCatching { services.inspectCacheSnapshot() }.getOrNull()
+                val totalBytes = snap?.totalBytes
+                    ?: runCatching { services.combinedCacheSizeBytes() }
+                        .getOrElse { _settingsSheet.value.cacheSizeBytes ?: 0L }
+                val msg = if (prune == null) {
+                    "Could not clean unused data."
+                } else {
+                    val total = prune.prunedImageRows + prune.prunedChapterRows + prune.prunedMangaRows
+                    if (total == 0) "No unused or dangling entries found."
+                    else "Cleaned ${prune.prunedImageRows} images, ${prune.prunedChapterRows} chapters, ${prune.prunedMangaRows} series."
+                }
+                _cacheManagerState.update {
+                    it.copy(
+                        isLoading = false,
+                        snapshot = snap ?: it.snapshot,
+                        feedback = msg,
+                    )
+                }
+                _settingsSheet.update { it.copy(cacheSizeBytes = totalBytes) }
+            } finally {
+                _cacheManagerState.update {
+                    if (it.workingKey == "prune_dangling") it.copy(workingKey = null) else it
+                }
+            }
+        }
+    }
+
+    fun syncSeriesInCacheManager(sourceId: String, mangaId: String) {
+        runCacheManagerAction(
+            workingKey = "sync_series|$sourceId|$mangaId",
+            feedbackOnSuccess = "Synced series metadata & chapters.",
+            feedbackOnError = "Could not sync series metadata.",
+        ) {
+            services.repository.details(sourceId, mangaId, forceRefresh = true)
+        }
+    }
+
+    private fun runCacheManagerAction(
+        workingKey: String,
+        feedbackOnSuccess: String,
+        feedbackOnError: String,
+        patchSnapshot: ((CacheSnapshot) -> CacheSnapshot)? = null,
+        block: suspend () -> Unit,
+    ) {
+        viewModelScope.launch {
+            _cacheManagerState.update { it.copy(workingKey = workingKey, feedback = null) }
+            try {
+                val result = runCatching { block() }
+                val currentSnap = _cacheManagerState.value.snapshot
+                val snap = if (result.isSuccess && patchSnapshot != null && currentSnap != null) {
+                    patchSnapshot(currentSnap)
+                } else {
+                    runCatching { services.inspectCacheSnapshot() }.getOrNull()
+                }
+                val totalBytes = snap?.totalBytes
+                    ?: runCatching { services.combinedCacheSizeBytes() }
+                        .getOrElse { _settingsSheet.value.cacheSizeBytes ?: 0L }
+                _cacheManagerState.update {
+                    it.copy(
+                        isLoading = false,
+                        snapshot = snap ?: it.snapshot,
+                        feedback = if (result.isSuccess) feedbackOnSuccess else feedbackOnError,
+                    )
+                }
+                _settingsSheet.update { it.copy(cacheSizeBytes = totalBytes) }
+            } finally {
+                _cacheManagerState.update {
+                    if (it.workingKey == workingKey) it.copy(workingKey = null) else it
+                }
+            }
+        }
+    }
+
+    private fun patchSnapshotRemoveImage(
+        snap: CacheSnapshot,
+        sourceId: String,
+        mangaId: String,
+        chapterId: String,
+        image: CachedImageEntry,
+    ): CacheSnapshot {
+        var removedBytes = 0L
+        var removedLocal = false
+        val newSeries = snap.seriesGroups.mapNotNull { series ->
+            if (series.sourceId != sourceId || series.mangaId != mangaId) return@mapNotNull series
+            val newChapters = series.chapters.mapNotNull { ch ->
+                if (ch.chapterId != chapterId) return@mapNotNull ch
+                val target = ch.images.firstOrNull { it.pageIndex == image.pageIndex } ?: return@mapNotNull ch
+                removedBytes = target.bytes
+                removedLocal = target.isLocal
+                val newImages = ch.images.filterNot { it.pageIndex == image.pageIndex }
+                if (newImages.isEmpty()) null else ch.copy(
+                    cachedPages = newImages.size,
+                    totalBytes = (ch.totalBytes - removedBytes).coerceAtLeast(0L),
+                    isLocalComplete = ch.isLocalComplete && !removedLocal,
+                    images = newImages,
                 )
             }
+            if (newChapters.isEmpty() && series.coverBytes == 0L && series.detailsMetadataBytes == 0L) {
+                null
+            } else {
+                series.copy(
+                    totalBytes = (series.totalBytes - removedBytes).coerceAtLeast(0L),
+                    localChapterCount = newChapters.count { it.isLocalComplete },
+                    autoChapterCount = newChapters.count { !it.isLocalComplete },
+                    chapters = newChapters,
+                )
+            }
+        }
+        if (removedBytes == 0L && newSeries == snap.seriesGroups) return snap
+        return snap.copy(
+            seriesGroups = newSeries,
+            localBytes = if (removedLocal) (snap.localBytes - removedBytes).coerceAtLeast(0L) else snap.localBytes,
+            autoImageBytes = if (!removedLocal) (snap.autoImageBytes - removedBytes).coerceAtLeast(0L) else snap.autoImageBytes,
+            totalBytes = (snap.totalBytes - removedBytes).coerceAtLeast(0L),
+        )
+    }
+
+    private fun patchSnapshotRemoveChapter(
+        snap: CacheSnapshot,
+        sourceId: String,
+        mangaId: String,
+        chapterId: String,
+    ): CacheSnapshot {
+        var removedLocalBytes = 0L
+        var removedAutoBytes = 0L
+        var removedTotal = 0L
+        val newSeries = snap.seriesGroups.mapNotNull { series ->
+            if (series.sourceId != sourceId || series.mangaId != mangaId) return@mapNotNull series
+            val target = series.chapters.firstOrNull { it.chapterId == chapterId } ?: return@mapNotNull series
+            removedTotal = target.totalBytes
+            removedLocalBytes = target.images.filter { it.isLocal }.sumOf { it.bytes }
+            removedAutoBytes = (removedTotal - removedLocalBytes).coerceAtLeast(0L)
+            val newChapters = series.chapters.filterNot { it.chapterId == chapterId }
+            if (newChapters.isEmpty() && series.coverBytes == 0L && series.detailsMetadataBytes == 0L) {
+                null
+            } else {
+                series.copy(
+                    totalBytes = (series.totalBytes - removedTotal).coerceAtLeast(0L),
+                    localChapterCount = newChapters.count { it.isLocalComplete },
+                    autoChapterCount = newChapters.count { !it.isLocalComplete },
+                    chapters = newChapters,
+                )
+            }
+        }
+        if (removedTotal == 0L && newSeries == snap.seriesGroups) return snap
+        return snap.copy(
+            seriesGroups = newSeries,
+            localBytes = (snap.localBytes - removedLocalBytes).coerceAtLeast(0L),
+            autoImageBytes = (snap.autoImageBytes - removedAutoBytes).coerceAtLeast(0L),
+            totalBytes = (snap.totalBytes - removedTotal).coerceAtLeast(0L),
+        )
+    }
+
+    private fun patchSnapshotRemoveSeries(
+        snap: CacheSnapshot,
+        sourceId: String,
+        mangaId: String,
+    ): CacheSnapshot {
+        val target = snap.seriesGroups.firstOrNull { it.sourceId == sourceId && it.mangaId == mangaId } ?: return snap
+        val removedLocalBytes = target.chapters.sumOf { ch -> ch.images.filter { it.isLocal }.sumOf { it.bytes } }
+        val removedAutoBytes = (target.chapters.sumOf { it.totalBytes } - removedLocalBytes).coerceAtLeast(0L)
+        val removedMetadataBytes = target.detailsMetadataBytes
+        val removedCoverBytes = target.coverBytes
+        return snap.copy(
+            seriesGroups = snap.seriesGroups.filterNot { it.sourceId == sourceId && it.mangaId == mangaId },
+            localBytes = (snap.localBytes - removedLocalBytes).coerceAtLeast(0L),
+            autoImageBytes = (snap.autoImageBytes - removedAutoBytes).coerceAtLeast(0L),
+            metadataBytes = (snap.metadataBytes - removedMetadataBytes).coerceAtLeast(0L),
+            otherSystemBytes = (snap.otherSystemBytes - removedCoverBytes).coerceAtLeast(0L),
+            totalBytes = (snap.totalBytes - target.totalBytes).coerceAtLeast(0L),
+        )
+    }
+
+    private fun patchSnapshotRemoveOtherCategory(
+        snap: CacheSnapshot,
+        category: OtherCacheCategory,
+    ): CacheSnapshot {
+        val removedBytes = snap.otherEntries.filter { it.category == category }.sumOf { it.bytes }
+        val newOther = snap.otherEntries.filterNot { it.category == category }
+        if (newOther.size == snap.otherEntries.size) return snap
+        return snap.copy(
+            otherEntries = newOther,
+            metadataBytes = if (category == OtherCacheCategory.METADATA) (snap.metadataBytes - removedBytes).coerceAtLeast(0L) else snap.metadataBytes,
+            otherSystemBytes = if (category != OtherCacheCategory.METADATA) (snap.otherSystemBytes - removedBytes).coerceAtLeast(0L) else snap.otherSystemBytes,
+            totalBytes = (snap.totalBytes - removedBytes).coerceAtLeast(0L),
+        )
+    }
+
+    private fun patchSnapshotRemoveOtherEntry(
+        snap: CacheSnapshot,
+        entry: CachedOtherEntry,
+    ): CacheSnapshot {
+        val target = snap.otherEntries.firstOrNull { it.key == entry.key } ?: return snap
+        val newOther = snap.otherEntries.filterNot { it.key == entry.key }
+        return snap.copy(
+            otherEntries = newOther,
+            metadataBytes = if (target.category == OtherCacheCategory.METADATA) (snap.metadataBytes - target.bytes).coerceAtLeast(0L) else snap.metadataBytes,
+            otherSystemBytes = if (target.category != OtherCacheCategory.METADATA) (snap.otherSystemBytes - target.bytes).coerceAtLeast(0L) else snap.otherSystemBytes,
+            totalBytes = (snap.totalBytes - target.bytes).coerceAtLeast(0L),
+        )
+    }
+
+    fun openCachedChapterOffline(
+        series: CachedSeriesGroup,
+        chapter: CachedChapterGroup,
+        startPageIndex: Int = 0,
+    ) {
+        val key = MangaKey(series.sourceId, series.mangaId)
+        detailsJob?.cancel()
+        viewModelScope.launch {
+            val localDetails = runCatching {
+                services.cacheManager.readOfflineSeriesDetails(series.sourceId, series.mangaId)
+            }.getOrNull()
+            val baseDetails = localDetails ?: MangaDetails(
+                id = series.mangaId,
+                title = series.title.ifBlank { series.mangaId },
+                cover = series.coverUrl,
+                sourceId = series.sourceId,
+                description = "",
+                authors = emptyList(),
+                status = "",
+                genres = emptyList(),
+                chapters = series.chapters.map {
+                    Chapter(
+                        id = it.chapterId,
+                        title = it.chapterTitle.ifBlank { "Chapter" },
+                        number = it.chapterNumber,
+                        date = "",
+                        ago = "",
+                    )
+                },
+            )
+            val targetFallback = Chapter(
+                id = chapter.chapterId,
+                title = chapter.chapterTitle.ifBlank { "Chapter" },
+                number = chapter.chapterNumber,
+                date = "",
+                ago = "",
+            )
+            val rawChapters = if (baseDetails.chapters.any { it.id == chapter.chapterId }) {
+                baseDetails.chapters
+            } else {
+                listOf(targetFallback) + baseDetails.chapters
+            }
+            val deduped = deduplicateChapters(rawChapters)
+            val targetIndex = deduped.indexOfFirst { it.id == chapter.chapterId }.coerceAtLeast(0)
+            val historyMap = runCatching {
+                services.history.entriesForManga(key.sourceId, key.mangaId)
+            }.getOrDefault(emptyMap())
+            val latest = historyMap.values.maxWithOrNull(
+                compareBy<HistoryCheckpoint> { it.updatedAtMs }.thenBy { it.chapterId },
+            )
+            val (action, unavailable) = resolveDetailsPrimaryAction(deduped, historyMap, latest)
+            val resolvedTitle = baseDetails.title.ifBlank { series.title.ifBlank { series.mangaId } }
+            val resolvedCover = baseDetails.cover.ifBlank { series.coverUrl }
+            detailsHistoryDirty = false
+            _details.value = DetailsUiState(
+                mangaKey = key,
+                seedTitle = resolvedTitle,
+                seedCover = resolvedCover,
+                details = baseDetails,
+                chapters = deduped,
+                historyByChapterId = historyMap,
+                latestForManga = latest,
+                primaryAction = action,
+                unavailableNotice = unavailable,
+                isLoading = false,
+                isRefreshing = false,
+                isStaleSavedData = true,
+                error = null,
+            )
+            _backStack.update { stack ->
+                val base = stack.filterNot { it is AppRoute.Reader || it is AppRoute.Details }
+                base + AppRoute.Details(key) + AppRoute.Reader(key)
+            }
+            val seedCheckpoint = if (startPageIndex > 0) {
+                val existing = historyMap[chapter.chapterId]
+                HistoryCheckpoint(
+                    sourceId = key.sourceId,
+                    mangaId = key.mangaId,
+                    chapterId = chapter.chapterId,
+                    mangaTitle = resolvedTitle,
+                    chapterTitle = deduped[targetIndex].title,
+                    pageIndex = startPageIndex,
+                    pageCount = chapter.totalPages.coerceAtLeast(startPageIndex + 1),
+                    offsetFraction = 0f,
+                    completed = existing?.completed ?: false,
+                    updatedAtMs = existing?.updatedAtMs ?: clockMs(),
+                    coverUrl = resolvedCover,
+                )
+            } else {
+                null
+            }
+            val fallbackUrls = chapter.images
+                .sortedBy { it.pageIndex }
+                .mapNotNull { it.url.takeIf(String::isNotBlank) }
+            startReaderSession(
+                mangaKey = key,
+                mangaTitle = resolvedTitle,
+                coverUrl = resolvedCover,
+                chapters = deduped,
+                targetIndex = targetIndex,
+                isReread = false,
+                heroOriginKey = null,
+                seedCheckpoint = seedCheckpoint,
+                fallbackPages = fallbackUrls,
+            )
         }
     }
 }

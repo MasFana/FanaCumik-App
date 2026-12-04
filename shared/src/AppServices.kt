@@ -2,19 +2,26 @@ package com.masfana.fanacumik
 
 import androidx.compose.runtime.Composable
 import coil3.ImageLoader
+import coil3.EventListener
 import coil3.request.ImageResult
 import coil3.PlatformContext
+import coil3.decode.DataSource
+import coil3.getExtra
 import coil3.annotation.ExperimentalCoilApi
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
+import coil3.request.SuccessResult
 import coil3.network.cachecontrol.CacheControlCacheStrategy
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import io.ktor.client.HttpClient
 import io.ktor.http.Url
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.launch
@@ -23,6 +30,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.concurrent.Volatile
 
 internal data class MangaKey(
     val sourceId: String,
@@ -52,6 +61,11 @@ internal interface AppPlatform {
 
     /** Web rewrites remote image URLs onto its same-origin image proxy; native targets fetch directly. */
     fun imageProxyUrl(url: String): String = url
+
+    /** False where the platform owns DNS (web): the DoH resolver only exists on OkHttp targets. */
+    val supportsCustomDns: Boolean get() = true
+
+    val memoryCacheMaxBytes: Long get() = AppServices.IMAGE_MEMORY_CACHE_MAX_BYTES
 }
 
 internal class AppServices(
@@ -67,9 +81,22 @@ internal class AppServices(
     val api: MangaApi = MangaApi(httpClient, origin = platform.apiOrigin)
 
     private val cacheMutex = Mutex()
+    private val budgetCheckMutex = Mutex()
+    private var pendingBudgetCheckJob: Job? = null
     private var beforeCacheClear: (suspend () -> Unit)? = null
 
+    private val coverRecordQueue = Channel<Pair<String, String>>(Channel.UNLIMITED)
+
     var activeFlushCheckpoint: (suspend () -> Boolean)? = null
+
+    @Volatile
+    private var currentSettings: ReaderSettings = ReaderSettings(
+        fullscreen = platform.defaultFullscreen,
+        keepScreenOn = platform.defaultKeepScreenOn,
+    )
+
+    val activeClearCacheOnClose: Boolean
+        get() = currentSettings.clearCacheOnClose
 
     val metadataDiskCache: DiskCache? by lazy {
         platform.createDiskCache("metadata-v1", MangaRepository.METADATA_CACHE_MAX_BYTES)
@@ -79,28 +106,113 @@ internal class AppServices(
         platform.createDiskCache("images-v1", IMAGE_DISK_CACHE_MAX_BYTES)
     }
 
+    val isUnmeteredNetwork: StateFlow<Boolean> = platform.observeUnmeteredNetwork()
+        .stateIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            initialValue = !platform.isAndroid,
+        )
+
+    @OptIn(ExperimentalCoilApi::class)
+    private val coilCacheStrategy = CacheControlCacheStrategy()
+
     @OptIn(ExperimentalCoilApi::class)
     val imageLoader: ImageLoader = ImageLoader.Builder(platformContext)
         .memoryCache {
             MemoryCache.Builder()
-                .maxSizeBytes(IMAGE_MEMORY_CACHE_MAX_BYTES)
+                .maxSizeBytes(platform.memoryCacheMaxBytes)
                 .build()
         }
         .diskCache { imageDiskCache }
+        .eventListener(
+            object : EventListener() {
+                override fun onSuccess(request: coil3.request.ImageRequest, result: SuccessResult) {
+                    if (result.dataSource == DataSource.NETWORK && isAutoDiskCachingAllowed()) {
+                        scheduleBudgetCheck()
+                    }
+                    if (request.getExtra(READER_PAGE_IMAGE_EXTRA)) return
+                    if (!isAutoDiskCachingAllowed()) return
+                    val dataStr = request.data.toString()
+                    if (!dataStr.startsWith("http://") && !dataStr.startsWith("https://")) return
+                    if (result.diskCacheKey != null || result.dataSource == DataSource.NETWORK || result.dataSource == DataSource.DISK) {
+                        coverRecordQueue.trySend(dataStr to (result.diskCacheKey ?: dataStr))
+                    }
+                }
+            },
+        )
         .components {
+            add(
+                coil3.intercept.Interceptor { chain ->
+                    val req = chain.request
+                    val resultChain = if (req.diskCachePolicy.writeEnabled && !isAutoDiskCachingAllowed()) {
+                        val dataStr = req.data.toString()
+                        val isRemote = dataStr.startsWith("http://") || dataStr.startsWith("https://")
+                        if (isRemote) {
+                            chain.withRequest(
+                                req.newBuilder().diskCachePolicy(coil3.request.CachePolicy.READ_ONLY).build(),
+                            )
+                        } else {
+                            chain
+                        }
+                    } else {
+                        chain
+                    }
+                    resultChain.proceed()
+                },
+            )
             add(
                 KtorNetworkFetcherFactory(
                     httpClient = { httpClient },
-                    cacheStrategy = { CacheControlCacheStrategy() },
+                    cacheStrategy = { coilCacheStrategy },
                 ),
             )
         }
         .build()
 
+    val history: HistoryStore = platform.createHistoryStore(
+        dbPath = "${platform.dataDirPath}/history.db",
+    )
+    val manifestStore: ManifestCacheStore = history as ManifestCacheStore
+
     val repository: MangaRepository = MangaRepository(
         api = api,
         metadataDiskCache = metadataDiskCache,
         scope = scope,
+        shouldDiskCache = { isAutoDiskCachingAllowed() },
+        localChapterPages = { source, chapterId -> cacheManager.readLocalChapterPages(source, chapterId) },
+        onDiskEntryWritten = { key, bytes, label ->
+            cacheManager.recordMetadataCached(key = key, bytes = bytes, label = label)
+            scheduleBudgetCheck()
+        },
+        onDiskEntryRemoved = { key ->
+            cacheManager.removeMetadataRecord(key)
+        },
+        onSeriesDetailsLoaded = { source, details ->
+            cacheManager.syncSeriesManifest(source, details)
+        },
+        onChapterPagesLoaded = { source, chapterId, pages ->
+            manifestStore.getChapterManifest(source, chapterId)?.let { ch ->
+                cacheManager.syncChapterManifest(
+                    sourceId = source,
+                    mangaId = ch.mangaId,
+                    chapterId = chapterId,
+                    chapterTitle = ch.chapterTitle,
+                    chapterNumber = ch.chapterNumber,
+                    pageUrls = pages.pages,
+                )
+            }
+        },
+    )
+
+    val cacheManager: CacheManager = CacheManager(
+        bridge = createLocalStorageBridge(platform.dataDirPath, platform.cacheDirPath),
+        manifestStore = manifestStore,
+        scope = scope,
+        imageDiskCacheProvider = { imageDiskCache },
+        memoryCacheProvider = { imageLoader.memoryCache },
+        metadataDiskCacheProvider = { metadataDiskCache },
+        repositoryProvider = { repository },
+        httpClient = httpClient,
     )
 
     val preferences: ReaderPreferences = ReaderPreferences(
@@ -109,19 +221,79 @@ internal class AppServices(
         defaultKeepScreenOn = platform.defaultKeepScreenOn,
     )
 
-    val history: HistoryStore = platform.createHistoryStore(
-        dbPath = "${platform.dataDirPath}/history.db",
-    )
-
-    val isUnmeteredNetwork: StateFlow<Boolean> = platform.observeUnmeteredNetwork()
-        .stateIn(
-            scope = scope,
-            started = SharingStarted.Eagerly,
-            initialValue = !platform.isAndroid,
-        )
-
     init {
+        scope.launch(ioDispatcher) { drainCoverRecords() }
         scope.launchEnsureDirs()
+        scope.launch {
+            var previousMaxMb: Int? = null
+            preferences.settings.collect { loaded ->
+                currentSettings = loaded
+                DnsConfig.update(
+                    DnsSettings(
+                        enabled = loaded.dnsEnabled,
+                        provider = loaded.dnsProvider,
+                        customEndpoints = loaded.dnsCustomEndpoints,
+                    ),
+                )
+                val prev = previousMaxMb
+                previousMaxMb = loaded.maxCacheSizeMb
+                if (prev == null || loaded.maxCacheSizeMb < prev) {
+                    scope.launch { enforceCacheBudget() }
+                }
+            }
+        }
+        scope.launch(ioDispatcher) {
+            cacheManager.warmLocalIndex()
+            cacheManager.pruneDanglingData()
+            enforceCacheBudget()
+        }
+    }
+
+    fun isAutoDiskCachingAllowed(): Boolean =
+        currentSettings.cacheEnabled && (!currentSettings.cacheOnUnmeteredOnly || isUnmeteredNetwork.value)
+
+    fun shouldClearCacheOnClose(): Boolean = currentSettings.clearCacheOnClose
+
+    fun setCachePolicyState(
+        cacheEnabled: Boolean,
+        cacheOnUnmeteredOnly: Boolean,
+        maxCacheSizeMb: Int,
+        clearCacheOnClose: Boolean,
+    ) {
+        val clampedMb = maxCacheSizeMb.coerceIn(
+            ReaderSettings.MAX_CACHE_SIZE_MIN_MB,
+            ReaderSettings.MAX_CACHE_SIZE_MAX_MB,
+        )
+        val prevMb = currentSettings.maxCacheSizeMb
+        currentSettings = currentSettings.copy(
+            cacheEnabled = cacheEnabled,
+            cacheOnUnmeteredOnly = cacheOnUnmeteredOnly,
+            maxCacheSizeMb = clampedMb,
+            clearCacheOnClose = clearCacheOnClose,
+        )
+        if (clampedMb < prevMb) {
+            scope.launch { enforceCacheBudget() }
+        }
+    }
+
+    fun lookupImageDiskSizeBytes(diskKey: String): Long? =
+        runCatching {
+            val disk = imageDiskCache ?: return@runCatching null
+            disk.openSnapshot(diskKey)?.use { snap ->
+                disk.fileSystem.metadataOrNull(snap.data)?.size ?: 0L
+            }
+        }.getOrNull()
+
+    fun scheduleBudgetCheck() {
+        scope.launch {
+            budgetCheckMutex.withLock {
+                if (pendingBudgetCheckJob?.isActive == true) return@withLock
+                pendingBudgetCheckJob = scope.launch(ioDispatcher) {
+                    delay(BUDGET_CHECK_DEBOUNCE_MS)
+                    enforceCacheBudget()
+                }
+            }
+        }
     }
 
     fun registerBeforeCacheClear(handler: (suspend () -> Unit)?) {
@@ -130,20 +302,53 @@ internal class AppServices(
 
     suspend fun combinedCacheSizeBytes(): Long = withContext(ioDispatcher) {
         cacheMutex.withLock {
-            val meta = repository.diskCacheSizeBytes()
-            val img = runCatching { imageDiskCache?.size ?: 0L }.getOrDefault(0L)
-            meta + img
+            cacheManager.totalCacheBytes()
         }
     }
 
-    suspend fun clearCaches(): Result<Unit> = withContext(ioDispatcher) {
+    suspend fun inspectCacheSnapshot(): CacheSnapshot =
+        cacheManager.inspectSnapshot(currentSettings.maxCacheSizeMb.toLong() * 1024L * 1024L)
+
+    suspend fun pruneDanglingData(): DanglingPruneResult = withContext(ioDispatcher) {
+        cacheMutex.withLock {
+            cacheManager.pruneDanglingData()
+        }
+    }
+
+    suspend fun enforceCacheBudget() {
+        withContext(ioDispatcher) {
+            cacheMutex.withLock {
+                cacheManager.enforceAutoCacheBudget(
+                    currentSettings.maxCacheSizeMb.toLong() * 1024L * 1024L,
+                )
+            }
+        }
+    }
+
+    suspend fun clearCaches(): Result<Unit> = clearAutoCaches()
+
+    suspend fun clearAutoCaches(): Result<Unit> = withContext(ioDispatcher) {
         cacheMutex.withLock {
             runCatching {
                 beforeCacheClear?.invoke()
-                repository.clearAll()
-                imageLoader.memoryCache?.clear()
-                imageDiskCache?.clear()
-                Unit
+                cacheManager.clearAutoCachesOnly()
+            }
+        }
+    }
+
+    suspend fun clearLocalChapters(): Result<Unit> = withContext(ioDispatcher) {
+        cacheMutex.withLock {
+            runCatching {
+                cacheManager.clearLocalChaptersOnly()
+            }
+        }
+    }
+
+    suspend fun clearAllCaches(): Result<Unit> = withContext(ioDispatcher) {
+        cacheMutex.withLock {
+            runCatching {
+                beforeCacheClear?.invoke()
+                cacheManager.clearEverything()
             }
         }
     }
@@ -153,8 +358,26 @@ internal class AppServices(
         return handler()
     }
 
-    fun close() {
+    suspend fun prepareForClose() {
+        runCatching { flushActiveCheckpoint() }
+        if (currentSettings.clearCacheOnClose) {
+            clearAutoCaches()
+        }
+    }
 
+    suspend fun handleAppClose() {
+        prepareForClose()
+        close()
+    }
+
+    fun clearMemoryAndIndexOnWebHide() {
+        if (currentSettings.clearCacheOnClose) {
+            runCatching { imageLoader.memoryCache?.clear() }
+            scope.launch { clearAutoCaches() }
+        }
+    }
+
+    fun close() {
         runCatching { history.close() }
         runCatching { imageLoader.shutdown() }
         runCatching { metadataDiskCache?.shutdown() }
@@ -169,9 +392,34 @@ internal class AppServices(
         }
     }
 
+    private suspend fun drainCoverRecords() {
+        while (true) {
+            val batch = ArrayList<Pair<String, String>>(COVER_RECORD_BATCH_MAX_SIZE)
+            batch.add(coverRecordQueue.receive())
+            withTimeoutOrNull(COVER_RECORD_BATCH_WINDOW_MS) {
+                while (batch.size < COVER_RECORD_BATCH_MAX_SIZE) {
+                    batch.add(coverRecordQueue.receive())
+                }
+            }
+            for ((url, diskKey) in batch) {
+                val bytes = lookupImageDiskSizeBytes(diskKey) ?: continue
+                cacheManager.recordOtherImageCached(
+                    url = url,
+                    diskKey = diskKey,
+                    bytes = bytes,
+                    category = OtherCacheCategory.COVER,
+                )
+            }
+        }
+    }
+
     companion object {
         const val IMAGE_MEMORY_CACHE_MAX_BYTES: Long = 48L * 1024L * 1024L
-        const val IMAGE_DISK_CACHE_MAX_BYTES: Long = 512L * 1024L * 1024L
+        const val IMAGE_DISK_CACHE_MAX_BYTES: Long =
+            ReaderSettings.MAX_CACHE_SIZE_MAX_MB.toLong() * 1024L * 1024L
+        private const val BUDGET_CHECK_DEBOUNCE_MS: Long = 2000L
+        private const val COVER_RECORD_BATCH_WINDOW_MS: Long = 500L
+        private const val COVER_RECORD_BATCH_MAX_SIZE: Int = 128
     }
 }
 @Composable

@@ -11,6 +11,8 @@ import androidx.compose.ui.window.rememberWindowState
 import com.masfana.fanacumik.resources.Res
 import com.masfana.fanacumik.resources.fana_mascot
 import org.jetbrains.compose.resources.painterResource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.awt.Taskbar
 import javax.imageio.ImageIO
 
@@ -22,11 +24,14 @@ fun main() = application {
         if (Taskbar.isTaskbarSupported()) {
             val taskbar = Taskbar.getTaskbar()
             if (taskbar.isSupported(Taskbar.Feature.ICON_IMAGE)) {
-                Thread.currentThread().contextClassLoader
-                    ?.getResourceAsStream("icon.png")
-                    ?.use { stream ->
-                        runCatching { taskbar.iconImage = ImageIO.read(stream) }
-                    }
+                val icon = withContext(Dispatchers.IO) {
+                    Thread.currentThread().contextClassLoader
+                        ?.getResourceAsStream("icon.png")
+                        ?.use { stream -> runCatching { ImageIO.read(stream) }.getOrNull() }
+                }
+                if (icon != null) {
+                    runCatching { taskbar.iconImage = icon }
+                }
             }
         }
     }

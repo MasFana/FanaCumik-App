@@ -88,6 +88,27 @@ internal class WebtoonAutoScrollStepper {
     }
 }
 
+internal fun computePagedAutoScrollDelayMs(
+    baseSeconds: Int,
+    imageWidthPx: Int,
+    imageHeightPx: Int,
+): Long {
+    val clampedSeconds = baseSeconds.coerceIn(
+        ReaderSettings.AUTO_SCROLL_MIN_SECONDS,
+        ReaderSettings.AUTO_SCROLL_MAX_SECONDS,
+    )
+    if (imageWidthPx <= 0 || imageHeightPx <= 0) {
+        return clampedSeconds * 1000L
+    }
+    val aspect = imageHeightPx.toFloat() / imageWidthPx.toFloat()
+    val multiplier = when {
+        imageWidthPx > imageHeightPx * 1.25f -> 1.5f
+        aspect > 2.2f -> (aspect / 1.6f).coerceIn(1f, 3f)
+        else -> 1f
+    }
+    return (clampedSeconds * 1000f * multiplier).toLong().coerceAtLeast(1000L)
+}
+
 internal data class WebtoonVisibleItemMetrics(
     val index: Int,
     val offsetPx: Int,

@@ -26,15 +26,15 @@ dependencies:
 
 dependencies@jvmAndAndroid:
   - $libs.androidx.sqlite.bundled
+  # Both native targets build their Ktor client on OkHttp (src@jvmAndAndroid/CustomDns.kt).
+  - $libs.ktor.client.okhttp
 
 dependencies@android:
   - $compose.uiTooling
   - $libs.androidx.activity.compose
-  - $libs.ktor.client.okhttp
 
 dependencies@jvm:
   - $compose.desktop.currentOs
-  - $libs.ktor.client.okhttp
 
 dependencies@wasmJs:
   - $libs.ktor.client.js

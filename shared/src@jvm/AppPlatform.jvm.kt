@@ -26,6 +26,8 @@ import okio.Path.Companion.toPath
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsBytes
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -40,6 +42,7 @@ private class JvmAppPlatform : AppPlatform {
     override val cacheDirPath: String = File(baseDir, "cache").absolutePath
     override val defaultFullscreen: Boolean = false
     override val defaultKeepScreenOn: Boolean = false
+    override val memoryCacheMaxBytes: Long = 128L * 1024L * 1024L
 
     override fun ensureDirectories() {
         File(dataDirPath).mkdirs()
@@ -47,6 +50,7 @@ private class JvmAppPlatform : AppPlatform {
     }
 
     override fun createHttpClient(): HttpClient = HttpClient(OkHttp) {
+        engine { dns = CustomDns }
         install(HttpTimeout) {
             connectTimeoutMillis = 10_000L
             socketTimeoutMillis = 30_000L
@@ -148,11 +152,13 @@ fun DesktopApp(
         if (closeRequest > 0 && !closing) {
             closing = true
             val ok = services.flushActiveCheckpoint()
-            closing = false
             if (ok) {
+                services.prepareForClose()
+                closing = false
                 services.close()
                 onReadyToClose()
             } else {
+                closing = false
                 showCloseError = true
             }
         }
@@ -175,6 +181,7 @@ fun DesktopApp(
                                 scope.launch {
                                     val ok = services.flushActiveCheckpoint()
                                     if (ok) {
+                                        services.prepareForClose()
                                         services.close()
                                         onReadyToClose()
                                     } else {
@@ -190,8 +197,16 @@ fun DesktopApp(
                         TextButton(
                             onClick = {
                                 showCloseError = false
-                                services.close()
-                                onReadyToClose()
+                                if (services.shouldClearCacheOnClose()) {
+                                    scope.launch {
+                                        services.clearAutoCaches()
+                                        services.close()
+                                        onReadyToClose()
+                                    }
+                                } else {
+                                    services.close()
+                                    onReadyToClose()
+                                }
                             },
                         ) {
                             Text("Close without saving")
@@ -208,34 +223,39 @@ internal actual suspend fun decodeHdWebtoonTiles(
     maxWidthPx: Int,
     currentRenderedWidthPx: Int,
     maxSingleHeightPx: Int,
+    httpClient: HttpClient?,
 ): List<ImageBitmap> = withContext(Dispatchers.IO) {
     runCatching {
-        val bytes = File(source).readBytes()
+        val bytes = if (source.startsWith("http://") || source.startsWith("https://")) {
+            httpClient?.get(source)?.bodyAsBytes() ?: return@runCatching emptyList()
+        } else {
+            val file = File(source)
+            if (!file.isFile) return@runCatching emptyList()
+            file.readBytes()
+        }
         if (bytes.isEmpty()) return@runCatching emptyList()
         val skiaImg = org.jetbrains.skia.Image.makeFromEncoded(bytes)
         try {
             val origW = skiaImg.width
             val origH = skiaImg.height
             if (origW <= 0 || origH <= 0) return@runCatching emptyList()
-            val targetW = minOf(origW, maxWidthPx).coerceAtLeast(1)
-            if (origH <= maxSingleHeightPx || currentRenderedWidthPx >= targetW) {
+            if (origH <= maxSingleHeightPx && currentRenderedWidthPx >= origW) {
                 return@runCatching emptyList()
             }
-            val scale = targetW.toFloat() / origW.toFloat()
-            val scaledTotalH = (origH * scale).toInt().coerceAtLeast(1)
-            val tiles = ArrayList<ImageBitmap>((scaledTotalH + 2047) / 2048)
+            val effectiveTileHeight = maxOf(2048, (origH + 24 - 1) / 24)
+            if (effectiveTileHeight > 8192) return@runCatching emptyList()
+            val tileCount = ((origH + effectiveTileHeight - 1) / effectiveTileHeight).coerceAtMost(24)
+            val tiles = ArrayList<ImageBitmap>(tileCount)
             var y = 0
-            while (y < scaledTotalH) {
-                val tileH = minOf(2048, scaledTotalH - y)
-                val srcTop = y / scale
-                val srcBottom = ((y + tileH) / scale).coerceAtMost(origH.toFloat())
-                val surface = org.jetbrains.skia.Surface.makeRasterN32Premul(targetW, tileH)
+            while (y < origH && tiles.size < 24) {
+                val tileH = minOf(effectiveTileHeight, origH - y)
+                val surface = org.jetbrains.skia.Surface.makeRasterN32Premul(origW, tileH)
                 try {
                     surface.canvas.drawImageRect(
                         skiaImg,
-                        org.jetbrains.skia.Rect.makeLTRB(0f, srcTop, origW.toFloat(), srcBottom),
-                        org.jetbrains.skia.Rect.makeWH(targetW.toFloat(), tileH.toFloat()),
-                        org.jetbrains.skia.SamplingMode.MITCHELL,
+                        org.jetbrains.skia.Rect.makeLTRB(0f, y.toFloat(), origW.toFloat(), (y + tileH).toFloat()),
+                        org.jetbrains.skia.Rect.makeWH(origW.toFloat(), tileH.toFloat()),
+                        org.jetbrains.skia.SamplingMode.DEFAULT,
                         null,
                         true,
                     )
