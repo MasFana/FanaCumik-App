@@ -190,11 +190,11 @@ launch:
     Exec '"$INSTDIR\Fana Cumik.exe"'
 SectionEnd
 '@
-    $NsiContent = $NsiTemplate `
-        .Replace("__ICON_ICO__", $IconIco) `
-        .Replace("__EXE_OUT__", $ExeOut) `
-        .Replace("__VERSION__", $Version) `
-        .Replace("__APP_IMG_DIR__", $AppImgDir)
+    $NsiContent = $NsiTemplate
+    $NsiContent = $NsiContent.Replace("__ICON_ICO__", $IconIco)
+    $NsiContent = $NsiContent.Replace("__EXE_OUT__", $ExeOut)
+    $NsiContent = $NsiContent.Replace("__VERSION__", $Version)
+    $NsiContent = $NsiContent.Replace("__APP_IMG_DIR__", $AppImgDir)
     Set-Content -Path $NsiPath -Value $NsiContent -Encoding UTF8
 
     & $Makensis $NsiPath
