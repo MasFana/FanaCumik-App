@@ -40,6 +40,9 @@ jobs:
           key: kotlin-toolchain-wasm-${{ runner.os }}-${{ hashFiles('kotlin', 'libs.versions.toml', '**/module.yaml') }}
           restore-keys: kotlin-toolchain-wasm-${{ runner.os }}-
 
+      - name: Install wasm-opt (binaryen)
+        run: sudo apt-get update -qq && sudo apt-get install -y binaryen
+
       - name: Build web bundle
         run: ./scripts/build-web.sh
 
