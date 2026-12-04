@@ -125,6 +125,8 @@ jobs:
           key: kotlin-toolchain-${{ runner.os }}-${{ hashFiles('kotlin.bat', 'libs.versions.toml', '**/module.yaml') }}
           restore-keys: kotlin-toolchain-${{ runner.os }}-
 
+      - name: Install NSIS
+        run: choco install nsis -y --no-progress
       - name: Build Windows portable release
         shell: pwsh
         env:
