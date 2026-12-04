@@ -485,6 +485,9 @@
     .mode-shot:hover { border-color: var(--accent); }
     .mode-shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
     .mode-shot.is-phone { aspect-ratio: 390 / 844; }
+    .feature-block { margin-top: 26px; }
+    .feature-block h3 { margin: 0 0 10px; font-size: 1.05rem; }
+    .feature-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 
     /* Mascot Cut-in + Shortcuts Strip */
     .cutin-card {
@@ -745,6 +748,11 @@
         overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 6px;
       }
       .flow-step { scroll-snap-align: start; }
+      .feature-strip {
+        grid-auto-flow: column; grid-template-columns: none;
+        grid-auto-columns: minmax(180px, 52%);
+        overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 6px;
+      }
       .ledger { grid-template-columns: 1fr; }
     }
     @media (max-width: 720px) {
@@ -966,6 +974,29 @@
             </ul>
           </div>
         </aside>
+      </div>
+      <div class="feature-block">
+        <h3>New in 1.1.0: offline reading, cache manager &amp; secure DNS</h3>
+        <div class="feature-strip">
+          <figure class="flow-step">
+            <button type="button" class="panel-shot" data-shot="cache-manager" aria-label="Inspect Cache Manager">
+              <img src="screenshots/android-cache-manager.png" width="1080" height="2400" loading="lazy" decoding="async" alt="Cache manager with saved chapter breakdown, series list, and cleanup actions" />
+            </button>
+            <figcaption class="panel-cap"><strong>Cache manager</strong><span>173.5 MB by series &amp; chapter</span></figcaption>
+          </figure>
+          <figure class="flow-step">
+            <button type="button" class="panel-shot" data-shot="doh-settings" aria-label="Inspect DNS over HTTPS settings">
+              <img src="screenshots/android-doh-settings.png" width="1080" height="2400" loading="lazy" decoding="async" alt="Custom DNS over HTTPS settings with Cloudflare, Google, AdGuard and custom endpoints" />
+            </button>
+            <figcaption class="panel-cap"><strong>DNS over HTTPS</strong><span>Cloudflare / Google / AdGuard</span></figcaption>
+          </figure>
+          <figure class="flow-step">
+            <button type="button" class="panel-shot" data-shot="offline-downloads" aria-label="Inspect offline chapter downloads">
+              <img src="screenshots/android-offline-downloads.png" width="1080" height="2400" loading="lazy" decoding="async" alt="Series screen saving 4/62 chapters with saved badges on the chapter list" />
+            </button>
+            <figcaption class="panel-cap"><strong>Offline downloads</strong><span>Save 4/62 · read with no signal</span></figcaption>
+          </figure>
+        </div>
       </div>
     </section>
 
@@ -1627,7 +1658,10 @@ java -jar fana-cumik-desktop.jar</pre>
         { id: "mobile-browse", src: "screenshots/mobile-browse.png", w: 520, h: 1125, title: "02 Browse Grid & Search (520x1125)" },
         { id: "mobile-details", src: "screenshots/mobile-details.png", w: 520, h: 1125, title: "03 Manga Details & Chapters (520x1125)" },
         { id: "mobile-reader", src: "screenshots/mobile-reader.png", w: 520, h: 1125, title: "04 Mobile Webtoon Reader (520x1125)" },
-        { id: "mobile-history", src: "screenshots/mobile-history.png", w: 520, h: 1125, title: "05 Compacted Reading History (520x1125)" }
+        { id: "mobile-history", src: "screenshots/mobile-history.png", w: 520, h: 1125, title: "05 Compacted Reading History (520x1125)" },
+        { id: "cache-manager", src: "screenshots/android-cache-manager.png", w: 1080, h: 2400, title: "Cache Manager (Android, 1080x2400)" },
+        { id: "doh-settings", src: "screenshots/android-doh-settings.png", w: 1080, h: 2400, title: "DNS over HTTPS Settings (Android, 1080x2400)" },
+        { id: "offline-downloads", src: "screenshots/android-offline-downloads.png", w: 1080, h: 2400, title: "Offline Chapter Downloads (Android, 1080x2400)" }
       ];
       var dialog = document.getElementById("lightbox");
       var lbImg = document.getElementById("lb-img");

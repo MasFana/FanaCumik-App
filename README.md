@@ -103,6 +103,13 @@ fana-cumik-windows-x64.exe
 - **Cache Manager Screen**: storage summary for saved chapters, auto-cached pages, covers, and API data; filterable per-series tree with page thumbnails and sizes; prune unused entries, delete one series' storage, clear auto-cache, clear saved chapters, or clear everything (history and settings survive).
 - **DNS-over-HTTPS (Desktop & Android)**: enable a DoH resolver with Cloudflare (`1.1.1.1` / `1.0.0.1`), Google, AdGuard, or custom `https://` endpoints; the browser build keeps the platform resolver.
 
+### New in 1.1.0: Offline, Cache & DNS
+
+| Cache manager | DNS over HTTPS | Offline downloads |
+|---|---|---|
+| <img src="docs/screenshots/android-cache-manager.png" width="230" alt="Cache manager with per-series and per-chapter sizes, maintenance and clear actions"> | <img src="docs/screenshots/android-doh-settings.png" width="230" alt="Custom DNS over HTTPS settings with Cloudflare, Google, AdGuard and custom endpoints"> | <img src="docs/screenshots/android-offline-downloads.png" width="230" alt="Series screen saving chapters offline with saved badges"> |
+| Storage summary split into saved chapters, auto images, API cache and disk overhead; per-series and per-chapter sizes; **Clean unused**, **Clear auto-cache**, or clear everything while history and settings survive. | Toggle **Custom DNS (DoH)**, pick Cloudflare, Google, AdGuard, or paste up to four custom `https://` endpoints; falls back to the device resolver when unreachable. | Save a chapter or a whole series (**Saving 4/62 · Cancel** progress) and read it offline; saved chapters are marked in the chapter list and survive cache clears. |
+
 ---
 
 ## Reader Controls & Shortcuts
