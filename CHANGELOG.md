@@ -4,11 +4,40 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-04
+
+Offline reading, on-device cache management, an encrypted-DNS resolver, and portable Windows/Linux builds on top of the 1.0.0 reader.
+
 ### Web
 - **Kotlin/Wasm web build** (`webApp` module) deployed to Cloudflare Pages at **`https://app.fmo.qzz.io`** with the same Sources → Browse → Details → Reader → History flow.
 - Same-origin Pages Functions: `/api/*` proxies `https://api.fmo.qzz.io`, `/img?u=` proxies covers and chapter pages (upstream sends no CORS headers).
 - Browser persistence via `localStorage`: reading history (compacted per manga) and reader settings; browser Back drives in-app navigation.
 - `HistoryStore` / `SettingsStore` contracts extracted from the SQLite/DataStore implementations so Android/JVM and web share the same UI and view model.
+
+### Offline & Cache
+- **Offline chapter and series downloads**: save chapters to device storage and read them back with no network connection.
+- **Cache manager screen**: per-series → per-chapter → per-page cache breakdown with sizes, dangling-data prune, clear auto/local/all, and per-series sync.
+- **Bounded auto-cache**: FIFO eviction of auto-cached pages and covers before API metadata, against a configurable image cache budget (32 MB–8 GB, with 128 / 256 / 512 / 1024 MB presets).
+
+### Network
+- **DNS-over-HTTPS resolver**: Cloudflare, Google, AdGuard, or custom HTTPS endpoints via OkHttp `CustomDns` on JVM/Android, with in-memory TTL caching, single-flight lookups, and system-resolver fallback.
+- **Metered-network awareness**: temporary disk caching can be limited to unmetered networks while saved chapters still download.
+
+### Reader
+- **Continuous webtoon segments**: preload the next chapter segment with inline dividers, and auto-next with a bounded wait instead of stalling.
+- **Paged RTL/LTR** reading with the page slider and adaptive restore checkpoints, corrected once page sizes are measured.
+
+### Reliability & Performance
+- Settings sliders stay responsive while dragging and commit on release.
+- Cache sizes load from aggregated indexes instead of rescanning every file; startup skips unchanged chapter manifests.
+- History stays fast as it grows, and cover backfill no longer reloads the list.
+- Auto-next has a bounded wait instead of stalling, and forcing a refresh no longer cancels other in-flight loads.
+- Wasm history retries with bounded backoff when `localStorage` quota is exceeded; the desktop store reopens a dead SQLite handle.
+- Download-job tracking is identity-safe, so a cancelled job cannot remove a newer download for the same chapter.
+
+### Packaging
+- **Windows x64 portable EXE** (NSIS) and **Linux x64 AppImage** release artifacts.
+- Version-neutral release asset names and a unified `SHA256SUMS.txt`.
 
 ## [1.0.0] - 2026-12-02
 

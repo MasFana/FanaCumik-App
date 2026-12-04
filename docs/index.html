@@ -62,7 +62,10 @@
             "HD 2048px vertical strip tile slicing on Android, Desktop, and Web",
             "Paged RTL and LTR modes with 2x zoom and keyboard shortcuts",
             "Compacted reading history and fractional scroll checkpoints",
-            "Configurable 128 to 1024 MB image cache with 7-day offline fallback"
+            "Configurable 32 to 8192 MB image cache with 7-day offline fallback",
+            "Cache manager with per-series usage inspection and auto-cache clearing",
+            "Offline local chapter downloads for no-signal reading",
+            "DNS-over-HTTPS resolver with Cloudflare, Google, and AdGuard presets"
           ],
           "image": "https://masfana.github.io/FanaCumik-App/og.png",
           "screenshot": [
@@ -934,9 +937,11 @@
               <h3>SQLite Checkpoints &amp; Bounded Cache</h3>
               <p>Exact fractional Webtoon scroll offsets and paged indices save every 2s, on 750ms settle, and when closing.</p>
               <ul class="mode-specs">
-                <li>48 MiB Coil RAM cache + 128 to 1024 MB configurable disk cache</li>
+                <li>48 MiB Coil RAM cache + 32 to 8192 MB configurable disk cache</li>
                 <li>7-day stale metadata fallback on network or 5xx errors</li>
                 <li>Compacted reading history: one latest row per manga</li>
+                <li>Cache manager: per-series usage, clear auto-cache and unreferenced files</li>
+                <li>Offline chapter downloads for reading without a connection</li>
               </ul>
             </div>
             <button type="button" class="mode-shot" data-shot="mobile-history" aria-label="Inspect Compacted Reading History">

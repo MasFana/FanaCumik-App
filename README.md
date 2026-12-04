@@ -34,6 +34,8 @@ All download links below redirect straight to the **latest published GitHub Rele
 | **Android (Play Bundle)** | Signed Release AAB | Play Console / bundletool | [Download `fana-cumik-android-release.aab`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-android-release.aab) |
 | **Desktop (Cross-Platform)** | Stripped Executable JAR | Java 21+ | [Download `fana-cumik-desktop.jar`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-desktop.jar) |
 | **Desktop (Linux x64)** | Self-Contained App Bundle | Linux x64 (no JDK needed) | [Download `fana-cumik-linux-x64.tar.xz`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-linux-x64.tar.xz) |
+| **Desktop (Linux x64 AppImage)** | Portable AppImage | Linux x64 (no JDK needed) | [Download `fana-cumik-linux-x64.AppImage`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-linux-x64.AppImage) |
+| **Desktop (Windows x64)** | Portable EXE | Windows x64 (no JDK needed) | [Download `fana-cumik-windows-x64.exe`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-windows-x64.exe) |
 | **Web (Browser)** | Cloudflare Pages (`wasmJs`) | Chrome / Edge / Firefox / Safari (WebAssembly) | **[app.fmo.qzz.io](https://app.fmo.qzz.io)** · [fana-cumik-c7t.pages.dev](https://fana-cumik-c7t.pages.dev) |
 | **All Releases & Checksums** | `SHA256SUMS.txt` and Notes | All platforms | [Open Latest Release Page](https://github.com/MasFana/FanaCumik-App/releases/latest) |
 
@@ -47,6 +49,13 @@ java -jar fana-cumik-desktop.jar
 # Desktop Linux x64 portable bundle
 tar -xf fana-cumik-linux-x64.tar.xz
 "./Fana Cumik/bin/Fana Cumik"
+
+# Desktop Linux x64 AppImage (no install, no JDK)
+chmod +x fana-cumik-linux-x64.AppImage
+./fana-cumik-linux-x64.AppImage
+
+# Desktop Windows x64 portable EXE (self-extracting, no JDK)
+fana-cumik-windows-x64.exe
 ```
 
 </details>
@@ -88,8 +97,11 @@ tar -xf fana-cumik-linux-x64.tar.xz
   - SQLite (`reading_history`) persists exact page indices and fractional Webtoon scroll offsets (`2s` periodic + `750ms` settle + background/close flush).
   - History list compacts multiple chapters into one latest-read row per manga with side covers, source badges, and per-manga deletion, while Details keeps per-chapter progress and chapter-aware **`Resume Ch. X`** actions.
 - **Bounded Caching & Low Resource Footprint**:
-  - Single shared Ktor `HttpClient`, Coil `ImageLoader` (`48 MiB` RAM, configurable `128–1024 MB` disk cache with enable/disable toggle), metadata disk cache (`16 MiB` `metadata-v1`) + `32`-entry RAM LRU, and `7`-day offline/stale fallback on connection/5xx errors.
+  - Single shared Ktor `HttpClient`, Coil `ImageLoader` (`48 MiB` RAM, configurable `32–8192 MB` disk cache with `128 / 256 / 512 / 1024 MB` presets, custom entry, and enable/disable toggle), metadata disk cache (`16 MiB` `metadata-v1`) + `32`-entry RAM LRU, and `7`-day offline/stale fallback on connection/5xx errors.
   - Up to `2` concurrent image jobs (`1` speculative max) with automatic metered-network prefetch suppression on Android.
+- **Offline Local Chapter Downloads**: save a whole series or individual chapters to device storage (`Save offline` on any chapter, series-wide button with `completed/total` progress, cancel and retry), delete series or chapter downloads from Details, and read saved pages from disk first so downloaded chapters open without a network.
+- **Cache Manager Screen**: storage summary for saved chapters, auto-cached pages, covers, and API data; filterable per-series tree with page thumbnails and sizes; prune unused entries, delete one series' storage, clear auto-cache, clear saved chapters, or clear everything (history and settings survive).
+- **DNS-over-HTTPS (Desktop & Android)**: enable a DoH resolver with Cloudflare (`1.1.1.1` / `1.0.0.1`), Google, AdGuard, or custom `https://` endpoints; the browser build keeps the platform resolver.
 
 ---
 
@@ -186,17 +198,25 @@ The browser build is deployed to **`https://app.fmo.qzz.io`**. Everything is sta
 
 ### Stripped Release Builds
 
+Set `RELEASE_VERSION` (leading `v` is stripped; defaults to `1.0.0`), e.g. `RELEASE_VERSION=1.1.0 ./scripts/release.sh`.
+
 1. Copy `androidApp/keystore.properties.example` to `androidApp/keystore.properties` (gitignored) or generate a keystore:
    ```bash
    ./kotlin tool generate-keystore \
      --properties-file androidApp/keystore.properties \
      --keystore-file androidApp/release.keystore
    ```
-2. Run the release packager:
+2. Run the Linux/Android release packager:
    ```bash
    ./scripts/release.sh
    ```
-   Outputs signed, R8-shrunk Android artifacts (`dist/android/`), a stripped/recompressed Desktop fat JAR (`dist/desktop/fana-cumik-1.0.0.jar`), and a stripped `jlink` + `jpackage` Linux bundle (`dist/desktop/fana-cumik-1.0.0-linux-x64.tar.xz`), plus version-neutral release assets and `SHA256SUMS.txt` under `dist/release/`.
+   Outputs signed, R8-shrunk Android artifacts (`dist/android/fana-cumik-${RELEASE_VERSION}-release.apk` and `.aab`), a stripped/recompressed Desktop fat JAR (`dist/desktop/fana-cumik-${RELEASE_VERSION}.jar`), and a stripped `jlink` + `jpackage` Linux bundle (`dist/desktop/fana-cumik-${RELEASE_VERSION}-linux-x64.tar.xz`) plus AppImage (`dist/desktop/fana-cumik-${RELEASE_VERSION}-linux-x64.AppImage`) when `jlink`/`jpackage` and `appimagetool` are available (`APPIMAGETOOL_BIN` / `REQUIRE_APPIMAGE=1` in CI).
+3. Run the Windows portable packager on a Windows host (needs Python, NSIS `makensis`, and `jlink`/`jpackage`):
+   ```powershell
+   pwsh -File scripts/release-windows.ps1
+   ```
+   Outputs a stripped Desktop JAR (`dist/desktop/fana-cumik-${RELEASE_VERSION}-windows.jar`) and a self-extracting portable executable at `dist/release/fana-cumik-windows-x64.exe`.
+4. `scripts/release.sh` also writes version-neutral assets and `SHA256SUMS.txt` under `dist/release/` (`fana-cumik-android-release.apk`, `fana-cumik-android-release.aab`, `fana-cumik-desktop.jar`, `fana-cumik-linux-x64.tar.xz`, `fana-cumik-linux-x64.AppImage`, `SHA256SUMS.txt`); `scripts/release-windows.ps1` adds `fana-cumik-windows-x64.exe` there. These are the exact names the download table publishes, and `.github/workflows/release.yml` merges both jobs into one `dist/release/` with a unified `SHA256SUMS.txt`.
 
 See [`docs/RELEASE_PLAN.md`](docs/RELEASE_PLAN.md) for the GitHub Release publishing checklist and CI secrets setup.
 
