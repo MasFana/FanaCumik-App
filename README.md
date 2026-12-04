@@ -90,14 +90,14 @@ fana-cumik-windows-x64.exe
 - **HD Long-Strip Webtoon Rendering**:
   - Unlimited chapter-to-chapter scrolling with inline **Chapter Transition Dividers** (glide straight through when `Auto-next` is on, or tap to advance).
   - Tall webtoon strips (such as 900×16000 px scans) are sliced into GPU-safe `<=2048px` **HD `ImageBitmap` tiles** from Coil's disk cache (`BitmapRegionDecoder` on Android, Skia `Surface` on Desktop) to prevent blurry texture downscaling.
-- **Paged RTL / LTR & Seamless Hero**:
+- **Paged RTL / LTR & Shared-Bounds Hero**:
   - `WEBTOON`, `PAGED_RTL`, and `PAGED_LTR` modes saved per manga, with `2x` zoom/pan, jump-to-page dialog, and a 220 ms `sharedBounds` title transition without duplicate image decodes.
   - Scroll-driven chrome auto-hide (`48dp` forward hide / `32dp` backward reveal), timed auto-scroll that stops immediately on any pointer or scroll interaction, and true immersive fullscreen on Android & Desktop.
 - **Tachiyomi-Style Compacted History & Checkpoints**:
   - SQLite (`reading_history`) persists exact page indices and fractional Webtoon scroll offsets (`2s` periodic + `750ms` settle + background/close flush).
   - History list compacts multiple chapters into one latest-read row per manga with side covers, source badges, and per-manga deletion, while Details keeps per-chapter progress and chapter-aware **`Resume Ch. X`** actions.
 - **Bounded Caching & Low Resource Footprint**:
-  - Single shared Ktor `HttpClient`, Coil `ImageLoader` (`48 MiB` RAM, configurable `32–8192 MB` disk cache with `128 / 256 / 512 / 1024 MB` presets, custom entry, and enable/disable toggle), metadata disk cache (`16 MiB` `metadata-v1`) + `32`-entry RAM LRU, and `7`-day offline/stale fallback on connection/5xx errors.
+  - Single shared Ktor `HttpClient`, Coil `ImageLoader` (`48 MiB` RAM, configurable `32 to 8192 MB` disk cache with `128 / 256 / 512 / 1024 MB` presets, custom entry, and enable/disable toggle), metadata disk cache (`16 MiB` `metadata-v1`) + `32`-entry RAM LRU, and `7`-day offline/stale fallback on connection/5xx errors.
   - Up to `2` concurrent image jobs (`1` speculative max) with automatic metered-network prefetch suppression on Android.
 - **Offline Local Chapter Downloads**: save a whole series or individual chapters to device storage (`Save offline` on any chapter, series-wide button with `completed/total` progress, cancel and retry), delete series or chapter downloads from Details, and read saved pages from disk first so downloaded chapters open without a network.
 - **Cache Manager Screen**: storage summary for saved chapters, auto-cached pages, covers, and API data; filterable per-series tree with page thumbnails and sizes; prune unused entries, delete one series' storage, clear auto-cache, clear saved chapters, or clear everything (history and settings survive).

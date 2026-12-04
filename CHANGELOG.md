@@ -16,8 +16,8 @@ Offline reading, on-device cache management, an encrypted-DNS resolver, and port
 
 ### Offline & Cache
 - **Offline chapter and series downloads**: save chapters to device storage and read them back with no network connection.
-- **Cache manager screen**: per-series → per-chapter → per-page cache breakdown with sizes, dangling-data prune, clear auto/local/all, and per-series sync.
-- **Bounded auto-cache**: FIFO eviction of auto-cached pages and covers before API metadata, against a configurable image cache budget (32 MB–8 GB, with 128 / 256 / 512 / 1024 MB presets).
+- **Cache manager screen**: sizes for each series, chapter and page, dangling-data prune, clear auto/local/all, and per-series sync.
+- **Bounded auto-cache**: FIFO eviction of auto-cached pages and covers before API metadata, against a configurable image cache budget (32 MB to 8 GB, with 128 / 256 / 512 / 1024 MB presets).
 
 ### Network
 - **DNS-over-HTTPS resolver**: Cloudflare, Google, AdGuard, or custom HTTPS endpoints via OkHttp `CustomDns` on JVM/Android, with in-memory TTL caching, single-flight lookups, and system-resolver fallback.
