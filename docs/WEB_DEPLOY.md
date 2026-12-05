@@ -26,7 +26,7 @@ Both are wired automatically:
 
 | | |
 |---|---|
-| Cloudflare account | `REDACTED-ACCOUNT-ID` (REDACTED-ACCOUNT-NAME) — the account that owns `fmo.qzz.io` (zone `REDACTED-ZONE-ID`) |
+| Cloudflare account | the account that owns `fmo.qzz.io`; its ID lives in the `CLOUDFLARE_ACCOUNT_ID` repo secret |
 | Pages project | `fana-cumik` (created) |
 | Production URL | <https://fana-cumik-c7t.pages.dev> (`fana-cumik.pages.dev` was already taken) |
 | Custom domain | `app.fmo.qzz.io` — attached to the project, `status: pending` until the CNAME exists (see step 3) |
@@ -35,7 +35,7 @@ Both are wired automatically:
 Deploy/redeploy from the repo root:
 
 ```bash
-CLOUDFLARE_ACCOUNT_ID=REDACTED-ACCOUNT-ID \
+CLOUDFLARE_ACCOUNT_ID=<account id> \
   npx wrangler pages deploy dist/web --project-name=fana-cumik --branch=main --commit-dirty=true
 ```
 
