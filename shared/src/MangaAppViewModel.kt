@@ -1704,6 +1704,7 @@ internal class MangaAppViewModel(
             curStates[ReaderImageKey(url, targetSize.width, targetSize.height)] is PageImageState.Ready
         }
         val strictNext = st.strictNewerIncompleteNext
+        val isWebtoonMode = st.mode == ReaderMode.WEBTOON
 
         viewModelScope.launch {
             var nextChapterId: String? = null
@@ -1719,6 +1720,7 @@ internal class MangaAppViewModel(
                 nextPage1Url = nextRes?.value?.pages?.firstOrNull()
             }
 
+            imageController.setHdTilesEnabled(isWebtoonMode)
             imageController.updatePlan(
                 chapterId = chapter.id,
                 pages = pages,
@@ -1894,7 +1896,9 @@ internal class MangaAppViewModel(
             }
         }
         val prefetchAllowed = _settings.value.prefetch && isUnmeteredNetwork.value
+        val isWebtoonMode = st.mode == ReaderMode.WEBTOON
         viewModelScope.launch {
+            imageController.setHdTilesEnabled(isWebtoonMode)
             imageController.updatePlan(
                 chapterId = "webtoon:${key.sourceId}:${key.mangaId}",
                 pages = flatPages,

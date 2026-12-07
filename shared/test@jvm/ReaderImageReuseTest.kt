@@ -30,6 +30,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.math.abs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ReaderImageReuseTest {
@@ -172,6 +175,12 @@ class ReaderImageReuseTest {
             ex.responseBody.use { it.write(tallPng) }
             ex.close()
         }
+        server.createContext("/fresh2.png") { ex ->
+            ex.responseHeaders.add("Content-Type", "image/png")
+            ex.sendResponseHeaders(200, tallPng.size.toLong())
+            ex.responseBody.use { it.write(tallPng) }
+            ex.close()
+        }
         server.start()
 
         val client = HttpClient(OkHttp)
@@ -190,6 +199,7 @@ class ReaderImageReuseTest {
             val port = server.address.port
             val expiredUrl = "http://127.0.0.1:$port/expired.png"
             val freshUrl = "http://127.0.0.1:$port/fresh.png"
+            val fresh2Url = "http://127.0.0.1:$port/fresh2.png"
             var pages = listOf(expiredUrl)
             val webtoonSize = computeBucketedImageSize(720, 1280, ReaderMode.WEBTOON)
             assertEquals(768, webtoonSize.width)
@@ -202,6 +212,7 @@ class ReaderImageReuseTest {
                 scope = scope,
                 allowInsecureHttp = true,
             )
+            controller.setHdTilesEnabled(true)
 
             controller.updatePlan(
                 chapterId = "ch1",
@@ -259,6 +270,39 @@ class ReaderImageReuseTest {
             )
             assertEquals(1, refreshCount.get())
 
+            // Live decoded tiles are tracked separately from the encoded disk cache
+            var live = controller.liveTiles.value
+            assertEquals(1, live.pages)
+            assertEquals(ready.hdTiles.size, live.tiles)
+            assertEquals(
+                ready.hdTiles.sumOf { it.width.toLong() * it.height.toLong() * 4L },
+                live.estimatedBytes,
+            )
+
+            // A page that leaves the plan keeps its tiles in the LRU instead of dropping them
+            controller.updatePlan(
+                chapterId = "ch1",
+                pages = listOf(freshUrl, fresh2Url),
+                visibleIndices = listOf(1),
+                viewportCenterIndex = 1f,
+                targetSize = webtoonSize,
+                prefetchEnabled = false,
+                nextChapterId = null,
+                nextChapterFirstPageUrl = null,
+            )
+            val secondKey = ReaderImageKey(fresh2Url, webtoonSize.width, webtoonSize.height)
+            awaitCondition("second page decodes while the first page's tiles stay cached") {
+                val state = controller.pageStates.value[secondKey]
+                state is PageImageState.Ready && state.hdTiles.isNotEmpty()
+            }
+            live = controller.liveTiles.value
+            assertEquals(2, live.pages)
+            assertEquals(2 * ready.hdTiles.size, live.tiles)
+
+            // Leaving the reader drops every decoded tile
+            controller.cancelAllAndClearState()
+            assertEquals(ReaderLiveTileStats.EMPTY, controller.liveTiles.value)
+
             // Non-HTTPS rejected in production mode
             val prodController = ReaderImageController(
                 imageLoader = imageLoader,
@@ -289,6 +333,364 @@ class ReaderImageReuseTest {
             diskCache.shutdown()
             client.close()
             tempDir.toFile().deleteRecursively()
+        }
+    }
+
+    private suspend fun withReaderImageEnv(
+        tempPrefix: String,
+        configureServer: (HttpServer) -> Unit,
+        block: suspend (port: Int, controller: ReaderImageController) -> Unit,
+    ) {
+        val tempDir = Files.createTempDirectory(tempPrefix)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        configureServer(server)
+        server.start()
+
+        val client = HttpClient(OkHttp)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val diskCache = DiskCache.Builder()
+            .directory(tempDir.toString().toPath())
+            .maxSizeBytes(16L * 1024L * 1024L)
+            .build()
+        val imageLoader = ImageLoader.Builder(PlatformContext.INSTANCE)
+            .memoryCache { MemoryCache.Builder().maxSizeBytes(16L * 1024L * 1024L).build() }
+            .diskCache { diskCache }
+            .components { add(KtorNetworkFetcherFactory(httpClient = { client })) }
+            .build()
+        val controller = ReaderImageController(
+            imageLoader = imageLoader,
+            platformContext = PlatformContext.INSTANCE,
+            scope = scope,
+            allowInsecureHttp = true,
+            httpClient = client,
+        )
+        try {
+            block(server.address.port, controller)
+        } finally {
+            server.stop(0)
+            scope.cancel()
+            imageLoader.shutdown()
+            diskCache.shutdown()
+            client.close()
+            tempDir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `per-key registry attaches pre-plan collectors`() = runBlocking<Unit> {
+        val pngBytes = makePngBytes(720, 1200)
+        withReaderImageEnv(
+            tempPrefix = "fana-img-registry",
+            configureServer = { server ->
+                server.createContext("/page.png") { ex ->
+                    ex.responseHeaders.add("Content-Type", "image/png")
+                    ex.sendResponseHeaders(200, pngBytes.size.toLong())
+                    ex.responseBody.use { it.write(pngBytes) }
+                    ex.close()
+                }
+            },
+        ) { port, controller ->
+            val url = "http://127.0.0.1:$port/page.png"
+            val targetSize = computeBucketedImageSize(720, 1280, ReaderMode.PAGED_LTR)
+            val key = ReaderImageKey(url, targetSize.width, targetSize.height)
+
+            assertNull(controller.registeredStateForOrNull(key))
+            val v0 = controller.perKeyRegistryVersion.value
+
+            controller.updatePlan(
+                chapterId = "ch1",
+                pages = listOf(url),
+                visibleIndices = listOf(0),
+                viewportCenterIndex = 0f,
+                targetSize = targetSize,
+                prefetchEnabled = false,
+                nextChapterId = null,
+                nextChapterFirstPageUrl = null,
+            )
+
+            awaitCondition("per-key flow registered and Ready") {
+                controller.registeredStateForOrNull(key)?.value is PageImageState.Ready
+            }
+            assertTrue(controller.perKeyRegistryVersion.value > v0)
+            val flow = controller.registeredStateForOrNull(key)
+            assertNotNull(flow)
+            assertIs<PageImageState.Ready>(flow.value)
+        }
+    }
+
+    @Test
+    fun `wide webtoon strip preserves aspect ratio without vertical stretch`() = runBlocking<Unit> {
+        val widePng = makePngBytes(2400, 3600)
+        withReaderImageEnv(
+            tempPrefix = "fana-img-wide",
+            configureServer = { server ->
+                server.createContext("/wide.png") { ex ->
+                    ex.responseHeaders.add("Content-Type", "image/png")
+                    ex.sendResponseHeaders(200, widePng.size.toLong())
+                    ex.responseBody.use { it.write(widePng) }
+                    ex.close()
+                }
+            },
+        ) { port, controller ->
+            val url = "http://127.0.0.1:$port/wide.png"
+            val webtoonSize = computeBucketedImageSize(800, 1200, ReaderMode.WEBTOON)
+            assertEquals(896, webtoonSize.width)
+            val key = ReaderImageKey(url, webtoonSize.width, webtoonSize.height)
+
+            controller.setHdTilesEnabled(true)
+            controller.updatePlan(
+                chapterId = "ch1",
+                pages = listOf(url),
+                visibleIndices = listOf(0),
+                viewportCenterIndex = 0f,
+                targetSize = webtoonSize,
+                prefetchEnabled = false,
+                nextChapterId = null,
+                nextChapterFirstPageUrl = null,
+            )
+
+            awaitCondition("wide strip gets HD tiles") {
+                (controller.pageStates.value[key] as? PageImageState.Ready)?.hdTiles?.isNotEmpty() == true
+            }
+            val ready = assertIs<PageImageState.Ready>(controller.pageStates.value[key])
+            assertTrue(ready.hdTiles.isNotEmpty())
+            assertTrue(ready.hdTiles.all { it.width == 1792 })
+            val totalHeight = ready.hdTiles.sumOf { it.height }
+            assertTrue(abs(totalHeight - 2688) <= 2, "expected ~2688, got $totalHeight")
+        }
+    }
+
+    @Test
+    fun `3-panel center-first HD window with prefetch`() = runBlocking<Unit> {
+        val tallPng = makePngBytes(720, 5000)
+        withReaderImageEnv(
+            tempPrefix = "fana-img-hd-win-prefetch",
+            configureServer = { server ->
+                for (i in 0 until 5) {
+                    server.createContext("/p$i.png") { ex ->
+                        ex.responseHeaders.add("Content-Type", "image/png")
+                        ex.sendResponseHeaders(200, tallPng.size.toLong())
+                        ex.responseBody.use { it.write(tallPng) }
+                        ex.close()
+                    }
+                }
+            },
+        ) { port, controller ->
+            val urls = (0 until 5).map { "http://127.0.0.1:$port/p$it.png" }
+            val webtoonSize = computeBucketedImageSize(720, 1280, ReaderMode.WEBTOON)
+            val keys = urls.map { ReaderImageKey(it, webtoonSize.width, webtoonSize.height) }
+
+            controller.setHdTilesEnabled(true)
+            controller.updatePlan(
+                chapterId = "ch1",
+                pages = urls,
+                visibleIndices = listOf(2),
+                viewportCenterIndex = 2f,
+                targetSize = webtoonSize,
+                prefetchEnabled = true,
+                nextChapterId = null,
+                nextChapterFirstPageUrl = null,
+            )
+
+            awaitCondition("center-first 3-panel HD window populated") {
+                listOf(2, 3, 1).all { idx ->
+                    (controller.pageStates.value[keys[idx]] as? PageImageState.Ready)?.hdTiles?.isNotEmpty() == true
+                }
+            }
+            delay(100)
+            for (idx in listOf(0, 4)) {
+                val state = controller.pageStates.value[keys[idx]]
+                assertTrue(state == null || (state as? PageImageState.Ready)?.hdTiles?.isEmpty() != false)
+            }
+        }
+    }
+
+    @Test
+    fun `3-panel center-first HD window caps all-visible list`() = runBlocking<Unit> {
+        val tallPng = makePngBytes(720, 5000)
+        withReaderImageEnv(
+            tempPrefix = "fana-img-hd-win-visible",
+            configureServer = { server ->
+                for (i in 0 until 5) {
+                    server.createContext("/p$i.png") { ex ->
+                        ex.responseHeaders.add("Content-Type", "image/png")
+                        ex.sendResponseHeaders(200, tallPng.size.toLong())
+                        ex.responseBody.use { it.write(tallPng) }
+                        ex.close()
+                    }
+                }
+            },
+        ) { port, controller ->
+            val urls = (0 until 5).map { "http://127.0.0.1:$port/p$it.png" }
+            val webtoonSize = computeBucketedImageSize(720, 1280, ReaderMode.WEBTOON)
+            val keys = urls.map { ReaderImageKey(it, webtoonSize.width, webtoonSize.height) }
+
+            controller.setHdTilesEnabled(true)
+            controller.updatePlan(
+                chapterId = "ch1",
+                pages = urls,
+                visibleIndices = listOf(0, 1, 2, 3, 4),
+                viewportCenterIndex = 2f,
+                targetSize = webtoonSize,
+                prefetchEnabled = false,
+                nextChapterId = null,
+                nextChapterFirstPageUrl = null,
+            )
+
+            awaitCondition("all 5 visible pages Ready and [1, 2, 3] have HD tiles") {
+                keys.all { controller.pageStates.value[it] is PageImageState.Ready } &&
+                    listOf(1, 2, 3).all { idx ->
+                        (controller.pageStates.value[keys[idx]] as? PageImageState.Ready)?.hdTiles?.isNotEmpty() == true
+                    }
+            }
+            delay(100)
+            for (idx in listOf(1, 2, 3)) {
+                val ready = assertIs<PageImageState.Ready>(controller.pageStates.value[keys[idx]])
+                assertTrue(ready.hdTiles.isNotEmpty())
+            }
+            for (idx in listOf(0, 4)) {
+                val ready = assertIs<PageImageState.Ready>(controller.pageStates.value[keys[idx]])
+                assertTrue(ready.hdTiles.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun `HD decode failure does not blacklist base image`() = runBlocking<Unit> {
+        val tallPng = makePngBytes(720, 5000)
+        val smallPng = makePngBytes(720, 1200)
+        val p0Hits = AtomicInteger(0)
+        withReaderImageEnv(
+            tempPrefix = "fana-img-hd-fail",
+            configureServer = { server ->
+                server.createContext("/p0.png") { ex ->
+                    val hit = p0Hits.incrementAndGet()
+                    if (hit == 2) {
+                        ex.sendResponseHeaders(500, -1)
+                        ex.close()
+                    } else {
+                        ex.responseHeaders.add("Content-Type", "image/png")
+                        ex.responseHeaders.add("Cache-Control", "no-store")
+                        ex.sendResponseHeaders(200, tallPng.size.toLong())
+                        ex.responseBody.use { it.write(tallPng) }
+                        ex.close()
+                    }
+                }
+                server.createContext("/p1.png") { ex ->
+                    ex.responseHeaders.add("Content-Type", "image/png")
+                    ex.sendResponseHeaders(200, smallPng.size.toLong())
+                    ex.responseBody.use { it.write(smallPng) }
+                    ex.close()
+                }
+            },
+        ) { port, controller ->
+            val p0Url = "http://127.0.0.1:$port/p0.png"
+            val p1Url = "http://127.0.0.1:$port/p1.png"
+            val pages = listOf(p0Url, p1Url)
+            val webtoonSize = computeBucketedImageSize(720, 1280, ReaderMode.WEBTOON)
+            val key0 = ReaderImageKey(p0Url, webtoonSize.width, webtoonSize.height)
+            val key1 = ReaderImageKey(p1Url, webtoonSize.width, webtoonSize.height)
+
+            controller.setHdTilesEnabled(true)
+            controller.updatePlan(
+                chapterId = "ch1",
+                pages = pages,
+                visibleIndices = listOf(0),
+                viewportCenterIndex = 0f,
+                targetSize = webtoonSize,
+                prefetchEnabled = false,
+                nextChapterId = null,
+                nextChapterFirstPageUrl = null,
+                cacheEnabled = false,
+            )
+
+            awaitCondition("p0 base Ready and 2nd request (HD) failed") {
+                p0Hits.get() >= 2 && controller.pageStates.value[key0] is PageImageState.Ready
+            }
+            delay(100)
+            val readyAfterHdFail = assertIs<PageImageState.Ready>(controller.pageStates.value[key0])
+            assertNotNull(readyAfterHdFail.image)
+            assertTrue(readyAfterHdFail.hdTiles.isEmpty())
+
+            // Scroll away
+            controller.updatePlan(
+                chapterId = "ch1",
+                pages = pages,
+                visibleIndices = listOf(1),
+                viewportCenterIndex = 1f,
+                targetSize = webtoonSize,
+                prefetchEnabled = false,
+                nextChapterId = null,
+                nextChapterFirstPageUrl = null,
+                cacheEnabled = false,
+            )
+            awaitCondition("p1 ready") {
+                controller.pageStates.value[key1] is PageImageState.Ready
+            }
+
+            // Scroll back with server serving 200 again
+            controller.updatePlan(
+                chapterId = "ch1",
+                pages = pages,
+                visibleIndices = listOf(0),
+                viewportCenterIndex = 0f,
+                targetSize = webtoonSize,
+                prefetchEnabled = false,
+                nextChapterId = null,
+                nextChapterFirstPageUrl = null,
+                cacheEnabled = false,
+            )
+            awaitCondition("p0 reloads base Ready without failedKeys poisoning") {
+                controller.pageStates.value[key0] is PageImageState.Ready
+            }
+            val reloaded = assertIs<PageImageState.Ready>(controller.pageStates.value[key0])
+            assertNotNull(reloaded.image)
+        }
+    }
+
+    @Test
+    fun `setHdTilesEnabled true upgrades already-Ready pages`() = runBlocking<Unit> {
+        val tallPng = makePngBytes(720, 5000)
+        withReaderImageEnv(
+            tempPrefix = "fana-img-hd-upgrade",
+            configureServer = { server ->
+                server.createContext("/tall.png") { ex ->
+                    ex.responseHeaders.add("Content-Type", "image/png")
+                    ex.sendResponseHeaders(200, tallPng.size.toLong())
+                    ex.responseBody.use { it.write(tallPng) }
+                    ex.close()
+                }
+            },
+        ) { port, controller ->
+            val url = "http://127.0.0.1:$port/tall.png"
+            val webtoonSize = computeBucketedImageSize(720, 1280, ReaderMode.WEBTOON)
+            val key = ReaderImageKey(url, webtoonSize.width, webtoonSize.height)
+
+            controller.setHdTilesEnabled(false)
+            controller.updatePlan(
+                chapterId = "ch1",
+                pages = listOf(url),
+                visibleIndices = listOf(0),
+                viewportCenterIndex = 0f,
+                targetSize = webtoonSize,
+                prefetchEnabled = false,
+                nextChapterId = null,
+                nextChapterFirstPageUrl = null,
+            )
+
+            awaitCondition("tall page becomes Ready without HD tiles") {
+                controller.pageStates.value[key] is PageImageState.Ready
+            }
+            delay(50)
+            val initialReady = assertIs<PageImageState.Ready>(controller.pageStates.value[key])
+            assertTrue(initialReady.hdTiles.isEmpty())
+
+            controller.setHdTilesEnabled(true)
+            awaitCondition("already-Ready page upgrades to HD tiles") {
+                (controller.pageStates.value[key] as? PageImageState.Ready)?.hdTiles?.isNotEmpty() == true
+            }
+            val upgraded = assertIs<PageImageState.Ready>(controller.pageStates.value[key])
+            assertTrue(upgraded.hdTiles.isNotEmpty())
         }
     }
 }

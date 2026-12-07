@@ -7,6 +7,7 @@ import coil3.decode.DataSource
 import coil3.Image
 import coil3.ImageLoader
 import coil3.PlatformContext
+import coil3.memory.MemoryCache
 import coil3.network.HttpException
 import coil3.request.CachePolicy
 import coil3.request.ErrorResult
@@ -63,6 +64,18 @@ internal sealed interface PageImageState {
     ) : PageImageState
 }
 
+/** Decoded HD tiles currently held in RAM by the controller. Distinct from the encoded disk cache. */
+internal data class ReaderLiveTileStats(
+    val pages: Int,
+    val tiles: Int,
+    /** Estimate at 4 bytes per pixel (ARGB8888). */
+    val estimatedBytes: Long,
+) {
+    companion object {
+        val EMPTY = ReaderLiveTileStats(pages = 0, tiles = 0, estimatedBytes = 0L)
+    }
+}
+
 internal expect suspend fun decodeHdWebtoonTiles(
     source: String,
     maxWidthPx: Int,
@@ -70,6 +83,9 @@ internal expect suspend fun decodeHdWebtoonTiles(
     maxSingleHeightPx: Int,
     httpClient: HttpClient? = null,
 ): List<ImageBitmap>
+
+/** RAM budget for the controller's decoded-HD-tile LRU, in bytes. */
+internal expect fun decodedTileCacheBudgetBytes(): Long
 
 internal data class ImageTargetSize(
     val width: Int,
@@ -108,6 +124,7 @@ internal class ReaderImageController(
     companion object {
         const val MAX_ACTIVE_JOBS = 2
         const val MAX_SPECULATIVE_JOBS = 1
+        const val MAX_HD_JOBS = 2
         private const val MAX_ASPECT_RATIO_ENTRIES = 256
     }
 
@@ -127,7 +144,9 @@ internal class ReaderImageController(
     private val activeJobs = LinkedHashMap<ReaderImageKey, RunningJob>()
     private val hdJobs = LinkedHashMap<ReaderImageKey, Job>()
     private val states = LinkedHashMap<ReaderImageKey, PageImageState>()
+    private val tileCache = DecodedTileCache(decodedTileCacheBudgetBytes())
     private val failedKeys = HashSet<ReaderImageKey>()
+    private val failedHdKeys = HashSet<ReaderImageKey>()
     private val needsHdUpgrade = HashSet<ReaderImageKey>()
     private val hdDiskKeys = HashMap<ReaderImageKey, String>()
     private val retryManifestRefreshedSlots = HashSet<ReaderPageSlot>()
@@ -139,6 +158,9 @@ internal class ReaderImageController(
     private var generation: Long = 0L
     private var lastPlanPages: List<String>? = null
     private var lastVisibleIndices: List<Int> = emptyList()
+    private var lastViewportCenterIndex: Float = Float.NaN
+    private var lastHdTilesEnabled: Boolean = false
+    private var hdWindowKeys: LinkedHashSet<ReaderImageKey> = LinkedHashSet()
     private var lastTargetSize: ImageTargetSize? = null
     private var lastPrefetchEnabled: Boolean = false
     private var lastNextChapterId: String? = null
@@ -148,9 +170,65 @@ internal class ReaderImageController(
     private var aspectRatios: Map<String, Float> = emptyMap()
 
     private val _pageStates = MutableStateFlow<Map<ReaderImageKey, PageImageState>>(emptyMap())
+    private val _liveTiles = MutableStateFlow(ReaderLiveTileStats.EMPTY)
     private var cacheEnabled: Boolean = true
+
+    @Volatile
+    private var hdTilesEnabled = false
+
+    @Volatile
+    private var perKeyStates: Map<ReaderImageKey, MutableStateFlow<PageImageState>> = emptyMap()
+    private val idlePageState = MutableStateFlow<PageImageState>(PageImageState.Idle)
+    private val _perKeyRegistryVersion = MutableStateFlow(0)
+    val perKeyRegistryVersion: StateFlow<Int> = _perKeyRegistryVersion.asStateFlow()
     val pageStates: StateFlow<Map<ReaderImageKey, PageImageState>> = _pageStates.asStateFlow()
 
+    /** Full-resolution tiles alive in RAM now; counts displayed pages plus the LRU of cached ones. */
+    val liveTiles: StateFlow<ReaderLiveTileStats> = _liveTiles.asStateFlow()
+
+    /** Gates HD tile decoding; off until the reader opts in. */
+    suspend fun setHdTilesEnabled(enabled: Boolean) {
+        val jobsToCancel: List<Job>
+        mutex.withLock {
+            if (hdTilesEnabled == enabled) return
+            hdTilesEnabled = enabled
+            if (!enabled) {
+                jobsToCancel = hdJobs.values.toList()
+                hdJobs.clear()
+                needsHdUpgrade.clear()
+                hdDiskKeys.clear()
+            } else {
+                for (key in desiredKeys) {
+                    if (key in failedHdKeys) continue
+                    val ready = states[key] as? PageImageState.Ready ?: continue
+                    if (ready.hdTiles.isEmpty() && isHdSizeEligible(key, ready.widthPx, ready.heightPx)) {
+                        needsHdUpgrade.add(key)
+                    }
+                }
+                jobsToCancel = emptyList()
+            }
+        }
+        if (!enabled) {
+            for (job in jobsToCancel) {
+                job.cancelAndJoin()
+            }
+            return
+        }
+        scheduleNextLockedCycle()
+    }
+
+    private fun isHdSizeEligible(key: ReaderImageKey, widthPx: Int, heightPx: Int): Boolean =
+        key.targetHeight >= 2048 &&
+            widthPx > 0 &&
+            (heightPx >= (key.targetHeight - 2) || widthPx >= (key.targetWidth - 2))
+
+    /** Current registered state flow for [key], or null if not yet registered. */
+    fun registeredStateForOrNull(key: ReaderImageKey): StateFlow<PageImageState>? =
+        perKeyStates[key]
+
+    /** Per-page state flow; unregistered keys share one stable Idle flow. */
+    fun stateFor(key: ReaderImageKey): StateFlow<PageImageState> =
+        perKeyStates[key] ?: idlePageState
     fun cachedAspectRatio(url: String): Float? = aspectRatios[url]
 
     suspend fun updatePlan(
@@ -168,24 +246,43 @@ internal class ReaderImageController(
             if (currentChapterId == chapterId &&
                 lastPlanPages === pages &&
                 lastVisibleIndices == visibleIndices &&
+                lastViewportCenterIndex == viewportCenterIndex &&
                 lastTargetSize == targetSize &&
                 lastPrefetchEnabled == prefetchEnabled &&
                 lastNextChapterId == nextChapterId &&
                 lastNextChapterFirstPageUrl == nextChapterFirstPageUrl &&
-                this.cacheEnabled == cacheEnabled
+                this.cacheEnabled == cacheEnabled &&
+                lastHdTilesEnabled == hdTilesEnabled &&
+                lastPlan.none { shouldScheduleLocked(it.key, it.isSpeculative) }
             ) {
                 return
             }
         }
+
         val tasks = ArrayList<PlannedTask>()
         val seenKeys = HashSet<ReaderImageKey>()
         val slotAssignments = HashMap<ReaderImageKey, ReaderPageSlot>()
+        val nextHdWindowKeys = LinkedHashSet<ReaderImageKey>(3)
 
         if (pages.isNotEmpty() && visibleIndices.isNotEmpty()) {
             val sortedVisible = visibleIndices
                 .filter { it in pages.indices }
                 .distinct()
-                .sortedBy { kotlin.math.abs(it - viewportCenterIndex) }
+                .sortedWith(compareBy<Int> { kotlin.math.abs(it - viewportCenterIndex) }.thenByDescending { it })
+
+            val visibleSet = sortedVisible.toHashSet()
+            val centerIdx = sortedVisible.firstOrNull()
+            if (centerIdx != null) {
+                nextHdWindowKeys.add(ReaderImageKey(pages[centerIdx], targetSize.width, targetSize.height))
+                val nextIdx = centerIdx + 1
+                if (nextIdx in pages.indices && (nextIdx in visibleSet || prefetchEnabled)) {
+                    nextHdWindowKeys.add(ReaderImageKey(pages[nextIdx], targetSize.width, targetSize.height))
+                }
+                val prevIdx = centerIdx - 1
+                if (prevIdx in pages.indices && (prevIdx in visibleSet || prefetchEnabled)) {
+                    nextHdWindowKeys.add(ReaderImageKey(pages[prevIdx], targetSize.width, targetSize.height))
+                }
+            }
 
             var prio = 0
             for (idx in sortedVisible) {
@@ -196,7 +293,7 @@ internal class ReaderImageController(
                 }
             }
 
-            if (prefetchEnabled) {
+            if (prefetchEnabled && sortedVisible.isNotEmpty()) {
                 val maxVisible = sortedVisible.max()
                 val minVisible = sortedVisible.min()
                 val speculativeIndices = buildList {
@@ -230,23 +327,30 @@ internal class ReaderImageController(
             if (currentChapterId == chapterId &&
                 desiredKeys == seenKeys &&
                 lastPlan == tasks &&
-                tasks.none { !it.isSpeculative && shouldScheduleLocked(it.key, isSpeculative = false) }
+                hdWindowKeys == nextHdWindowKeys &&
+                tasks.none { shouldScheduleLocked(it.key, it.isSpeculative) }
             ) {
+                lastViewportCenterIndex = viewportCenterIndex
+                lastHdTilesEnabled = hdTilesEnabled
                 return
             }
             if (currentChapterId != chapterId) {
                 currentChapterId = chapterId
                 retryManifestRefreshedSlots.clear()
                 failedKeys.removeAll { it !in seenKeys }
+                failedHdKeys.removeAll { it !in seenKeys }
             }
             this.cacheEnabled = cacheEnabled
             lastPlanPages = pages
             lastVisibleIndices = if (visibleIndices.isEmpty()) emptyList() else ArrayList(visibleIndices)
+            lastViewportCenterIndex = viewportCenterIndex
             lastTargetSize = targetSize
             lastPrefetchEnabled = prefetchEnabled
             lastNextChapterId = nextChapterId
             lastNextChapterFirstPageUrl = nextChapterFirstPageUrl
+            lastHdTilesEnabled = hdTilesEnabled
             desiredKeys = seenKeys
+            hdWindowKeys = nextHdWindowKeys
             lastPlan = tasks
             slotByKey.putAll(slotAssignments)
             slotByKey.keys.retainAll(desiredKeys + activeJobs.keys + hdJobs.keys)
@@ -259,17 +363,20 @@ internal class ReaderImageController(
                 }
             }
 
-            // Remove completed/errored entries outside desired slots (keep only in Coil cache)
-            val stateIter = states.keys.iterator()
+            // Remove entries outside desired slots; decoded tiles go to the LRU, not the bin
+            val stateIter = states.entries.iterator()
             while (stateIter.hasNext()) {
-                val k = stateIter.next()
+                val (k, v) = stateIter.next()
                 if (k !in desiredKeys) {
+                    if (v is PageImageState.Ready && v.hdTiles.isNotEmpty()) tileCache.put(k, v)
                     stateIter.remove()
                     failedKeys.remove(k)
+                    failedHdKeys.remove(k)
                     needsHdUpgrade.remove(k)
                     hdDiskKeys.remove(k)
                 }
             }
+            failedHdKeys.retainAll(desiredKeys)
 
             // Cancel jobs outside desired window
             val activeIter = activeJobs.entries.iterator()
@@ -287,14 +394,16 @@ internal class ReaderImageController(
             val hdIter = hdJobs.entries.iterator()
             while (hdIter.hasNext()) {
                 val (k, job) = hdIter.next()
-                if (k !in desiredKeys) {
+                if (k !in desiredKeys || k !in hdWindowKeys) {
                     hdIter.remove()
                     jobsToCancel.add(job)
                 }
             }
 
             // If foreground needs a slot and a speculative job is occupying capacity, cancel speculative
-            val pendingFgCount = tasks.count { !it.isSpeculative && shouldScheduleLocked(it.key, isSpeculative = false) }
+            val pendingFgCount = tasks.count {
+                !it.isSpeculative && states[it.key] !is PageImageState.Ready && shouldScheduleLocked(it.key, isSpeculative = false)
+            }
             if (pendingFgCount > 0) {
                 val runningCount = activeJobs.size
                 if (runningCount + pendingFgCount > MAX_ACTIVE_JOBS) {
@@ -326,6 +435,7 @@ internal class ReaderImageController(
             lastPlanPages = null
             lastPlan = lastPlan.filter { !it.isSpeculative }
             desiredKeys = lastPlan.map { it.key }.toSet()
+            hdWindowKeys.retainAll(desiredKeys)
             slotByKey.keys.retainAll(desiredKeys + activeJobs.keys + hdJobs.keys)
             val iter = activeJobs.entries.iterator()
             while (iter.hasNext()) {
@@ -338,16 +448,27 @@ internal class ReaderImageController(
                     jobsToCancel.add(running.job)
                 }
             }
-            val stateIter = states.keys.iterator()
+            val hdIter = hdJobs.entries.iterator()
+            while (hdIter.hasNext()) {
+                val (k, job) = hdIter.next()
+                if (k !in desiredKeys || k !in hdWindowKeys) {
+                    hdIter.remove()
+                    jobsToCancel.add(job)
+                }
+            }
+            val stateIter = states.entries.iterator()
             while (stateIter.hasNext()) {
-                val k = stateIter.next()
+                val (k, v) = stateIter.next()
                 if (k !in desiredKeys) {
+                    if (v is PageImageState.Ready && v.hdTiles.isNotEmpty()) tileCache.put(k, v)
                     stateIter.remove()
                     failedKeys.remove(k)
+                    failedHdKeys.remove(k)
                     needsHdUpgrade.remove(k)
                     hdDiskKeys.remove(k)
                 }
             }
+            failedHdKeys.retainAll(desiredKeys)
             publishStatesLocked()
         }
         for (job in jobsToCancel) {
@@ -385,6 +506,8 @@ internal class ReaderImageController(
             hdJobs.remove(resolvedKey)?.let(jobsToCancel::add)
             failedKeys.remove(currentKey)
             failedKeys.remove(resolvedKey)
+            failedHdKeys.remove(currentKey)
+            failedHdKeys.remove(resolvedKey)
             needsHdUpgrade.remove(currentKey)
             needsHdUpgrade.remove(resolvedKey)
             hdDiskKeys.remove(currentKey)
@@ -393,6 +516,14 @@ internal class ReaderImageController(
             states.remove(resolvedKey)
             if (resolvedKey != currentKey) {
                 desiredKeys = (desiredKeys - currentKey) + resolvedKey
+                if (currentKey in hdWindowKeys) {
+                    val updated = LinkedHashSet<ReaderImageKey>(hdWindowKeys.size)
+                    for (k in hdWindowKeys) {
+                        updated.add(if (k == currentKey) resolvedKey else k)
+                    }
+                    hdWindowKeys = updated
+                }
+                lastPlan = lastPlan.filter { it.key != currentKey }
             } else {
                 desiredKeys = desiredKeys + resolvedKey
             }
@@ -440,13 +571,17 @@ internal class ReaderImageController(
             lastPlanPages = null
             lastPlan = emptyList()
             desiredKeys = emptySet()
+            lastViewportCenterIndex = Float.NaN
+            hdWindowKeys.clear()
             jobsToCancel = activeJobs.values.map { it.job } + hdJobs.values
             activeJobs.clear()
             hdJobs.clear()
+            failedHdKeys.clear()
             needsHdUpgrade.clear()
             hdDiskKeys.clear()
             retryManifestRefreshedSlots.clear()
             slotByKey.clear()
+            tileCache.clear()
             states.clear()
             publishStatesLocked()
         }
@@ -461,7 +596,9 @@ internal class ReaderImageController(
         if (current == null || current is PageImageState.Idle) {
             return key !in activeJobs
         }
-        if (!isSpeculative && current is PageImageState.Ready && key in needsHdUpgrade && key !in hdJobs) {
+        if (hdTilesEnabled && key in hdWindowKeys && current is PageImageState.Ready &&
+            key in needsHdUpgrade && key !in hdJobs && key !in failedHdKeys
+        ) {
             return true
         }
         return false
@@ -473,13 +610,38 @@ internal class ReaderImageController(
             val ordered = lastPlan.sortedWith(
                 compareBy<PlannedTask> { it.isSpeculative }.thenBy { it.priority },
             )
+            val centerKey = hdWindowKeys.firstOrNull()
+            fun centerNeedsHdSlot(): Boolean {
+                if (!hdTilesEnabled || centerKey == null) return false
+                if (centerKey !in desiredKeys || centerKey in hdJobs || centerKey in failedKeys || centerKey in failedHdKeys) {
+                    return false
+                }
+                val st = states[centerKey]
+                return st !is PageImageState.Ready || centerKey in needsHdUpgrade
+            }
+            fun canLaunchHdJob(key: ReaderImageKey): Boolean {
+                val limit = if (key == centerKey) {
+                    MAX_HD_JOBS
+                } else {
+                    MAX_HD_JOBS - (if (centerNeedsHdSlot()) 1 else 0)
+                }
+                return hdJobs.size < limit
+            }
             for (task in ordered) {
                 if (task.key !in desiredKeys) continue
+                if (states[task.key] == null) {
+                    val cached = tileCache.get(task.key)
+                    if (cached != null) {
+                        tileCache.remove(task.key)
+                        states[task.key] = cached
+                        continue
+                    }
+                }
                 if (!shouldScheduleLocked(task.key, task.isSpeculative)) continue
-                val isUpgrade = !task.isSpeculative && states[task.key] is PageImageState.Ready
+                val isUpgrade = states[task.key] is PageImageState.Ready
                 if (isUpgrade) {
+                    if (!canLaunchHdJob(task.key)) continue
                     val ready = states[task.key] as? PageImageState.Ready ?: continue
-                    needsHdUpgrade.remove(task.key)
                     val useCache = cacheEnabled
                     val diskKey = hdDiskKeys.remove(task.key)
                     launchHdTileJobLocked(
@@ -501,11 +663,36 @@ internal class ReaderImageController(
                     failedKeys.add(task.key)
                     continue
                 }
+                if (!task.isSpeculative || task.key in hdWindowKeys) {
+                    val cachedImage = imageLoader.memoryCache
+                        ?.get(MemoryCache.Key(task.key.memoryCacheKey()))
+                        ?.image
+                    if (cachedImage != null && cachedImage.width > 0 && cachedImage.height > 0) {
+                        states[task.key] = PageImageState.Ready(
+                            image = cachedImage,
+                            widthPx = cachedImage.width,
+                            heightPx = cachedImage.height,
+                            hdTiles = emptyList(),
+                        )
+                        if (hdTilesEnabled && isHdSizeEligible(task.key, cachedImage.width, cachedImage.height)) {
+                            needsHdUpgrade.add(task.key)
+                            if (task.key in hdWindowKeys && task.key !in failedHdKeys && canLaunchHdJob(task.key)) {
+                                launchHdTileJobLocked(
+                                    key = task.key,
+                                    startGen = gen,
+                                    cacheEnabled = cacheEnabled,
+                                    diskCacheKey = hdDiskKeys.remove(task.key),
+                                    currentWidthPx = cachedImage.width,
+                                )
+                            }
+                        }
+                        continue
+                    }
+                }
                 states[task.key] = PageImageState.Loading
                 val useCache = cacheEnabled
-                val initialSpeculative = task.isSpeculative
                 val job = scope.launch {
-                    runImageRequest(task.key, gen, useCache, initialSpeculative)
+                    runImageRequest(task.key, gen, useCache)
                 }
                 activeJobs[task.key] = RunningJob(
                     key = task.key,
@@ -548,55 +735,88 @@ internal class ReaderImageController(
         currentWidthPx: Int,
     ) {
         var tiles: List<ImageBitmap> = emptyList()
+        var cancelled = false
+        var errored = false
         val localPath = if (slot != null) localPagePathResolver?.invoke(slot.chapterId, slot.index) else null
         val resolvedUrl = ImageUrls.resolve(key.url)
         try {
-            val sourceForHd = localPath ?: run {
-                val resolvedDiskKey = diskCacheKey ?: if (cacheEnabled) resolvedUrl else null
-                if (resolvedDiskKey != null) {
-                    imageLoader.diskCache?.openSnapshot(resolvedDiskKey)?.use { snap -> snap.data.toString() }
+            tiles = kotlinx.coroutines.withContext(ioDispatcher) {
+                if (localPath != null) {
+                    decodeHdWebtoonTiles(
+                        source = localPath,
+                        maxWidthPx = key.targetWidth,
+                        currentRenderedWidthPx = currentWidthPx,
+                        maxSingleHeightPx = key.targetHeight,
+                        httpClient = httpClient,
+                    )
                 } else {
-                    null
+                    val resolvedDiskKey = diskCacheKey ?: if (cacheEnabled) resolvedUrl else null
+                    val snap = if (resolvedDiskKey != null) {
+                        imageLoader.diskCache?.openSnapshot(resolvedDiskKey)
+                    } else {
+                        null
+                    }
+                    if (snap != null) {
+                        snap.use {
+                            decodeHdWebtoonTiles(
+                                source = it.data.toString(),
+                                maxWidthPx = key.targetWidth,
+                                currentRenderedWidthPx = currentWidthPx,
+                                maxSingleHeightPx = key.targetHeight,
+                                httpClient = httpClient,
+                            )
+                        }
+                    } else {
+                        decodeHdWebtoonTiles(
+                            source = resolvedUrl,
+                            maxWidthPx = key.targetWidth,
+                            currentRenderedWidthPx = currentWidthPx,
+                            maxSingleHeightPx = key.targetHeight,
+                            httpClient = httpClient,
+                        )
+                    }
                 }
-            } ?: resolvedUrl
-            tiles = decodeHdWebtoonTiles(
-                source = sourceForHd,
-                maxWidthPx = key.targetWidth,
-                currentRenderedWidthPx = currentWidthPx,
-                maxSingleHeightPx = key.targetHeight,
-                httpClient = httpClient,
-            )
+            }
         } catch (e: CancellationException) {
+            cancelled = true
             throw e
         } catch (_: Throwable) {
+            errored = true
             tiles = emptyList()
         } finally {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 mutex.withLock {
                     hdJobs.remove(key)
-                    if (tiles.isNotEmpty() && generation == startGen && key in desiredKeys) {
+                    var committed = false
+                    if (tiles.isNotEmpty() && hdTilesEnabled && generation == startGen && key in desiredKeys) {
                         val current = states[key]
                         if (current is PageImageState.Ready) {
                             states[key] = current.copy(image = null, hdTiles = tiles)
+                            needsHdUpgrade.remove(key)
+                            committed = true
                             publishStatesLocked()
                         }
+                    }
+                    // Cancelled decodes stay marked so the next cycle relaunches them; finished
+                    // failures are not retried on every plan update.
+                    if (!committed && !cancelled) {
+                        needsHdUpgrade.remove(key)
+                        if (errored) failedHdKeys.add(key)
                     }
                 }
             }
         }
+        scheduleNextLockedCycle()
     }
 
     private suspend fun runImageRequest(
         key: ReaderImageKey,
         startGen: Long,
         cacheEnabled: Boolean,
-        initialSpeculative: Boolean,
     ) {
         var outcome: PageImageState? = null
-        var wantHdUpgrade = false
         var diskCacheKeyForUpgrade: String? = null
         var readyAspectRatio: Float? = null
-        var readyWidthPx = 1
         val slot = mutex.withLock { slotByKey[key] }
         val localPath = if (slot != null) localPagePathResolver?.invoke(slot.chapterId, slot.index) else null
         val resolvedUrl = ImageUrls.resolve(key.url)
@@ -627,6 +847,7 @@ internal class ReaderImageController(
                         readyAspectRatio = (img.width.toFloat() / img.height.toFloat()).coerceIn(0.05f, 5f)
                     }
                     if (localPath == null && cacheEnabled && slot != null &&
+                        result.dataSource != DataSource.MEMORY &&
                         (result.diskCacheKey != null || result.dataSource == DataSource.NETWORK || result.dataSource == DataSource.DISK)
                     ) {
                         val diskKey = result.diskCacheKey ?: resolvedUrl
@@ -650,16 +871,10 @@ internal class ReaderImageController(
                             )
                         }
                     }
-                    wantHdUpgrade = key.targetHeight >= 2048 &&
-                        img.width > 0 &&
-                        (img.height >= (key.targetHeight - 2) || img.width >= (key.targetWidth - 2))
-                    if (wantHdUpgrade) {
-                        diskCacheKeyForUpgrade = result.diskCacheKey
-                    }
-                    readyWidthPx = img.width.coerceAtLeast(1)
+                    diskCacheKeyForUpgrade = result.diskCacheKey
                     PageImageState.Ready(
                         image = img,
-                        widthPx = readyWidthPx,
+                        widthPx = img.width.coerceAtLeast(1),
                         heightPx = img.height.coerceAtLeast(1),
                         hdTiles = emptyList(),
                     )
@@ -682,8 +897,7 @@ internal class ReaderImageController(
         } finally {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 mutex.withLock {
-                    val running = activeJobs.remove(key)
-                    val currentlySpeculative = running?.isSpeculative ?: initialSpeculative
+                    activeJobs.remove(key)
                     val finalOutcome = outcome
                     val ratio = readyAspectRatio
                     if (finalOutcome is PageImageState.Ready && ratio != null) {
@@ -693,20 +907,13 @@ internal class ReaderImageController(
                         states[key] = finalOutcome
                         if (finalOutcome is PageImageState.Error) {
                             failedKeys.add(key)
-                        } else if (finalOutcome is PageImageState.Ready && wantHdUpgrade) {
-                            if (currentlySpeculative) {
-                                needsHdUpgrade.add(key)
-                                if (diskCacheKeyForUpgrade != null) {
-                                    hdDiskKeys[key] = diskCacheKeyForUpgrade
-                                }
-                            } else {
-                                launchHdTileJobLocked(
-                                    key = key,
-                                    startGen = startGen,
-                                    cacheEnabled = cacheEnabled,
-                                    diskCacheKey = diskCacheKeyForUpgrade,
-                                    currentWidthPx = readyWidthPx,
-                                )
+                        } else if (finalOutcome is PageImageState.Ready &&
+                            hdTilesEnabled &&
+                            isHdSizeEligible(key, finalOutcome.widthPx, finalOutcome.heightPx)
+                        ) {
+                            needsHdUpgrade.add(key)
+                            if (diskCacheKeyForUpgrade != null) {
+                                hdDiskKeys[key] = diskCacheKeyForUpgrade
                             }
                         }
                     } else if (states[key] is PageImageState.Loading) {
@@ -720,10 +927,72 @@ internal class ReaderImageController(
     }
 
     private fun publishStatesLocked() {
-        if (lastPublishedStates == states) return
-        val snapshot = LinkedHashMap(states)
-        lastPublishedStates = snapshot
-        _pageStates.value = snapshot
+        rebuildPerKeyStatesLocked()
+        updateLiveTileStatsLocked()
+        if (lastPublishedStates != states) {
+            val snapshot = LinkedHashMap(states)
+            lastPublishedStates = snapshot
+            _pageStates.value = snapshot
+        }
+    }
+
+    // Reuses registered flows so each page keeps one stable StateFlow across publishes.
+    private fun rebuildPerKeyStatesLocked() {
+        val current = perKeyStates
+        val next = HashMap<ReaderImageKey, MutableStateFlow<PageImageState>>(
+            maxOf(current.size, states.size + desiredKeys.size + tileCache.keys.size),
+        )
+        for ((key, flow) in current) {
+            if (key in states || key in desiredKeys || key in tileCache.keys || flow.subscriptionCount.value > 0) {
+                next[key] = flow
+            } else {
+                flow.value = PageImageState.Idle
+            }
+        }
+        for (key in states.keys) {
+            next.getOrPut(key) { MutableStateFlow(PageImageState.Idle) }
+        }
+        for (key in desiredKeys) {
+            next.getOrPut(key) { MutableStateFlow(PageImageState.Idle) }
+        }
+        for (key in tileCache.keys) {
+            next.getOrPut(key) { MutableStateFlow(PageImageState.Idle) }
+        }
+        for ((key, flow) in next) {
+            flow.value = states[key] ?: PageImageState.Idle
+        }
+        val keysChanged = next.keys != current.keys
+        perKeyStates = next
+        if (keysChanged) {
+            _perKeyRegistryVersion.value += 1
+        }
+    }
+
+    // Single choke point: every mutation of `states` calls publishStatesLocked.
+    private fun updateLiveTileStatsLocked() {
+        var pages = 0
+        var tiles = 0
+        var bytes = 0L
+        for (state in states.values) {
+            val ready = state as? PageImageState.Ready ?: continue
+            if (ready.hdTiles.isEmpty()) continue
+            pages++
+            tiles += ready.hdTiles.size
+            for (tile in ready.hdTiles) {
+                bytes += tile.width.toLong() * tile.height.toLong() * 4L
+            }
+        }
+        // Cached tiles count too; a key displayed and cached at once is counted once.
+        for ((key, ready) in tileCache.entriesView) {
+            if (key in states) continue
+            pages++
+            tiles += ready.hdTiles.size
+            for (tile in ready.hdTiles) {
+                bytes += tile.width.toLong() * tile.height.toLong() * 4L
+            }
+        }
+        val next = ReaderLiveTileStats(pages = pages, tiles = tiles, estimatedBytes = bytes)
+        if (_liveTiles.value != next) _liveTiles.value = next
     }
 
     private fun recordAspectRatioLocked(url: String, ratio: Float) {
@@ -736,5 +1005,58 @@ internal class ReaderImageController(
             iter.remove()
         }
         aspectRatios = LinkedHashMap(aspectRatiosByUrl)
+    }
+}
+
+/**
+ * LRU of decoded HD tile sets, bounded by estimated pixel bytes, so a page that scrolls off keeps
+ * its tiles cached instead of re-decoding on the way back. Recency is tracked by insertion order
+ * in a plain [LinkedHashMap] (the access-order constructor is JVM-only).
+ */
+private class DecodedTileCache(private val budgetBytes: Long) {
+    private val entries = LinkedHashMap<ReaderImageKey, PageImageState.Ready>()
+    private var totalBytes = 0L
+
+    private fun bytesOf(ready: PageImageState.Ready): Long {
+        var bytes = 0L
+        for (tile in ready.hdTiles) bytes += tile.width.toLong() * tile.height.toLong() * 4L
+        return bytes
+    }
+
+    // Insertion order is recency: hits are removed and reinserted as most-recently-used.
+    fun get(key: ReaderImageKey): PageImageState.Ready? {
+        val value = entries.remove(key) ?: return null
+        entries[key] = value
+        return value
+    }
+
+    fun put(key: ReaderImageKey, ready: PageImageState.Ready) {
+        if (ready.hdTiles.isEmpty()) return
+        entries.remove(key)?.let { totalBytes -= bytesOf(it) }
+        entries[key] = ready
+        totalBytes += bytesOf(ready)
+        trim()
+    }
+
+    fun remove(key: ReaderImageKey): PageImageState.Ready? {
+        val removed = entries.remove(key) ?: return null
+        totalBytes -= bytesOf(removed)
+        return removed
+    }
+
+    fun clear() {
+        entries.clear()
+        totalBytes = 0L
+    }
+
+    val keys: Set<ReaderImageKey> get() = entries.keys
+    val entriesView: Map<ReaderImageKey, PageImageState.Ready> get() = entries
+    val stats: Pair<Int, Long> get() = entries.size to totalBytes
+
+    private fun trim() {
+        while (totalBytes > budgetBytes && entries.isNotEmpty()) {
+            val eldest = entries.keys.first()
+            totalBytes -= bytesOf(entries.remove(eldest)!!)
+        }
     }
 }

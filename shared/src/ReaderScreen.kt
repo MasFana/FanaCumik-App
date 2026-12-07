@@ -92,11 +92,13 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.key.Key
@@ -127,6 +129,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -208,6 +211,10 @@ internal fun ReaderScreen(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(state.mode) {
+        imageController.setHdTilesEnabled(state.mode == ReaderMode.WEBTOON)
     }
 
     PlatformBackHandler(enabled = true) {
@@ -373,6 +380,7 @@ internal fun ReaderScreen(
                             settings = settings,
                             targetSize = committedTargetSize,
                             pageStatesState = pageStatesState,
+                            imageController = imageController,
                             suspendAutoHideBase = suspendAutoHideBase,
                             chromeTracker = chromeTracker,
                             onUpdateImagePlan = onUpdateImagePlan,
@@ -498,6 +506,7 @@ private fun PagedReaderViewport(
     settings: ReaderSettings,
     targetSize: ImageTargetSize,
     pageStatesState: State<Map<ReaderImageKey, PageImageState>>,
+    imageController: ReaderImageController,
     suspendAutoHideBase: Boolean,
     chromeTracker: ChromeVisibilityTracker,
     onUpdateImagePlan: (List<Int>, Float, ImageTargetSize) -> Unit,
@@ -739,9 +748,7 @@ private fun PagedReaderViewport(
             ) { index ->
                 val url = pages[index]
                 val key = remember(url, targetSize) { ReaderImageKey(url, targetSize.width, targetSize.height) }
-                val imgState = remember(key, pageStatesState) {
-                    derivedStateOf { pageStatesState.value[key] ?: PageImageState.Idle }
-                }.value
+                val imgState = collectPageImageState(imageController, key)
                 val scaleType = settings.imageScaleType
 
                 Box(
@@ -825,25 +832,64 @@ private fun PagedReaderViewport(
                         }
                         is PageImageState.Ready -> {
                             val baseImage = imgState.image
-                            if (baseImage != null) {
+                            val hdTiles = imgState.hdTiles
+                            val zoomModifier = Modifier.graphicsLayer {
+                                val zoomed = stateState.value.zoomActive
+                                val scale = if (zoomed) 2f else 1f
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = if (zoomed) panOffset.x else 0f
+                                translationY = if (zoomed) panOffset.y else 0f
+                            }
+                            val effectiveScaleType = if (
+                                scaleType == ImageScaleType.FIT_WIDTH &&
+                                (imgState.widthPx <= 0 || imgState.heightPx <= 0)
+                            ) {
+                                ImageScaleType.FIT_SCREEN
+                            } else {
+                                scaleType
+                            }
+                            if (baseImage == null && hdTiles.isNotEmpty()) {
+                                val aspect = hdTileStripAspectRatio(hdTiles)
+                                if (effectiveScaleType == ImageScaleType.FIT_WIDTH) {
+                                    val vScroll = remember(chapter.id, index) { ScrollState(0) }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .then(zoomModifier)
+                                            .verticalScroll(vScroll),
+                                    ) {
+                                        HdTileStrip(
+                                            tiles = hdTiles,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(aspect),
+                                            contentDescription = "Page ${index + 1} of ${pages.size}",
+                                        )
+                                    }
+                                } else {
+                                    BoxWithConstraints(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .then(zoomModifier),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        val boxAspect = if (maxHeight > 0.dp) maxWidth / maxHeight else 1f
+                                        val stripModifier = if (boxAspect > aspect) {
+                                            Modifier.fillMaxHeight().aspectRatio(aspect)
+                                        } else {
+                                            Modifier.fillMaxWidth().aspectRatio(aspect)
+                                        }
+                                        HdTileStrip(
+                                            tiles = hdTiles,
+                                            modifier = stripModifier,
+                                            contentDescription = "Page ${index + 1} of ${pages.size}",
+                                        )
+                                    }
+                                }
+                            } else if (baseImage != null) {
                                 val painter = remember(baseImage) {
                                     baseImage.asPainter(platformContext, filterQuality = FilterQuality.Medium)
-                                }
-                                val zoomModifier = Modifier.graphicsLayer {
-                                    val zoomed = stateState.value.zoomActive
-                                    val scale = if (zoomed) 2f else 1f
-                                    scaleX = scale
-                                    scaleY = scale
-                                    translationX = if (zoomed) panOffset.x else 0f
-                                    translationY = if (zoomed) panOffset.y else 0f
-                                }
-                                val effectiveScaleType = if (
-                                    scaleType == ImageScaleType.FIT_WIDTH &&
-                                    (imgState.widthPx <= 0 || imgState.heightPx <= 0)
-                                ) {
-                                    ImageScaleType.FIT_SCREEN
-                                } else {
-                                    scaleType
                                 }
                                 if (effectiveScaleType == ImageScaleType.FIT_WIDTH) {
                                     val vScroll = remember(chapter.id, index) { ScrollState(0) }
@@ -1059,21 +1105,29 @@ private fun WebtoonReaderViewport(
         var lastPlanFirst = Int.MIN_VALUE
         var lastPlanLast = Int.MIN_VALUE
         var lastPlanPagesCount = -1
+        var lastPlanCenterFlat = Int.MIN_VALUE
         snapshotFlow {
             val items = latestFlatItems
             val imageKeys = latestFlatImageKeys
             val visibleInfos = listState.layoutInfo.visibleItemsInfo
             val firstVisibleFlatIdx = visibleInfos.firstOrNull()?.index ?: -1
             val lastVisibleFlatIdx = visibleInfos.lastOrNull()?.index ?: -1
+            val viewportCenterPx = (listState.layoutInfo.viewportStartOffset + listState.layoutInfo.viewportEndOffset) / 2f
             var leadingInfo: LazyListItemInfo? = null
             var firstPageInfo: LazyListItemInfo? = null
+            var centerFlatIdx = -1
+            var bestCenterDist = Float.MAX_VALUE
             for (i in visibleInfos.indices) {
                 val info = visibleInfos[i]
                 if (items.getOrNull(info.index) is WebtoonFlatItem.Page) {
                     if (firstPageInfo == null) firstPageInfo = info
-                    if (info.offset + info.size > 0) {
+                    if (leadingInfo == null && info.offset + info.size > 0) {
                         leadingInfo = info
-                        break
+                    }
+                    val dist = kotlin.math.abs((info.offset + info.size / 2f) - viewportCenterPx)
+                    if (dist < bestCenterDist) {
+                        bestCenterDist = dist
+                        centerFlatIdx = info.index
                     }
                 }
             }
@@ -1084,6 +1138,7 @@ private fun WebtoonReaderViewport(
             WebtoonViewportSnapshotKey(
                 firstVisibleFlatIndex = firstVisibleFlatIdx,
                 lastVisibleFlatIndex = lastVisibleFlatIdx,
+                centerFlatIndex = centerFlatIdx,
                 flatPagesCount = latestFlatPages.size,
                 leadingIndex = leadingIndex,
                 offsetBucket = (resolvedLeading?.offset ?: 0) / 128,
@@ -1097,10 +1152,12 @@ private fun WebtoonReaderViewport(
                 val visibleInfos = listState.layoutInfo.visibleItemsInfo
                 if (key.firstVisibleFlatIndex != lastPlanFirst ||
                     key.lastVisibleFlatIndex != lastPlanLast ||
+                    key.centerFlatIndex != lastPlanCenterFlat ||
                     key.flatPagesCount != lastPlanPagesCount
                 ) {
                     lastPlanFirst = key.firstVisibleFlatIndex
                     lastPlanLast = key.lastVisibleFlatIndex
+                    lastPlanCenterFlat = key.centerFlatIndex
                     lastPlanPagesCount = key.flatPagesCount
                     val pagesNow = latestFlatPages
                     val indexMap = latestFlatIndexToPageIndex
@@ -1111,8 +1168,8 @@ private fun WebtoonReaderViewport(
                         visiblePageIndices.add(pageIdx)
                         pageIndexSum += pageIdx
                     }
-                    val centerIdx = if (visiblePageIndices.isEmpty()) 0f else pageIndexSum.toFloat() / visiblePageIndices.size.toFloat()
-                    val center = kotlin.math.round(centerIdx * 4f) / 4f
+                    val center = (indexMap[key.centerFlatIndex]?.toFloat())
+                        ?: if (visiblePageIndices.isEmpty()) 0f else kotlin.math.round((pageIndexSum.toFloat() / visiblePageIndices.size.toFloat()) * 4f) / 4f
                     if (visiblePageIndices.isNotEmpty() && pagesNow.isNotEmpty()) {
                         onUpdateWebtoonImagePlan(pagesNow, visiblePageIndices, center, targetSize)
                     }
@@ -1448,22 +1505,16 @@ private fun WebtoonReaderViewport(
                         val key = flatImageKeys[idx] ?: remember(item.url, targetSize) {
                             ReaderImageKey(item.url, targetSize.width, targetSize.height)
                         }
-                        val imgState = remember(key, pageStatesState) {
-                            derivedStateOf { pageStatesState.value[key] ?: PageImageState.Idle }
-                        }.value
+                        val imgState = collectPageImageState(imageController, key)
                         if (imgState is PageImageState.Ready) {
                             if (imgState.hdTiles.isNotEmpty()) {
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    imgState.hdTiles.forEachIndexed { tileIdx, tile ->
-                                        Image(
-                                            bitmap = tile,
-                                            contentDescription = if (tileIdx == 0) "Page ${item.pageIndex + 1} of ${item.pageCount}" else null,
-                                            contentScale = ContentScale.FillWidth,
-                                            filterQuality = FilterQuality.Medium,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        )
-                                    }
-                                }
+                                HdTileStrip(
+                                    tiles = imgState.hdTiles,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(hdTileStripAspectRatio(imgState.hdTiles)),
+                                    contentDescription = "Page ${item.pageIndex + 1} of ${item.pageCount}",
+                                )
                             } else {
                                 val baseImage = imgState.image
                                 if (baseImage != null) {
@@ -1548,6 +1599,63 @@ private fun WebtoonReaderViewport(
             }
         }
     }
+}
+
+@Composable
+private fun collectPageImageState(
+    imageController: ReaderImageController,
+    key: ReaderImageKey,
+): PageImageState {
+    val registered = imageController.registeredStateForOrNull(key)
+    if (registered != null) {
+        return registered.collectAsState().value
+    }
+    imageController.perKeyRegistryVersion.collectAsState().value
+    return imageController.registeredStateForOrNull(key)?.collectAsState()?.value
+        ?: PageImageState.Idle
+}
+
+@Composable
+private fun HdTileStrip(
+    tiles: List<ImageBitmap>,
+    modifier: Modifier = Modifier,
+    contentDescription: String? = null,
+) {
+    Box(
+        modifier = modifier
+            .semantics { contentDescription?.let { this.contentDescription = it } }
+            .drawBehind {
+                var y = 0f
+                val wPx = size.width.toInt().coerceAtLeast(1)
+                for (tile in tiles) {
+                    val h = size.width * tile.height.toFloat() / tile.width.toFloat()
+                    val nextY = y + h
+                    val top = (y + 0.5f).toInt()
+                    val bottom = (nextY + 0.5f).toInt()
+                    drawImage(
+                        image = tile,
+                        dstOffset = IntOffset(0, top),
+                        dstSize = IntSize(wPx, (bottom - top).coerceAtLeast(1)),
+                        filterQuality = FilterQuality.Medium,
+                    )
+                    y = nextY
+                }
+            },
+    )
+}
+
+// width / sum of tile heights rendered at the first tile's width, matching ContentScale.FillWidth
+private fun hdTileStripAspectRatio(tiles: List<ImageBitmap>): Float {
+    val first = tiles.firstOrNull() ?: return 0.66f
+    val width = first.width.toFloat()
+    if (width <= 0f) return 0.66f
+    var totalHeight = 0f
+    for (tile in tiles) {
+        val tileWidth = tile.width.toFloat()
+        if (tileWidth <= 0f) return 0.66f
+        totalHeight += width * tile.height.toFloat() / tileWidth
+    }
+    return if (totalHeight > 0f && totalHeight.isFinite()) width / totalHeight else 0.66f
 }
 
 @Composable
@@ -2275,6 +2383,7 @@ private fun ChapterEndOverlayHost(
 private data class WebtoonViewportSnapshotKey(
     val firstVisibleFlatIndex: Int,
     val lastVisibleFlatIndex: Int,
+    val centerFlatIndex: Int,
     val flatPagesCount: Int,
     val leadingIndex: Int,
     val offsetBucket: Int,
