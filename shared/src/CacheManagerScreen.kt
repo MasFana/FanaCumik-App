@@ -103,7 +103,9 @@ internal fun CacheManagerScreen(
     state: CacheManagerUiState,
     sources: List<Source>,
     imageLoader: ImageLoader,
+    liveTiles: ReaderLiveTileStats,
     reduceMotion: Boolean,
+    resolveLocalUri: (relPath: String) -> String?,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onOpenCachedChapter: (CachedSeriesGroup, CachedChapterGroup, startPageIndex: Int) -> Unit,
@@ -229,6 +231,7 @@ internal fun CacheManagerScreen(
                                     item(key = "storage_summary", contentType = "storage_summary") {
                                         StorageSummaryCard(
                                             snapshot = snapshot,
+                                            liveTiles = liveTiles,
                                             isBusy = isBusy,
                                             onClearAutoCaches = { pendingDelete = PendingCacheDelete.ClearAutoCaches },
                                             onClearLocalChapters = { pendingDelete = PendingCacheDelete.ClearLocalChapters },
@@ -343,6 +346,7 @@ internal fun CacheManagerScreen(
                                                                         expanded = chExpanded,
                                                                         imageLoader = imageLoader,
                                                                         isBusy = isBusy,
+                                                                        resolveLocalUri = resolveLocalUri,
                                                                         onToggleExpand = {
                                                                             expandedChapters[chKey] = !(expandedChapters[chKey] == true)
                                                                         },
@@ -435,6 +439,7 @@ internal fun CacheManagerScreen(
         CachedImagePreviewDialog(
             target = target,
             imageLoader = imageLoader,
+            resolveLocalUri = resolveLocalUri,
             onDismiss = { previewTarget = null },
             onReadFromHere = {
                 previewTarget = null
@@ -551,6 +556,7 @@ private fun CacheManagerTopBar(
 @Composable
 private fun StorageSummaryCard(
     snapshot: CacheSnapshot,
+    liveTiles: ReaderLiveTileStats,
     isBusy: Boolean,
     onClearAutoCaches: () -> Unit,
     onClearLocalChapters: () -> Unit,
@@ -643,6 +649,40 @@ private fun StorageSummaryCard(
                     formatBytes(snapshot.otherSystemBytes),
                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                 )
+            }
+
+            // Decoded tiles are RAM, not disk: a value that grows across a scroll session and
+            // never returns to zero means pages that left the viewport kept their bitmaps.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = AppIcons.Storage,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (liveTiles.tiles == 0) {
+                            "Reader RAM: no decoded tiles"
+                        } else {
+                            "Reader RAM: ${liveTiles.tiles} tiles · ${formatBytes(liveTiles.estimatedBytes)}"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = if (liveTiles.pages == 0) {
+                            "Decoded page tiles held in memory, separate from the disk cache"
+                        } else {
+                            "Across ${liveTiles.pages} page${if (liveTiles.pages == 1) "" else "s"} · decoded, not on disk"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
             FlowRow(
@@ -880,6 +920,7 @@ private fun CachedChapterRow(
     expanded: Boolean,
     imageLoader: ImageLoader,
     isBusy: Boolean,
+    resolveLocalUri: (relPath: String) -> String?,
     onToggleExpand: () -> Unit,
     onOpen: () -> Unit,
     onPreviewImage: (CachedImageEntry) -> Unit,
@@ -1019,6 +1060,7 @@ private fun CachedChapterRow(
                         image = img,
                         imageLoader = imageLoader,
                         isBusy = isBusy,
+                        resolveLocalUri = resolveLocalUri,
                         modifier = Modifier.width(88.dp),
                         onClick = { onPreviewImage(img) },
                         onDelete = { onDeleteImage(img) },
@@ -1034,12 +1076,13 @@ private fun CachedPageThumbTile(
     image: CachedImageEntry,
     imageLoader: ImageLoader,
     isBusy: Boolean,
+    resolveLocalUri: (relPath: String) -> String?,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val platformContext = LocalPlatformContext.current
-    val modelData = image.localUri ?: image.diskKey ?: ImageUrls.resolve(image.url)
+    val modelData = image.localRelPath?.let(resolveLocalUri) ?: image.localUri ?: image.diskKey ?: ImageUrls.resolve(image.url)
     val request = remember(platformContext, modelData, image.diskKey, image.isLocal) {
         ImageRequest.Builder(platformContext)
             .data(modelData)
@@ -1334,13 +1377,14 @@ private fun OfflineCoverThumb(
 private fun CachedImagePreviewDialog(
     target: PreviewImageTarget,
     imageLoader: ImageLoader,
+    resolveLocalUri: (relPath: String) -> String?,
     onDismiss: () -> Unit,
     onReadFromHere: () -> Unit,
     onDeleteImage: () -> Unit,
 ) {
     val platformContext = LocalPlatformContext.current
     val img = target.image
-    val modelData = img.localUri ?: img.diskKey ?: ImageUrls.resolve(img.url)
+    val modelData = img.localRelPath?.let(resolveLocalUri) ?: img.localUri ?: img.diskKey ?: ImageUrls.resolve(img.url)
     val request = remember(platformContext, modelData, img.diskKey, img.isLocal) {
         ImageRequest.Builder(platformContext)
             .data(modelData)

@@ -291,11 +291,14 @@ fun App() {
                         val sources by remember(vm) {
                             vm.browse.map { it.sources }.distinctUntilChanged()
                         }.collectAsState(initial = vm.browse.value.sources)
+                        val liveTiles by vm.imageController.liveTiles.collectAsState()
                         CacheManagerScreen(
                             state = cacheState,
                             sources = sources,
+                            liveTiles = liveTiles,
                             imageLoader = services.imageLoader,
                             reduceMotion = settings.reduceMotion,
+                            resolveLocalUri = { rel -> services.localStorageBridge.resolveLocalFileUri(rel) },
                             onBack = vm::navigateBack,
                             onRefresh = vm::refreshCacheManager,
                             onCleanDangling = vm::cleanDanglingCache,

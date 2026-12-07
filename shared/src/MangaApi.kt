@@ -2,6 +2,9 @@ package com.masfana.fanacumik
 
 import androidx.compose.runtime.Immutable
 import io.ktor.client.HttpClient
+import io.ktor.client.network.sockets.ConnectTimeoutException
+import io.ktor.client.network.sockets.SocketTimeoutException
+import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -12,6 +15,7 @@ import io.ktor.http.URLProtocol
 import io.ktor.http.Url
 import io.ktor.http.encodeURLPathPart
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -117,6 +121,8 @@ internal fun isValidHttpsImageUrl(raw: String): Boolean {
     }
 }
 
+private const val RETRY_BACKOFF_MS = 300L
+
 internal class MangaApi(
     private val client: HttpClient,
     private val origin: Url = Url("https://api.fmo.qzz.io/"),
@@ -178,7 +184,41 @@ internal class MangaApi(
         }
     }
 
-    suspend fun <T> fetch(call: ApiCall<T>, forceRefresh: Boolean): ApiResponse<T> {
+    suspend fun <T> fetch(call: ApiCall<T>, forceRefresh: Boolean): ApiResponse<T> =
+        try {
+            fetchOnce(call, forceRefresh)
+        } catch (e: ApiException) {
+            if (!isRetryableFailure(e)) throw e
+            delay(RETRY_BACKOFF_MS)
+            fetchOnce(call, forceRefresh)
+        }
+
+    // Retry once for transient transport/5xx faults of an idempotent GET. A timeout has already
+    // burned the full request budget, so re-issuing it would only double a dead source's wait.
+    private fun isRetryableFailure(e: ApiException): Boolean = when (e) {
+        is ApiException.TemporarySourceFailure -> true
+        is ApiException.ConnectionError -> !isTimeoutFailure(e.cause)
+        else -> false
+    }
+
+    private fun isTimeoutFailure(cause: Throwable?): Boolean {
+        var current = cause
+        var depth = 0
+        while (current != null && depth < 8) {
+            if (
+                current is HttpRequestTimeoutException ||
+                current is SocketTimeoutException ||
+                current is ConnectTimeoutException
+            ) {
+                return true
+            }
+            current = current.cause
+            depth++
+        }
+        return false
+    }
+
+    private suspend fun <T> fetchOnce(call: ApiCall<T>, forceRefresh: Boolean): ApiResponse<T> {
         val response = try {
             client.get(call.url) {
                 timeout {

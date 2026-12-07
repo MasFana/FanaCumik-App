@@ -127,10 +127,17 @@ internal class AppServices(
         .eventListener(
             object : EventListener() {
                 override fun onSuccess(request: coil3.request.ImageRequest, result: SuccessResult) {
+                    val isReaderPageImage = request.getExtra(READER_PAGE_IMAGE_EXTRA)
                     if (result.dataSource == DataSource.NETWORK && isAutoDiskCachingAllowed()) {
-                        scheduleBudgetCheck()
+                        scheduleBudgetCheck(
+                            if (isReaderPageImage) {
+                                READER_PAGE_BUDGET_CHECK_DEBOUNCE_MS
+                            } else {
+                                BUDGET_CHECK_DEBOUNCE_MS
+                            },
+                        )
                     }
-                    if (request.getExtra(READER_PAGE_IMAGE_EXTRA)) return
+                    if (isReaderPageImage) return
                     if (!isAutoDiskCachingAllowed()) return
                     val dataStr = request.data.toString()
                     if (!dataStr.startsWith("http://") && !dataStr.startsWith("https://")) return
@@ -191,21 +198,28 @@ internal class AppServices(
             cacheManager.syncSeriesManifest(source, details)
         },
         onChapterPagesLoaded = { source, chapterId, pages ->
-            manifestStore.getChapterManifest(source, chapterId)?.let { ch ->
-                cacheManager.syncChapterManifest(
-                    sourceId = source,
-                    mangaId = ch.mangaId,
-                    chapterId = chapterId,
-                    chapterTitle = ch.chapterTitle,
-                    chapterNumber = ch.chapterNumber,
-                    pageUrls = pages.pages,
-                )
+            // Fire-and-forget so chapter open does not await manifest IO; forced (403/404)
+            // recovery still awaits its own sync via the view model's syncChapterManifestIfFresh.
+            scope.launch {
+                manifestStore.getChapterManifest(source, chapterId)?.let { ch ->
+                    cacheManager.syncChapterManifest(
+                        sourceId = source,
+                        mangaId = ch.mangaId,
+                        chapterId = chapterId,
+                        chapterTitle = ch.chapterTitle,
+                        chapterNumber = ch.chapterNumber,
+                        pageUrls = pages.pages,
+                    )
+                }
             }
         },
     )
 
+    internal val localStorageBridge: LocalStorageBridge =
+        createLocalStorageBridge(platform.dataDirPath, platform.cacheDirPath)
+
     val cacheManager: CacheManager = CacheManager(
-        bridge = createLocalStorageBridge(platform.dataDirPath, platform.cacheDirPath),
+        bridge = localStorageBridge,
         manifestStore = manifestStore,
         scope = scope,
         imageDiskCacheProvider = { imageDiskCache },
@@ -284,12 +298,12 @@ internal class AppServices(
             }
         }.getOrNull()
 
-    fun scheduleBudgetCheck() {
+    fun scheduleBudgetCheck(debounceMs: Long = BUDGET_CHECK_DEBOUNCE_MS) {
         scope.launch {
             budgetCheckMutex.withLock {
                 if (pendingBudgetCheckJob?.isActive == true) return@withLock
                 pendingBudgetCheckJob = scope.launch(ioDispatcher) {
-                    delay(BUDGET_CHECK_DEBOUNCE_MS)
+                    delay(debounceMs)
                     enforceCacheBudget()
                 }
             }
@@ -418,6 +432,7 @@ internal class AppServices(
         const val IMAGE_DISK_CACHE_MAX_BYTES: Long =
             ReaderSettings.MAX_CACHE_SIZE_MAX_MB.toLong() * 1024L * 1024L
         private const val BUDGET_CHECK_DEBOUNCE_MS: Long = 2000L
+        private const val READER_PAGE_BUDGET_CHECK_DEBOUNCE_MS: Long = 30_000L
         private const val COVER_RECORD_BATCH_WINDOW_MS: Long = 500L
         private const val COVER_RECORD_BATCH_MAX_SIZE: Int = 128
     }

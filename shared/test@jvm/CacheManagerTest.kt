@@ -313,7 +313,7 @@ class CacheManagerTest {
     }
 
     @Test
-    fun `enforceAutoCacheBudget evicts strictly FIFO oldest first and preserves local chapters`() = runBlocking<Unit> {
+    fun `enforceAutoCacheBudget evicts least-recently-cached rows first and preserves local chapters`() = runBlocking<Unit> {
         ImageUrls.install { it }
         val tempDir = Files.createTempDirectory("fana-cache-mgr-2")
         val dataDir = tempDir.resolve("data").toFile().apply { mkdirs() }
@@ -437,7 +437,7 @@ class CacheManagerTest {
                 heightPx = 900,
             )
 
-            // Re-recording page 0 at t = 4000 must preserve original cachedAtMs = 1000 (strict FIFO).
+            // Re-reading page 0 at t = 4000 refreshes its last-access time (LRU), replacing the stale 1000.
             nowMs.set(4_000L)
             cacheManager.recordReaderPageCached(
                 sourceId = "src1",
@@ -480,17 +480,25 @@ class CacheManagerTest {
                     ?.chapters
                     ?.any { it.chapterId == "ch-local" && it.isLocalComplete } == true,
             )
-            val autoPage0 = snap.seriesGroups
+            // LRU-by-last-access: the re-read bumped page 0 to t = 4000, so it is the newest auto row
+            // while page 1 (t=2000) is now the least recently cached one.
+            val autoImages = snap.seriesGroups
                 .first { it.mangaId == "manga-auto" }
                 .chapters.single()
-                .images.first { it.pageIndex == 0 }
-            assertEquals(1_000L, autoPage0.cachedAtMs)
+                .images
+            assertEquals(listOf(4_000L, 2_000L, 3_000L), autoImages.map { it.cachedAtMs })
 
             cacheManager.enforceAutoCacheBudget(maxBytes = 2L * pageSize)
 
-            assertFalse(hasDiskEntry(imageDiskCache, auto0Key))
-            assertTrue(hasDiskEntry(imageDiskCache, auto1Key))
+            // Eviction order is auto1 (t=2000), auto2 (t=3000), auto0 (t=4000): the least-recently-cached
+            // row goes first, so the re-read page 0 outlives the untouched older page 1.
+            assertFalse(hasDiskEntry(imageDiskCache, auto1Key))
+            assertTrue(hasDiskEntry(imageDiskCache, auto0Key))
             assertTrue(hasDiskEntry(imageDiskCache, auto2Key))
+
+            // Budget guarantee, independent of which row went: only surviving auto pages count against it.
+            val afterEvict = cacheManager.inspectSnapshot(Long.MAX_VALUE)
+            assertEquals(2L * pageSize, afterEvict.autoImageBytes)
 
             val localPages = cacheManager.readLocalChapterPages("src1", "ch-local")
             assertNotNull(localPages)
@@ -1058,7 +1066,7 @@ class CacheManagerTest {
     }
 
     @Test
-    fun `enforceAutoCacheBudget evicts auto images FIFO before older API metadata`() = runBlocking<Unit> {
+    fun `enforceAutoCacheBudget evicts auto images least-recently-cached first before older API metadata`() = runBlocking<Unit> {
         ImageUrls.install { it }
         val tempDir = Files.createTempDirectory("fana-cache-mgr-tiers")
         val dataDir = tempDir.resolve("data").toFile().apply { mkdirs() }
@@ -1145,15 +1153,40 @@ class CacheManagerTest {
                 heightPx = 900,
             )
 
-            // Budget fits 1 image + the older API metadata entry: img0 (t=1000) must evict before metadata (t=500).
+            // Page 0 is read again at t = 3000, refreshing its last-access time: LRU order becomes
+            // img1 (t=2000) then img0 (t=3000), even though img0 was first cached before img1.
+            nowMs.set(3_000L)
+            cacheManager.recordReaderPageCached(
+                sourceId = "src1",
+                mangaId = "m1",
+                mangaTitle = "Tier Manga",
+                coverUrl = "",
+                chapterId = "ch1",
+                chapterTitle = "Ch 1",
+                chapterNumber = 1.0,
+                totalPages = 2,
+                pageIndex = 0,
+                url = img0Key,
+                diskKey = img0Key,
+                bytes = pageSize,
+                widthPx = 600,
+                heightPx = 900,
+            )
+
+            // Budget fits 1 image + the older API metadata entry: the least-recently-cached image
+            // (img1, t=2000) evicts before the older metadata record (t=500) and before re-read img0.
             cacheManager.enforceAutoCacheBudget(maxBytes = pageSize + metaSize)
-            assertFalse(hasDiskEntry(imageDiskCache, img0Key))
-            assertTrue(hasDiskEntry(imageDiskCache, img1Key))
+            assertFalse(hasDiskEntry(imageDiskCache, img1Key))
+            assertTrue(hasDiskEntry(imageDiskCache, img0Key))
             assertTrue(hasDiskEntry(metadataDiskCache, metaKey))
 
-            // Tightening budget below metadata size forces img1 out first, then metadata.
+            // Budget guarantee: surviving auto images plus metadata still fit maxBytes.
+            val afterFirstPass = cacheManager.inspectSnapshot(Long.MAX_VALUE)
+            assertEquals(pageSize + metaSize, afterFirstPass.autoImageBytes + afterFirstPass.metadataBytes)
+
+            // Tightening budget below metadata size forces img0 out first, then metadata.
             cacheManager.enforceAutoCacheBudget(maxBytes = 512L)
-            assertFalse(hasDiskEntry(imageDiskCache, img1Key))
+            assertFalse(hasDiskEntry(imageDiskCache, img0Key))
             assertFalse(hasDiskEntry(metadataDiskCache, metaKey))
         } finally {
             historyStore.close()

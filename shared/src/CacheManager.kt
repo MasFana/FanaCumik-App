@@ -488,43 +488,44 @@ internal class CacheManager(
     fun resolveLocalPagePath(sourceId: String, chapterId: String, pageIndex: Int): String? =
         localPagePathByKey[pageLookupKey(sourceId, chapterId, pageIndex)]
 
-    suspend fun readLocalChapterPages(sourceId: String, chapterId: String): ChapterPages? {
-        if (!bridge.supportsDisk) return null
-        if (!localWarmed) {
-            warmLocalIndex()
-        }
-        val relDir = localChapterDirByKey[chapterLookupKey(sourceId, chapterId)] ?: return null
-        if (bridge.readLocalText("$relDir/.complete") == null) return null
+    suspend fun readLocalChapterPages(sourceId: String, chapterId: String): ChapterPages? =
+        withContext(ioDispatcher) {
+            if (!bridge.supportsDisk) return@withContext null
+            if (!localWarmed) {
+                warmLocalIndex()
+            }
+            val relDir = localChapterDirByKey[chapterLookupKey(sourceId, chapterId)] ?: return@withContext null
+            if (bridge.readLocalText("$relDir/.complete") == null) return@withContext null
 
-        val manifestText = bridge.readLocalText("$relDir/manifest.json")
-        val diskManifest = manifestText?.let {
-            runCatching { json.decodeFromString(LocalChapterManifest.serializer(), it) }.getOrNull()
-        }
-        if (diskManifest != null && diskManifest.pages.isNotEmpty()) {
-            val sortedPages = diskManifest.pages.sortedBy { it.index }
-            val updatedPaths = HashMap<String, String>(sortedPages.size)
-            for (page in sortedPages) {
-                val absPath = bridge.resolveLocalFilePath(page.relPath) ?: return null
-                updatedPaths[pageLookupKey(diskManifest.sourceId, diskManifest.chapterId, page.index)] = absPath
+            val manifestText = bridge.readLocalText("$relDir/manifest.json")
+            val diskManifest = manifestText?.let {
+                runCatching { json.decodeFromString(LocalChapterManifest.serializer(), it) }.getOrNull()
+            }
+            if (diskManifest != null && diskManifest.pages.isNotEmpty()) {
+                val sortedPages = diskManifest.pages.sortedBy { it.index }
+                val updatedPaths = HashMap<String, String>(sortedPages.size)
+                for (page in sortedPages) {
+                    val absPath = bridge.resolveLocalFilePath(page.relPath) ?: return@withContext null
+                    updatedPaths[pageLookupKey(diskManifest.sourceId, diskManifest.chapterId, page.index)] = absPath
+                }
+                localPagePathByKey = localPagePathByKey + updatedPaths
+                return@withContext ChapterPages(
+                    id = diskManifest.chapterId,
+                    pages = sortedPages.map { it.url },
+                )
+            }
+
+            val storedChapter = manifestStore.getChapterManifest(sourceId, chapterId) ?: return@withContext null
+            if (storedChapter.pageUrls.isEmpty()) return@withContext null
+            val updatedPaths = HashMap<String, String>(storedChapter.pageUrls.size)
+            for (index in storedChapter.pageUrls.indices) {
+                val relPath = "$relDir/${pageFileName(index)}"
+                val absPath = bridge.resolveLocalFilePath(relPath) ?: return@withContext null
+                updatedPaths[pageLookupKey(sourceId, chapterId, index)] = absPath
             }
             localPagePathByKey = localPagePathByKey + updatedPaths
-            return ChapterPages(
-                id = diskManifest.chapterId,
-                pages = sortedPages.map { it.url },
-            )
+            ChapterPages(id = storedChapter.chapterId, pages = storedChapter.pageUrls)
         }
-
-        val storedChapter = manifestStore.getChapterManifest(sourceId, chapterId) ?: return null
-        if (storedChapter.pageUrls.isEmpty()) return null
-        val updatedPaths = HashMap<String, String>(storedChapter.pageUrls.size)
-        for (index in storedChapter.pageUrls.indices) {
-            val relPath = "$relDir/${pageFileName(index)}"
-            val absPath = bridge.resolveLocalFilePath(relPath) ?: return null
-            updatedPaths[pageLookupKey(sourceId, chapterId, index)] = absPath
-        }
-        localPagePathByKey = localPagePathByKey + updatedPaths
-        return ChapterPages(id = storedChapter.chapterId, pages = storedChapter.pageUrls)
-    }
 
     suspend fun readOfflineSeriesDetails(sourceId: String, mangaId: String): MangaDetails? {
         flushPendingRecords()
@@ -1096,17 +1097,12 @@ internal class CacheManager(
                 val images = byIndex.values
                     .sortedBy { it.pageIndex }
                     .map { p ->
-                        val localUri = if (p.isLocal && p.localRelPath != null) {
-                            bridge.resolveLocalFileUri(p.localRelPath)
-                        } else {
-                            null
-                        }
                         CachedImageEntry(
                             pageIndex = p.pageIndex,
                             url = p.url,
                             diskKey = p.diskKey,
                             localRelPath = p.localRelPath,
-                            localUri = localUri,
+                            localUri = null,
                             bytes = p.bytes,
                             widthPx = p.widthPx,
                             heightPx = p.heightPx,
@@ -1395,11 +1391,6 @@ internal class CacheManager(
         var actualRemaining = readCombinedAutoDiskSize(imageDisk, metaDisk)
         if (actualRemaining <= budget) return
 
-        if (budget == 0L) {
-            clearAutoCachesOnly()
-            return
-        }
-
         val repo = repositoryProvider()
         val seenKeys = HashSet<String>()
         var estimatedRemaining = actualRemaining
@@ -1424,27 +1415,33 @@ internal class CacheManager(
             candidates.forEach { seenKeys.add(it.diskKey) }
 
             val evictedKeys = ArrayList<String>(candidates.size)
+            val processedCandidates = ArrayList<CachedImageRecord>(candidates.size)
+            val diskKeysToRemove = ArrayList<String>(candidates.size)
             for (candidate in candidates) {
+                processedCandidates.add(candidate)
                 if (candidate.category == CachedImageCategory.METADATA) {
                     runCatching { repo.removeDiskEntryByKey(candidate.diskKey) }
                     evictedKeys.add(candidate.diskKey)
                     estimatedRemaining = (estimatedRemaining - candidate.bytes).coerceAtLeast(0L)
                 } else if (imageDisk != null) {
-                    val removed = withContext(ioDispatcher) {
-                        runCatching { imageDisk.remove(candidate.diskKey) }.getOrDefault(false)
-                    }
-                    if (removed || candidate.bytes > 0L) {
-                        evictedKeys.add(candidate.diskKey)
-                        estimatedRemaining = (estimatedRemaining - candidate.bytes).coerceAtLeast(0L)
-                    }
+                    diskKeysToRemove.add(candidate.diskKey)
+                    estimatedRemaining = (estimatedRemaining - candidate.bytes).coerceAtLeast(0L)
                 } else {
                     evictedKeys.add(candidate.diskKey)
                 }
 
-                if (estimatedRemaining <= budget) {
-                    actualRemaining = readCombinedAutoDiskSize(imageDisk, metaDisk)
-                    if (actualRemaining <= budget) break
-                    estimatedRemaining = actualRemaining
+                if (estimatedRemaining <= budget) break
+            }
+            val disk = imageDisk
+            if (diskKeysToRemove.isNotEmpty() && disk != null) {
+                val removedImageKeys = withContext(ioDispatcher) {
+                    diskKeysToRemove.filter { runCatching { disk.remove(it) }.getOrDefault(false) }
+                }.toHashSet()
+                for (candidate in processedCandidates) {
+                    if (candidate.category == CachedImageCategory.METADATA) continue
+                    if (candidate.diskKey in removedImageKeys || candidate.bytes > 0L) {
+                        evictedKeys.add(candidate.diskKey)
+                    }
                 }
             }
 
@@ -1458,21 +1455,6 @@ internal class CacheManager(
 
         flushPendingRecords()
         manifestStore.pruneDanglingManifests()
-
-        if (actualRemaining > budget) {
-            val imageDiskBytes = runCatching { imageDisk?.size ?: 0L }.getOrDefault(0L)
-            if (imageDiskBytes > 0L) {
-                runCatching { memoryCacheProvider()?.clear() }
-                withContext(ioDispatcher) { runCatching { imageDisk?.clear() } }
-                manifestStore.deleteCachedImagesByCategory(CachedImageCategory.PAGE, includeLocal = false)
-                manifestStore.deleteCachedImagesByCategory(CachedImageCategory.COVER, includeLocal = false)
-                manifestStore.pruneDanglingManifests()
-                actualRemaining = readCombinedAutoDiskSize(imageDisk, metaDisk)
-            }
-        }
-        if (actualRemaining > budget) {
-            clearAutoCachesOnly()
-        }
     }
 
     suspend fun clearAutoCachesOnly() {
