@@ -42,6 +42,9 @@ class HistoryFormattingTest {
         assertEquals("Ch. 12/40", formatHistoryChapterProgress(entry(12.0, 40, "Chapter 12")))
         assertEquals("Ch. 12/40 · The Storm", formatHistoryChapterProgress(entry(12.0, 40, "The Storm")))
         assertEquals("Ch. 12", formatHistoryChapterProgress(entry(12.0, null, "")))
+        assertEquals("Ch. 590", formatHistoryChapterProgress(entry(590.0, 46, "Chapter 590")))
+        assertEquals("Ch. 12.5/13", formatHistoryChapterProgress(entry(12.5, 13, "Chapter 12.5")))
+        assertEquals("Ch. 12.5", formatHistoryChapterProgress(entry(12.5, 12, "Chapter 12.5")))
         assertEquals("Special", formatHistoryChapterProgress(entry(null, 40, "Special")))
     }
 }

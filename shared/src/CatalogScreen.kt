@@ -173,7 +173,9 @@ internal fun formatHistoryChapterProgress(entry: HistoryCheckpoint): String {
     val total = entry.chapterTotal
     if (num != null && num >= 0.0) {
         val numText = formatChapterNumber(num)
-        val base = if (total != null && total > 0) "Ch. $numText/$total" else "Ch. $numText"
+        // A total below the chapter number means the two came from different chapter listings, so
+        // print the chapter alone instead of an impossible "Ch. 590/46".
+        val base = if (total != null && total >= num) "Ch. $numText/$total" else "Ch. $numText"
         val rawTitle = entry.chapterTitle.trim()
         val isRedundant = rawTitle.isEmpty() ||
             rawTitle.equals("Chapter $numText", ignoreCase = true) ||
