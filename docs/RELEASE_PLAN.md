@@ -92,6 +92,7 @@ git push origin v1.0.0
 ```
 `.github/workflows/release.yml` runs `./kotlin test -m shared`, executes `./scripts/release.sh`, and creates the GitHub Release with screenshots and `CHANGELOG.md` highlights.
 The tag is the version: `scripts/set-android-version.sh` writes `versionCode` (`major*10000 + minor*100 + patch`) and `versionName` into `androidApp/module.yaml` before the Android build, and refuses a version that is not newer than the latest tag.
+`./scripts/release-notes.sh v1.2.0` renders the release page notes from the `CHANGELOG.md` section for that tag.
 
 ### Option B — Manual Local Publish via `gh` CLI
 
@@ -103,6 +104,7 @@ gh release create v1.0.0 dist/release/* \
   --title "Fana Cumik v1.0.0" \
   --notes-file CHANGELOG.md
 ```
+`./scripts/release-notes.sh v1.2.0` renders the release page notes from the `CHANGELOG.md` section for that tag.
 
 ---
 
