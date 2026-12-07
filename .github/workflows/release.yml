@@ -65,15 +65,8 @@ jobs:
           if [ -n "${KEYSTORE_B64:-}" ]; then
             printf '%s' "$KEYSTORE_B64" | base64 -d > androidApp/release.keystore
           else
-            echo "No ANDROID_KEYSTORE_BASE64 secret; generating an ephemeral CI keystore."
-            ./kotlin tool generate-keystore \
-              --properties-file androidApp/keystore.properties \
-              --dn "CN=Fana Cumik CI,O=MasFana"
-            # generate-keystore writes relative to the working directory.
-            if [ -f release.keystore ] && [ ! -f androidApp/release.keystore ]; then
-              mv release.keystore androidApp/release.keystore
-            fi
-            write_props
+            echo "::error::ANDROID_KEYSTORE_BASE64 is not set; refusing to sign a release with a throwaway key (in-place updates would break)."
+            exit 1
           fi
           ls -l androidApp/release.keystore androidApp/keystore.properties
 
@@ -89,6 +82,26 @@ jobs:
           APPIMAGETOOL_BIN: /tmp/appimagetool
           REQUIRE_APPIMAGE: "1"
         run: ./scripts/release.sh
+      - name: Verify Android release signer
+        env:
+          EXPECTED_CERT_SHA256: ${{ secrets.ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          APK=dist/release/fana-cumik-android-release.apk
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(ls -1 "$SDK"/build-tools/*/apksigner | sort -V | tail -1)"
+          CERTS="$("$APKSIGNER" verify --print-certs "$APK")"
+          echo "$CERTS"
+          if grep -q "CN=Android Debug" <<<"$CERTS"; then
+            echo "::error::release APK is signed with the Android debug key"
+            exit 1
+          fi
+          if [ -z "${EXPECTED_CERT_SHA256:-}" ]; then
+            echo "::warning::ANDROID_CERT_SHA256 is not set; only the debug-key check ran"
+          elif ! grep -qi "SHA-256 digest: ${EXPECTED_CERT_SHA256}" <<<"$CERTS"; then
+            echo "::error::release APK signer does not match ANDROID_CERT_SHA256"
+            exit 1
+          fi
 
       - name: Upload Linux & Android artifacts
         uses: actions/upload-artifact@v4
@@ -167,6 +180,7 @@ jobs:
           ### Direct Latest Downloads
           - **Android APK (API 24+):** [`fana-cumik-android-release.apk`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-android-release.apk)
           - **Android App Bundle:** [`fana-cumik-android-release.aab`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-android-release.aab)
+          - **Android obfuscation map (retrace crash traces):** [`fana-cumik-mapping.zip`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-mapping.zip) — `retrace -verbose fana-cumik-mapping.zip trace.txt`
           - **Desktop JAR (Java 21+):** [`fana-cumik-desktop.jar`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-desktop.jar)
           - **Desktop Linux x64 AppImage:** [`fana-cumik-linux-x64.AppImage`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-linux-x64.AppImage)
           - **Desktop Linux x64 Bundle:** [`fana-cumik-linux-x64.tar.xz`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-linux-x64.tar.xz)
@@ -194,6 +208,7 @@ jobs:
           files: |
             dist/release/fana-cumik-android-release.apk
             dist/release/fana-cumik-android-release.aab
+            dist/release/fana-cumik-mapping.zip
             dist/release/fana-cumik-desktop.jar
             dist/release/fana-cumik-linux-x64.AppImage
             dist/release/fana-cumik-linux-x64.tar.xz

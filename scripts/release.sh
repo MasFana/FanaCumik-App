@@ -8,6 +8,8 @@ VERSION="${RELEASE_VERSION:-1.0.0}"
 VERSION="${VERSION#v}"
 APP_VERSION="${VERSION%%-*}"
 APP_NAME="Fana Cumik"
+# The release tag is the source of truth for the Android versionCode/versionName.
+"$ROOT_DIR/scripts/set-android-version.sh" "v${VERSION}"
 DIST_ANDROID="$ROOT_DIR/dist/android"
 DIST_DESKTOP="$ROOT_DIR/dist/desktop"
 
@@ -21,6 +23,18 @@ cp "build/tasks/_androidApp_buildAndroidRelease/gradle-project-release.apk" \
    "$DIST_ANDROID/fana-cumik-${VERSION}-release.apk"
 cp "build/tasks/_androidApp_bundleAndroid/gradle-project-release.aab" \
    "$DIST_ANDROID/fana-cumik-${VERSION}-release.aab"
+MAPPING_SRC="build/tasks/_androidApp_buildAndroidRelease/gradle-project/build/_androidApp/outputs/mapping/release/mapping.txt"
+if [ ! -f "$MAPPING_SRC" ]; then
+  echo "ERROR: R8 mapping.txt not found at $MAPPING_SRC; cannot release without a symbolication map" >&2
+  exit 1
+fi
+# Zipped: the raw map is tens of MB and ReTrace reads a zip directly.
+python3 - "$MAPPING_SRC" "$DIST_ANDROID/fana-cumik-${VERSION}-mapping.zip" <<'PY'
+import sys, zipfile
+src, out = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+    z.write(src, "mapping.txt")
+PY
 
 echo "==> [2/4] Packaging Desktop release executable JAR..."
 ./kotlin package -m desktopApp -v release -f executable-jar
@@ -184,6 +198,7 @@ rm -rf "$DIST_RELEASE"
 mkdir -p "$DIST_RELEASE"
 cp "$DIST_ANDROID/fana-cumik-${VERSION}-release.apk" "$DIST_RELEASE/fana-cumik-android-release.apk"
 cp "$DIST_ANDROID/fana-cumik-${VERSION}-release.aab" "$DIST_RELEASE/fana-cumik-android-release.aab"
+cp "$DIST_ANDROID/fana-cumik-${VERSION}-mapping.zip" "$DIST_RELEASE/fana-cumik-mapping.zip"
 cp "$OPT_JAR" "$DIST_RELEASE/fana-cumik-desktop.jar"
 if [ -f "$DIST_DESKTOP/fana-cumik-${VERSION}-linux-x64.tar.xz" ]; then
   cp "$DIST_DESKTOP/fana-cumik-${VERSION}-linux-x64.tar.xz" "$DIST_RELEASE/fana-cumik-linux-x64.tar.xz"

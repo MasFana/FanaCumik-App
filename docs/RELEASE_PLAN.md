@@ -39,8 +39,9 @@ Add these 4 repository secrets so `.github/workflows/release.yml` signs every ta
 | `ANDROID_KEYSTORE_PASSWORD` | Your keystore password |
 | `ANDROID_KEY_ALIAS` | `fanacumik` |
 | `ANDROID_KEY_PASSWORD` | Your key password |
+| `ANDROID_CERT_SHA256` | Certificate fingerprint of that keystore: `keytool -list -v -keystore androidApp/release.keystore -alias fanacumik` → the `SHA256:` value |
 
-> If omitted in CI, `.github/workflows/release.yml` generates a temporary release key automatically so the workflow never fails, though updates across releases require a persistent keystore.
+> `ANDROID_KEYSTORE_BASE64` is required: the workflow fails instead of generating a temporary key, because a different key per release breaks in-place updates. `ANDROID_CERT_SHA256` makes CI verify the shipped APK carries that certificate.
 
 ### A2. Cloudflare Pages secrets (web build → `app.fmo.qzz.io`)
 
@@ -74,6 +75,7 @@ To guarantee `https://github.com/MasFana/FanaCumik-App/releases/latest/download/
 - `fana-cumik-android-release.aab`
 - `fana-cumik-desktop.jar`
 - `fana-cumik-linux-x64.tar.xz`
+- `fana-cumik-mapping.zip` (R8 map, for retracing crash traces)
 - `SHA256SUMS.txt`
 
 `./scripts/release.sh` automatically populates both `dist/{android,desktop}/` (versioned) and `dist/release/` (version-neutral + `SHA256SUMS.txt`).
@@ -89,6 +91,7 @@ git tag -a v1.0.0 -m "Fana Cumik v1.0.0"
 git push origin v1.0.0
 ```
 `.github/workflows/release.yml` runs `./kotlin test -m shared`, executes `./scripts/release.sh`, and creates the GitHub Release with screenshots and `CHANGELOG.md` highlights.
+The tag is the version: `scripts/set-android-version.sh` writes `versionCode` (`major*10000 + minor*100 + patch`) and `versionName` into `androidApp/module.yaml` before the Android build, and refuses a version that is not newer than the latest tag.
 
 ### Option B — Manual Local Publish via `gh` CLI
 
