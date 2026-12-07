@@ -16,6 +16,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -104,6 +105,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -119,9 +121,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -810,9 +818,15 @@ internal fun DetailsScreen(
     onOpenSettings: () -> Unit,
     onPrimaryAction: (DetailsPrimaryAction) -> Unit,
     onOpenChapter: (Chapter) -> Unit,
+    supportsLocalDisk: Boolean = true,
     onSetChaptersRead: (Set<String>, Boolean) -> Unit = { _, _ -> },
+    onEnterChapterSelection: (String?) -> Unit = {},
+    onToggleChapterSelection: (String) -> Unit = {},
+    onSelectChapters: (Set<String>) -> Unit = {},
+    onClearChapterSelection: () -> Unit = {},
     localProgressFor: (String) -> ChapterDownloadProgress? = { null },
     onCacheChapterLocal: (Chapter) -> Unit = {},
+    onCacheChaptersLocal: (Set<String>) -> Unit = {},
     onCancelChapterLocal: (String) -> Unit = {},
     onDeleteChapterLocal: (String) -> Unit = {},
     onCacheSeriesLocal: () -> Unit = {},
@@ -828,9 +842,8 @@ internal fun DetailsScreen(
     var confirmDeleteLocalSeries by remember(mangaKey) { mutableStateOf(false) }
     var chapterSortNewestFirst by remember(mangaKey) { mutableStateOf(true) }
     var chapterFilter by remember(mangaKey) { mutableStateOf("All") }
-    var selectingChapters by rememberSaveable(mangaKey) { mutableStateOf(false) }
-    var selectedChapterIds by rememberSaveable(mangaKey) { mutableStateOf(emptyList<String>()) }
-    val selectedChapterIdSet = remember(selectedChapterIds) { selectedChapterIds.toSet() }
+    val selectingChapters = state.selectingChapters
+    val selectedChapterIds = state.selectedChapterIds
     val visibleChapters = remember(state.chapters, chapterSortNewestFirst, chapterFilter, state.historyByChapterId) {
         val filtered = when (chapterFilter) {
             "Unread" -> state.chapters.filter { state.historyByChapterId[it.id]?.completed != true }
@@ -852,24 +865,96 @@ internal fun DetailsScreen(
             state.chapters.count { lookup(it.id)?.isCompleted == true }
         }
     }
+    val hasDownloadableSelection by remember(selectingChapters, selectedChapterIds) {
+        derivedStateOf {
+            if (!selectingChapters || !supportsLocalDisk || selectedChapterIds.isEmpty()) {
+                false
+            } else {
+                val lookup = latestLocalProgressFor
+                selectedChapterIds.any { id ->
+                    val prog = lookup(id)
+                    prog?.isRunning != true && prog?.isCompleted != true
+                }
+            }
+        }
+    }
     val firstChapterId = remember(state.chapters) { state.chapters.firstOrNull()?.id }
     val requestDeleteLocalChapter = remember { { ch: Chapter -> confirmDeleteLocalChapter = ch } }
     Scaffold(
-        modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+        modifier = Modifier
+            .fillMaxSize()
+            .safeDrawingPadding()
+            .onPreviewKeyEvent { event ->
+                if (selectingChapters && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                    onClearChapterSelection()
+                    true
+                } else {
+                    false
+                }
+            },
         topBar = {
-            MinimalHeaderBar(
-                title = title.ifBlank { "Details" },
-                reduceMotion = reduceMotion,
-                isLoadingBarVisible = state.isRefreshing,
-                onBack = onBack,
-            ) {
-                RefreshIconButton(
-                    isRefreshing = state.isRefreshing || state.isLoading,
-                    onClick = onRefresh,
-                    contentDescription = "Refresh details",
-                )
-                IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
-                    Icon(AppIcons.Settings, contentDescription = "Settings", tint = MaterialTheme.colorScheme.onSurface)
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val wideTopBar = maxWidth >= 600.dp
+                AnimatedContent(
+                    targetState = selectingChapters,
+                    transitionSpec = {
+                        if (reduceMotion) {
+                            EnterTransition.None togetherWith ExitTransition.None
+                        } else {
+                            fadeIn(
+                                spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow,
+                                ),
+                            ) togetherWith fadeOut(tween(120))
+                        }
+                    },
+                    label = "details_topbar_selection",
+                ) { isSelecting ->
+                    if (isSelecting) {
+                        DetailsSelectionTopBar(
+                            selectedCount = selectedChapterIds.size,
+                            wide = wideTopBar,
+                            supportsLocalDisk = supportsLocalDisk,
+                            hasDownloadableSelection = hasDownloadableSelection,
+                            isLoadingBarVisible = state.isRefreshing,
+                            onExit = onClearChapterSelection,
+                            onMarkRead = { onSetChaptersRead(selectedChapterIds, true) },
+                            onMarkUnread = { onSetChaptersRead(selectedChapterIds, false) },
+                            onDownloadSelected = { onCacheChaptersLocal(selectedChapterIds) },
+                            onSelectAll = {
+                                onSelectChapters(visibleChapters.mapTo(LinkedHashSet(visibleChapters.size)) { it.id })
+                            },
+                            onSelectAllUnread = {
+                                val unread = LinkedHashSet<String>()
+                                for (ch in visibleChapters) {
+                                    if (state.historyByChapterId[ch.id]?.completed != true) unread.add(ch.id)
+                                }
+                                onSelectChapters(unread)
+                            },
+                            onClearSelection = { onSelectChapters(emptySet()) },
+                        )
+                    } else {
+                        MinimalHeaderBar(
+                            title = title.ifBlank { "Details" },
+                            reduceMotion = reduceMotion,
+                            isLoadingBarVisible = state.isRefreshing,
+                            onBack = onBack,
+                        ) {
+                            RefreshIconButton(
+                                isRefreshing = state.isRefreshing || state.isLoading,
+                                onClick = onRefresh,
+                                contentDescription = "Refresh details",
+                            )
+                            IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
+                                Icon(
+                                    AppIcons.Settings,
+                                    contentDescription = "Settings",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         },
@@ -1037,92 +1122,32 @@ internal fun DetailsScreen(
                             Spacer(Modifier.height(6.dp))
                         }
                         item(key = "chapters_toolbar", contentType = "chapters_toolbar") {
-                            if (selectingChapters) {
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                            ) {
+                                OutlinedButton(
+                                    onClick = { chapterSortNewestFirst = !chapterSortNewestFirst },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(34.dp),
                                 ) {
                                     Text(
-                                        text = "${selectedChapterIds.size} selected",
+                                        text = if (chapterSortNewestFirst) "Newest first" else "Oldest first",
                                         style = MaterialTheme.typography.labelMedium,
-                                        modifier = Modifier.align(Alignment.CenterVertically),
                                     )
-                                    OutlinedButton(
-                                        onClick = { selectedChapterIds = visibleChapters.map { it.id } },
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                        modifier = Modifier.height(34.dp),
-                                    ) {
-                                        Text("All", style = MaterialTheme.typography.labelMedium)
-                                    }
-                                    OutlinedButton(
-                                        onClick = { selectedChapterIds = emptyList() },
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                        modifier = Modifier.height(34.dp),
-                                    ) {
-                                        Text("None", style = MaterialTheme.typography.labelMedium)
-                                    }
-                                    OutlinedButton(
-                                        onClick = {
-                                            onSetChaptersRead(selectedChapterIdSet, true)
-                                            selectedChapterIds = emptyList()
-                                            selectingChapters = false
-                                        },
-                                        enabled = selectedChapterIds.isNotEmpty(),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                        modifier = Modifier.height(34.dp),
-                                    ) {
-                                        Text("Mark read", style = MaterialTheme.typography.labelMedium)
-                                    }
-                                    OutlinedButton(
-                                        onClick = {
-                                            onSetChaptersRead(selectedChapterIdSet, false)
-                                            selectedChapterIds = emptyList()
-                                            selectingChapters = false
-                                        },
-                                        enabled = selectedChapterIds.isNotEmpty(),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                        modifier = Modifier.height(34.dp),
-                                    ) {
-                                        Text("Mark unread", style = MaterialTheme.typography.labelMedium)
-                                    }
-                                    TextButton(
-                                        onClick = {
-                                            selectedChapterIds = emptyList()
-                                            selectingChapters = false
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                        modifier = Modifier.height(34.dp),
-                                    ) {
-                                        Text("Done", style = MaterialTheme.typography.labelMedium)
-                                    }
                                 }
-                            } else {
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                                ) {
-                                    OutlinedButton(
-                                        onClick = { chapterSortNewestFirst = !chapterSortNewestFirst },
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                for (filterOption in listOf("All", "Unread", "Saved")) {
+                                    FilterChip(
+                                        selected = chapterFilter == filterOption,
+                                        onClick = { chapterFilter = filterOption },
+                                        label = { Text(filterOption) },
                                         modifier = Modifier.height(34.dp),
-                                    ) {
-                                        Text(
-                                            text = if (chapterSortNewestFirst) "Newest first" else "Oldest first",
-                                            style = MaterialTheme.typography.labelMedium,
-                                        )
-                                    }
-                                    for (filterOption in listOf("All", "Unread", "Saved")) {
-                                        FilterChip(
-                                            selected = chapterFilter == filterOption,
-                                            onClick = { chapterFilter = filterOption },
-                                            label = { Text(filterOption) },
-                                            modifier = Modifier.height(34.dp),
-                                        )
-                                    }
+                                    )
+                                }
+                                if (!selectingChapters) {
                                     OutlinedButton(
-                                        onClick = { selectingChapters = true },
+                                        onClick = { onEnterChapterSelection(null) },
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                         modifier = Modifier.height(34.dp),
                                     ) {
@@ -1173,14 +1198,9 @@ internal fun DetailsScreen(
                                     animatedVisibilityScope = animatedVisibilityScope,
                                     onOpenChapter = onOpenChapter,
                                     selectionMode = selectingChapters,
-                                    selected = chapter.id in selectedChapterIdSet,
-                                    onToggleSelected = {
-                                        selectedChapterIds = if (chapter.id in selectedChapterIdSet) {
-                                            selectedChapterIds - chapter.id
-                                        } else {
-                                            selectedChapterIds + chapter.id
-                                        }
-                                    },
+                                    selected = chapter.id in selectedChapterIds,
+                                    onToggleSelected = onToggleChapterSelection,
+                                    onEnterSelection = onEnterChapterSelection,
                                     onCacheChapterLocal = onCacheChapterLocal,
                                     onCancelChapterLocal = onCancelChapterLocal,
                                     onRequestDeleteLocalChapter = requestDeleteLocalChapter,
@@ -1256,11 +1276,13 @@ private fun DetailsChapterRow(
     onOpenChapter: (Chapter) -> Unit,
     selectionMode: Boolean,
     selected: Boolean,
-    onToggleSelected: () -> Unit,
+    onToggleSelected: (String) -> Unit,
+    onEnterSelection: (String) -> Unit,
     onCacheChapterLocal: (Chapter) -> Unit,
     onCancelChapterLocal: (String) -> Unit,
     onRequestDeleteLocalChapter: (Chapter) -> Unit,
 ) {
+    val haptic = LocalHapticFeedback.current
     val label = remember(chapter) { formatChapterLabel(chapter) }
     val statusText = remember(cp) {
         when {
@@ -1310,15 +1332,45 @@ private fun DetailsChapterRow(
         } else {
             Modifier
         }
+        val rowBackground = if (selectionMode && selected) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+        } else {
+            MaterialTheme.colorScheme.surface.copy(alpha = 0f)
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 56.dp)
+                .clip(MaterialTheme.shapes.small)
+                .background(rowBackground)
                 .then(focusModifier)
                 .focusable()
-                .clickable { if (selectionMode) onToggleSelected() else onOpenChapter(chapter) }
-                .semantics { contentDescription = a11y }
-                .padding(horizontal = 4.dp, vertical = 8.dp),
+                .combinedClickable(
+                    onClickLabel = if (selectionMode) "Toggle chapter selection" else "Read chapter",
+                    onLongClickLabel = if (selectionMode) "Toggle chapter selection" else "Select chapter",
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (selectionMode) onToggleSelected(chapter.id) else onEnterSelection(chapter.id)
+                    },
+                    onClick = {
+                        if (selectionMode) onToggleSelected(chapter.id) else onOpenChapter(chapter)
+                    },
+                )
+                .semantics {
+                    contentDescription = a11y
+                    if (selectionMode) {
+                        role = Role.Checkbox
+                        this.selected = selected
+                    } else {
+                        customActions = listOf(
+                            CustomAccessibilityAction("Select chapter") {
+                                onEnterSelection(chapter.id)
+                                true
+                            },
+                        )
+                    }
+                }
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -3264,6 +3316,195 @@ private fun MinimalHeaderBar(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             actions()
+                        }
+                    }
+                }
+            }
+            if (isLoadingBarVisible) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .align(Alignment.BottomCenter),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailsSelectionTopBar(
+    selectedCount: Int,
+    wide: Boolean,
+    supportsLocalDisk: Boolean,
+    hasDownloadableSelection: Boolean,
+    isLoadingBarVisible: Boolean,
+    onExit: () -> Unit,
+    onMarkRead: () -> Unit,
+    onMarkUnread: () -> Unit,
+    onDownloadSelected: () -> Unit,
+    onSelectAll: () -> Unit,
+    onSelectAllUnread: () -> Unit,
+    onClearSelection: () -> Unit,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val hasSelection = selectedCount > 0
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 2.dp,
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onExit, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        imageVector = AppIcons.Close,
+                        contentDescription = "Exit selection",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Text(
+                    text = "$selectedCount selected",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                )
+                if (wide) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        TextButton(
+                            onClick = onSelectAll,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Text("All")
+                        }
+                        TextButton(
+                            onClick = onSelectAllUnread,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Text("Unread")
+                        }
+                        TextButton(
+                            onClick = onMarkRead,
+                            enabled = hasSelection,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Text("Mark read")
+                        }
+                        TextButton(
+                            onClick = onMarkUnread,
+                            enabled = hasSelection,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Text("Mark unread")
+                        }
+                        if (supportsLocalDisk) {
+                            TextButton(
+                                onClick = onDownloadSelected,
+                                enabled = hasDownloadableSelection,
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            ) {
+                                Text("Download")
+                            }
+                        }
+                        TextButton(
+                            onClick = onExit,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Text("Done")
+                        }
+                    }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
+                        IconButton(
+                            onClick = onMarkRead,
+                            enabled = hasSelection,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.CheckCircle,
+                                contentDescription = "Mark selected read",
+                            )
+                        }
+                        IconButton(
+                            onClick = onMarkUnread,
+                            enabled = hasSelection,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.MarkUnread,
+                                contentDescription = "Mark selected unread",
+                            )
+                        }
+                        if (supportsLocalDisk) {
+                            IconButton(
+                                onClick = onDownloadSelected,
+                                enabled = hasDownloadableSelection,
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Download,
+                                    contentDescription = "Download selected",
+                                )
+                            }
+                        }
+                        Box {
+                            IconButton(
+                                onClick = { menuExpanded = true },
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.MoreVert,
+                                    contentDescription = "Selection options",
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = menuExpanded,
+                                onDismissRequest = { menuExpanded = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Select all") },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onSelectAll()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Select all unread") },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onSelectAllUnread()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Clear selection") },
+                                    enabled = hasSelection,
+                                    onClick = {
+                                        menuExpanded = false
+                                        onClearSelection()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Done") },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onExit()
+                                    },
+                                )
+                            }
                         }
                     }
                 }

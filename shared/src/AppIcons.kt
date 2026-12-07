@@ -258,6 +258,27 @@ internal object AppIcons {
         }
     }
 
+    val MarkUnread: ImageVector by lazy {
+        icon("MarkUnread") {
+            moveTo(21f, 12f)
+            arcTo(9f, 9f, 0f, isMoreThanHalf = true, isPositiveArc = true, 3f, 12f)
+            arcTo(9f, 9f, 0f, isMoreThanHalf = true, isPositiveArc = true, 21f, 12f)
+            moveTo(8f, 12f)
+            lineTo(16f, 12f)
+        }
+    }
+
+    val MoreVert: ImageVector by lazy {
+        icon("MoreVert") {
+            moveTo(12f, 5.5f)
+            lineTo(12f, 6.5f)
+            moveTo(12f, 11.5f)
+            lineTo(12f, 12.5f)
+            moveTo(12f, 17.5f)
+            lineTo(12f, 18.5f)
+        }
+    }
+
     val Storage: ImageVector by lazy {
         icon("Storage") {
             moveTo(4f, 6f)

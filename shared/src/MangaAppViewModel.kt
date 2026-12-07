@@ -121,6 +121,8 @@ internal data class DetailsUiState(
     val isRefreshing: Boolean = false,
     val isStaleSavedData: Boolean = false,
     val error: String? = null,
+    val selectingChapters: Boolean = false,
+    val selectedChapterIds: Set<String> = emptySet(),
 )
 
 internal data class HistoryUiState(
@@ -316,6 +318,8 @@ internal class MangaAppViewModel(
         services.cacheManager.localCompletedChapters
 
     val isUnmeteredNetwork: StateFlow<Boolean> = services.isUnmeteredNetwork
+    val supportsLocalDisk: Boolean
+        get() = services.cacheManager.supportsLocalDisk
 
     private var browseJob: Job? = null
     private var searchDebounceJob: Job? = null
@@ -1025,17 +1029,70 @@ internal class MangaAppViewModel(
         }
     }
 
+    fun enterChapterSelection(initialChapterId: String? = null) {
+        _details.update { st ->
+            val nextSelected = if (initialChapterId != null) {
+                st.selectedChapterIds + initialChapterId
+            } else {
+                st.selectedChapterIds
+            }
+            st.copy(selectingChapters = true, selectedChapterIds = nextSelected)
+        }
+    }
+
+    fun toggleChapterSelection(chapterId: String) {
+        _details.update { st ->
+            val nextSelected = if (chapterId in st.selectedChapterIds) {
+                st.selectedChapterIds - chapterId
+            } else {
+                st.selectedChapterIds + chapterId
+            }
+            st.copy(selectingChapters = true, selectedChapterIds = nextSelected)
+        }
+    }
+
+    fun selectChapters(chapterIds: Set<String>) {
+        _details.update { st ->
+            st.copy(selectingChapters = true, selectedChapterIds = chapterIds)
+        }
+    }
+
+    fun clearChapterSelection(exitMode: Boolean = true) {
+        _details.update { st ->
+            st.copy(
+                selectingChapters = if (exitMode) false else st.selectingChapters,
+                selectedChapterIds = emptySet(),
+            )
+        }
+    }
+
     fun setChaptersRead(chapterIds: Set<String>, read: Boolean) {
         if (chapterIds.isEmpty()) return
         val st = _details.value
         val key = st.mangaKey ?: return
         val chapters = st.chapters.filter { it.id in chapterIds }
+        clearChapterSelection(exitMode = true)
         if (chapters.isEmpty()) return
         val title = st.details?.title ?: st.seedTitle
         val cover = st.details?.cover ?: st.seedCover
+        val total = st.chapters.size.takeIf { st.details != null && it > 0 }
+        val syncedAt = if (st.details != null && !st.isStaleSavedData) clockMs() else 0L
+        latestHistoryDirty = true
         viewModelScope.launch {
             flushPendingCheckpoint()
             historyWriteMutex.withLock {
+                if (!read) {
+                    val pending = pendingCheckpoint
+                    if (pending != null &&
+                        pending.sourceId == key.sourceId &&
+                        pending.mangaId == key.mangaId &&
+                        pending.chapterId in chapterIds
+                    ) {
+                        pendingCheckpoint = null
+                        lastPersistedSignature = null
+                        settleFlushEvents.tryEmit(null)
+                    }
+                }
                 runCatching {
                     if (read) {
                         services.history.markChaptersRead(
@@ -1044,6 +1101,8 @@ internal class MangaAppViewModel(
                             mangaTitle = title,
                             coverUrl = cover,
                             chapters = chapters.filter { st.historyByChapterId[it.id]?.completed != true },
+                            chapterTotal = total,
+                            chaptersSyncedAtMs = syncedAt,
                         )
                     } else {
                         services.history.markChaptersUnread(
@@ -1054,6 +1113,24 @@ internal class MangaAppViewModel(
                     }
                 }
             }
+        }
+    }
+
+    fun cacheChaptersLocal(chapterIds: Set<String>) {
+        if (chapterIds.isEmpty()) return
+        val d = _details.value
+        val key = d.mangaKey ?: return
+        val selected = d.chapters.filter { it.id in chapterIds }.asReversed()
+        clearChapterSelection(exitMode = true)
+        if (selected.isEmpty()) return
+        val title = d.details?.title?.takeIf { it.isNotBlank() } ?: d.seedTitle
+        val cover = d.details?.cover?.takeIf { it.isNotBlank() } ?: d.seedCover
+        val details = d.details
+        viewModelScope.launch {
+            if (details != null) {
+                runCatching { services.cacheManager.syncSeriesManifest(key.sourceId, details) }
+            }
+            services.cacheManager.enqueueLocalSeries(key, title, cover, selected)
         }
     }
 
@@ -2324,6 +2401,10 @@ internal class MangaAppViewModel(
         }
         if (top == AppRoute.History && _history.value.searchExpanded) {
             setHistorySearchExpanded(false)
+            return
+        }
+        if (top is AppRoute.Details && _details.value.selectingChapters) {
+            clearChapterSelection(exitMode = true)
             return
         }
         if (stack.size > 1) {

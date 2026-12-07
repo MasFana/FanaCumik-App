@@ -273,12 +273,18 @@ fun App() {
                                 val isReread = detailsState.historyByChapterId[ch.id]?.completed == true
                                 vm.openChapterFromDetails(ch, isReread = isReread)
                             },
+                            supportsLocalDisk = vm.supportsLocalDisk,
                             onSetChaptersRead = vm::setChaptersRead,
+                            onEnterChapterSelection = vm::enterChapterSelection,
+                            onToggleChapterSelection = vm::toggleChapterSelection,
+                            onSelectChapters = vm::selectChapters,
+                            onClearChapterSelection = { vm.clearChapterSelection(exitMode = true) },
                             localProgressFor = { id ->
                                 localDownloadsState.value[ChapterDownloadKey(route.mangaKey, id)]
                                     ?: localCompletedState.value[route.mangaKey]?.get(id)
                             },
                             onCacheChapterLocal = vm::cacheChapterLocal,
+                            onCacheChaptersLocal = vm::cacheChaptersLocal,
                             onCancelChapterLocal = vm::cancelChapterLocal,
                             onDeleteChapterLocal = vm::deleteChapterLocal,
                             onCacheSeriesLocal = vm::cacheSeriesLocal,

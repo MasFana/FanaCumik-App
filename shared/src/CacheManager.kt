@@ -248,6 +248,9 @@ internal class CacheManager(
         ) : PendingOp
     }
 
+    val supportsLocalDisk: Boolean
+        get() = bridge.supportsDisk
+
     private val localWarmMutex = Mutex()
     private val downloadMutex = Mutex()
     private val chapterDownloadSemaphore = Semaphore(MAX_CONCURRENT_CHAPTER_DOWNLOADS)
@@ -747,54 +750,13 @@ internal class CacheManager(
         chapter: Chapter,
         forceRefresh: Boolean = false,
     ) {
-        if (!bridge.supportsDisk) return
-        scope.launch {
-            if (!localWarmed) {
-                warmLocalIndex()
-            }
-            val key = ChapterDownloadKey(mangaKey, chapter.id)
-            downloadMutex.withLock {
-                val existingJob = activeDownloadJobs[key]
-                if (existingJob != null && existingJob.isActive) return@withLock
-                if (!forceRefresh) {
-                    val alreadyCompleted = _localCompletedChapters.value[mangaKey]?.get(chapter.id)?.isCompleted == true
-                    if (alreadyCompleted) return@withLock
-                }
-
-                updateChapterDownloadProgress(
-                    mangaKey = mangaKey,
-                    progress = ChapterDownloadProgress(
-                        chapterId = chapter.id,
-                        downloadedPages = 0,
-                        totalPages = 0,
-                        isCompleted = false,
-                        isRunning = true,
-                    ),
-                )
-
-                lateinit var job: Job
-                job = scope.launch(ioDispatcher) {
-                    try {
-                        chapterDownloadSemaphore.withPermit {
-                            executeChapterDownload(
-                                mangaKey = mangaKey,
-                                mangaTitle = mangaTitle,
-                                coverUrl = coverUrl,
-                                chapter = chapter,
-                                forceRefresh = forceRefresh,
-                            )
-                        }
-                    } finally {
-                        withContext(NonCancellable) {
-                            downloadMutex.withLock {
-                                if (activeDownloadJobs[key] === job) activeDownloadJobs.remove(key)
-                            }
-                        }
-                    }
-                }
-                activeDownloadJobs[key] = job
-            }
-        }
+        enqueueLocalChapters(
+            mangaKey = mangaKey,
+            mangaTitle = mangaTitle,
+            coverUrl = coverUrl,
+            chapters = listOf(chapter),
+            forceRefresh = forceRefresh,
+        )
     }
 
     fun enqueueLocalSeries(
@@ -803,14 +765,73 @@ internal class CacheManager(
         coverUrl: String,
         chapters: List<Chapter>,
     ) {
+        enqueueLocalChapters(
+            mangaKey = mangaKey,
+            mangaTitle = mangaTitle,
+            coverUrl = coverUrl,
+            chapters = chapters,
+            forceRefresh = false,
+        )
+    }
+
+    private fun enqueueLocalChapters(
+        mangaKey: MangaKey,
+        mangaTitle: String,
+        coverUrl: String,
+        chapters: List<Chapter>,
+        forceRefresh: Boolean,
+    ) {
         if (!bridge.supportsDisk || chapters.isEmpty()) return
-        for (chapter in chapters) {
-            enqueueLocalChapter(
-                mangaKey = mangaKey,
-                mangaTitle = mangaTitle,
-                coverUrl = coverUrl,
-                chapter = chapter,
-            )
+        scope.launch {
+            if (!localWarmed) {
+                warmLocalIndex()
+            }
+            val pendingProgress = LinkedHashMap<ChapterDownloadKey, ChapterDownloadProgress>(chapters.size)
+            downloadMutex.withLock {
+                val completedForManga = if (forceRefresh) null else _localCompletedChapters.value[mangaKey]
+                for (chapter in chapters) {
+                    val key = ChapterDownloadKey(mangaKey, chapter.id)
+                    if (key in pendingProgress) continue
+                    val existingJob = activeDownloadJobs[key]
+                    if (existingJob != null && existingJob.isActive) continue
+                    if (!forceRefresh && completedForManga?.get(chapter.id)?.isCompleted == true) continue
+
+                    pendingProgress[key] = ChapterDownloadProgress(
+                        chapterId = chapter.id,
+                        downloadedPages = 0,
+                        totalPages = 0,
+                        isCompleted = false,
+                        isRunning = true,
+                    )
+
+                    lateinit var job: Job
+                    job = scope.launch(ioDispatcher) {
+                        try {
+                            chapterDownloadSemaphore.withPermit {
+                                executeChapterDownload(
+                                    mangaKey = mangaKey,
+                                    mangaTitle = mangaTitle,
+                                    coverUrl = coverUrl,
+                                    chapter = chapter,
+                                    forceRefresh = forceRefresh,
+                                )
+                            }
+                        } finally {
+                            withContext(NonCancellable) {
+                                downloadMutex.withLock {
+                                    if (activeDownloadJobs[key] === job) activeDownloadJobs.remove(key)
+                                }
+                            }
+                        }
+                    }
+                    activeDownloadJobs[key] = job
+                }
+            }
+            if (pendingProgress.isNotEmpty()) {
+                _downloadProgress.update { current ->
+                    if (current.isEmpty()) pendingProgress else current + pendingProgress
+                }
+            }
         }
     }
 
