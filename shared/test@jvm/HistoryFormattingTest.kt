@@ -20,4 +20,28 @@ class HistoryFormattingTest {
         assertEquals("just now", formatRelativeTime(nowMs - 30_000L, nowMs))
         assertEquals("3h ago", formatRelativeTime(nowMs - 3L * 3_600_000L, nowMs))
     }
+
+    @Test
+    fun `history chapter progress shows position over total and drops redundant titles`() {
+        fun entry(number: Double?, total: Int?, title: String) = HistoryCheckpoint(
+            sourceId = "src",
+            mangaId = "m",
+            chapterId = "c",
+            mangaTitle = "M",
+            chapterTitle = title,
+            pageIndex = 0,
+            pageCount = 1,
+            offsetFraction = 0f,
+            completed = false,
+            updatedAtMs = 0L,
+            chapterNumber = number,
+            chapterTotal = total,
+        )
+
+        assertEquals("Ch. 12/40", formatHistoryChapterProgress(entry(12.0, 40, "Ch. 12")))
+        assertEquals("Ch. 12/40", formatHistoryChapterProgress(entry(12.0, 40, "Chapter 12")))
+        assertEquals("Ch. 12/40 · The Storm", formatHistoryChapterProgress(entry(12.0, 40, "The Storm")))
+        assertEquals("Ch. 12", formatHistoryChapterProgress(entry(12.0, null, "")))
+        assertEquals("Special", formatHistoryChapterProgress(entry(null, 40, "Special")))
+    }
 }

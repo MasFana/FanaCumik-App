@@ -168,6 +168,22 @@ internal fun formatChapterLabel(chapter: Chapter): String {
     }
 }
 
+internal fun formatHistoryChapterProgress(entry: HistoryCheckpoint): String {
+    val num = entry.chapterNumber
+    val total = entry.chapterTotal
+    if (num != null && num >= 0.0) {
+        val numText = formatChapterNumber(num)
+        val base = if (total != null && total > 0) "Ch. $numText/$total" else "Ch. $numText"
+        val rawTitle = entry.chapterTitle.trim()
+        val isRedundant = rawTitle.isEmpty() ||
+            rawTitle.equals("Chapter $numText", ignoreCase = true) ||
+            rawTitle.equals("Ch. $numText", ignoreCase = true) ||
+            rawTitle.equals(numText, ignoreCase = true)
+        return if (isRedundant) base else "$base · $rawTitle"
+    }
+    return entry.chapterTitle
+}
+
 internal fun formatBytes(bytes: Long): String {
     if (bytes < 1024L) return "$bytes B"
     val kb = bytes / 1024.0
@@ -357,10 +373,11 @@ internal fun SourcesScreen(
                                                     maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
+                                                val chapterText = formatHistoryChapterProgress(latest)
                                                 val progress = if (latest.completed) {
-                                                    "${latest.chapterTitle} · Read"
+                                                    "$chapterText · Read"
                                                 } else {
-                                                    "${latest.chapterTitle} · Page ${latest.pageIndex + 1} of ${latest.pageCount}"
+                                                    "$chapterText · Page ${latest.pageIndex + 1} of ${latest.pageCount}"
                                                 }
                                                 Text(
                                                     text = progress,
@@ -370,16 +387,22 @@ internal fun SourcesScreen(
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
                                             }
-                                            val trimmedCh = latest.chapterTitle.trim()
-                                            val shortCh = if (trimmedCh.startsWith("Chapter ", ignoreCase = true)) {
-                                                "Ch. ${trimmedCh.substring(8)}"
+                                            val num = latest.chapterNumber
+                                            val shortCh = if (num != null && num >= 0.0) {
+                                                "Ch. ${formatChapterNumber(num)}"
                                             } else {
-                                                trimmedCh
+                                                val trimmedCh = latest.chapterTitle.trim()
+                                                if (trimmedCh.startsWith("Chapter ", ignoreCase = true)) {
+                                                    "Ch. ${trimmedCh.substring(8)}"
+                                                } else {
+                                                    trimmedCh
+                                                }
                                             }
+                                            val resumeVerb = if (latest.completed) "Continue" else "Resume"
                                             val resumeLabel = when {
-                                                shortCh.isEmpty() -> "Resume"
-                                                shortCh.startsWith("Ch.") -> "Resume $shortCh"
-                                                else -> "Resume · $shortCh"
+                                                shortCh.isEmpty() -> resumeVerb
+                                                shortCh.startsWith("Ch.") -> "$resumeVerb $shortCh"
+                                                else -> "$resumeVerb · $shortCh"
                                             }
                                             Button(
                                                 onClick = onContinueReading,
@@ -1967,7 +1990,7 @@ internal fun HistoryScreen(
                                                         overflow = TextOverflow.Ellipsis,
                                                     )
                                                     Text(
-                                                        text = entry.chapterTitle,
+                                                        text = formatHistoryChapterProgress(entry),
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                         maxLines = 1,

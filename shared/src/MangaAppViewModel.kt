@@ -1,5 +1,6 @@
 package com.masfana.fanacumik
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil3.PlatformContext
@@ -39,15 +40,32 @@ internal sealed interface AppRoute {
 internal fun chapterHeroKey(sourceId: String, mangaId: String, chapterId: String): String =
     "chapter_title|$sourceId|$mangaId|$chapterId"
 
-// Local reads finish in a few ms; hold the spinner briefly so the pull gesture visibly completes.
+// Local reads finish in a few ms; hold spinner briefly so pull gesture visibly completes.
 private const val MIN_REFRESH_SPINNER_MS = 350L
+private const val HISTORY_PULL_COOLDOWN_MS = 60_000L
+private const val HISTORY_PASSIVE_SYNC_TTL_MS = 3_600_000L
+private const val RATE_LIMIT_COOLDOWN_MS = 60_000L
 
+internal fun reconcileWebtoonSegments(
+    segments: List<ReaderChapterSegment>,
+    freshChapters: List<Chapter>,
+): List<ReaderChapterSegment> {
+    if (segments.isEmpty()) return emptyList()
+    val indexById = HashMap<String, Int>(freshChapters.size)
+    freshChapters.forEachIndexed { idx, ch -> indexById[ch.id] = idx }
+    return segments.mapNotNull { seg ->
+        val newIdx = indexById[seg.chapter.id] ?: return@mapNotNull null
+        val fresh = freshChapters[newIdx]
+        if (seg.chapterIndex == newIdx && seg.chapter == fresh) seg else seg.copy(chapterIndex = newIdx, chapter = fresh)
+    }
+}
 internal fun deduplicateChapters(chapters: List<Chapter>): List<Chapter> {
     if (chapters.size <= 1) return chapters
     val seenIds = HashSet<String>(chapters.size)
     return chapters.filter { seenIds.add(it.id) }
 }
 
+@Immutable
 internal data class DetailsPrimaryAction(
     val label: String,
     val chapter: Chapter,
@@ -89,6 +107,7 @@ internal fun resolveDetailsPrimaryAction(
     }
 }
 
+@Immutable
 internal data class BrowseUiState(
     val sources: List<Source> = emptyList(),
     val sourcesLoading: Boolean = true,
@@ -107,6 +126,7 @@ internal data class BrowseUiState(
     val latestHistory: HistoryCheckpoint? = null,
 )
 
+@Immutable
 internal data class DetailsUiState(
     val mangaKey: MangaKey? = null,
     val seedTitle: String = "",
@@ -125,12 +145,14 @@ internal data class DetailsUiState(
     val selectedChapterIds: Set<String> = emptySet(),
 )
 
+@Immutable
 internal data class HistoryUiState(
     val items: List<HistoryCheckpoint> = emptyList(),
     val searchQuery: String = "",
     val searchExpanded: Boolean = false,
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
+    val isSyncingChapters: Boolean = false,
     val isLoadingMore: Boolean = false,
     val hasMore: Boolean = true,
     val error: String? = null,
@@ -149,12 +171,14 @@ internal data class RestoreTarget(
     val isRereadPending: Boolean,
 )
 
+@Immutable
 internal data class ReaderUiState(
     val mangaKey: MangaKey? = null,
     val mangaTitle: String = "",
     val coverUrl: String = "",
     val chapters: List<Chapter> = emptyList(),
     val currentChapterIndex: Int = -1,
+    val hasAuthoritativeChapterList: Boolean = true,
     val mode: ReaderMode = ReaderMode.WEBTOON,
     val isLoadingManifest: Boolean = false,
     val isStaleManifest: Boolean = false,
@@ -321,6 +345,7 @@ internal class MangaAppViewModel(
     val supportsLocalDisk: Boolean
         get() = services.cacheManager.supportsLocalDisk
 
+
     private var browseJob: Job? = null
     private var searchDebounceJob: Job? = null
     private var browseGeneration: Long = 0L
@@ -333,23 +358,31 @@ internal class MangaAppViewModel(
     private var sourcesGeneration: Long = 0L
     private var historyGeneration: Long = 0L
     private var manifestJob: Job? = null
+    private var readerSessionJob: Job? = null
+    private var readerSessionGeneration: Long = 0L
     private var autoNextJob: Job? = null
     private var modeObserveJob: Job? = null
     private var webtoonSegmentJob: Job? = null
-    private var coverBackfillJob: Job? = null
+    private var historyChapterSyncJob: Job? = null
+    private var historySyncGeneration = 0L
+    private var pendingFlushJob: Job? = null
     private val attemptedCoverBackfillKeys = HashSet<MangaKey>()
+    private val sourceRateLimitUntilMs = HashMap<String, Long>()
     private var readerTargetSize: ImageTargetSize? = null
 
     private val historyWriteMutex = Mutex()
     private var historyClearGeneration: Long = 0L
 
-    private data class PendingCheckpoint(
+    private class PendingCheckpoint(
         val sourceId: String,
         val mangaId: String,
         val chapterId: String,
         val mangaTitle: String,
         val coverUrl: String,
         val chapterTitle: String,
+        val chapterNumber: Double,
+        val chapterTotal: Int?,
+        val chaptersSyncedAtMs: Long,
         val pageIndex: Int,
         val pageCount: Int,
         val offsetFraction: Float,
@@ -422,7 +455,7 @@ internal class MangaAppViewModel(
             val latest = runCatching { services.history.latestGlobal() }.getOrNull()
             _browse.update { it.copy(latestHistory = latest) }
             if (latest != null) {
-                backfillMissingHistoryCovers(listOf(latest))
+                syncHistoryChapters(listOf(latest), explicitPull = false)
             }
         } else {
             latestHistoryDirty = true
@@ -482,9 +515,7 @@ internal class MangaAppViewModel(
         val map = runCatching {
             services.history.entriesForManga(detailsKey.sourceId, detailsKey.mangaId)
         }.getOrNull() ?: return
-        val latestManga = map.values.maxWithOrNull(
-            compareBy<HistoryCheckpoint> { it.updatedAtMs }.thenBy { it.chapterId },
-        )
+        val latestManga = map.values.latestCheckpoint()
         _details.update { st ->
             if (st.mangaKey != detailsKey) return@update st
             val (action, _) = resolveDetailsPrimaryAction(st.chapters, map, latestManga)
@@ -777,9 +808,7 @@ internal class MangaAppViewModel(
                 val historyMap = runCatching {
                     services.history.entriesForManga(key.sourceId, key.mangaId)
                 }.getOrDefault(emptyMap())
-                val latest = historyMap.values.maxWithOrNull(
-                    compareBy<HistoryCheckpoint> { it.updatedAtMs }.thenBy { it.chapterId },
-                )
+                val latest = historyMap.values.latestCheckpoint()
                 val (action, unavailable) = resolveDetailsPrimaryAction(deduped, historyMap, latest)
                 _details.update { st ->
                     if (st.mangaKey != key) return@update st
@@ -796,6 +825,7 @@ internal class MangaAppViewModel(
                         error = null,
                     )
                 }
+                recordDetailsMetadataForHistory(key, res.value, deduped, isFresh = !res.isStaleSavedData)
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -812,9 +842,7 @@ internal class MangaAppViewModel(
                     val historyMap = runCatching {
                         services.history.entriesForManga(key.sourceId, key.mangaId)
                     }.getOrDefault(emptyMap())
-                    val latest = historyMap.values.maxWithOrNull(
-                        compareBy<HistoryCheckpoint> { it.updatedAtMs }.thenBy { it.chapterId },
-                    )
+                    val latest = historyMap.values.latestCheckpoint()
                     val (action, unavailable) = resolveDetailsPrimaryAction(deduped, historyMap, latest)
                     _details.update { st ->
                         if (st.mangaKey != key) return@update st
@@ -858,7 +886,7 @@ internal class MangaAppViewModel(
     fun openHistoryScreen() {
         _history.update { it.copy(searchExpanded = false, searchQuery = "") }
         _backStack.update { it + AppRoute.History }
-        loadHistory(refresh = true)
+        loadHistory(refresh = true, userInitiated = false)
     }
 
     fun setHistorySearchExpanded(expanded: Boolean) {
@@ -873,7 +901,7 @@ internal class MangaAppViewModel(
         _history.update { it.copy(searchQuery = query) }
     }
 
-    fun loadHistory(refresh: Boolean) {
+    fun loadHistory(refresh: Boolean, userInitiated: Boolean = false) {
         val gen = if (refresh) ++historyGeneration else historyGeneration
         viewModelScope.launch {
             val startedAtMs = currentTimeMillis()
@@ -895,7 +923,6 @@ internal class MangaAppViewModel(
                 val offset = if (refresh) 0 else _history.value.items.size
                 val page = services.history.listRecent(limit = 50, offset = offset)
                 if (gen != historyGeneration) {
-                    // A newer refresh replaced the list; drop this stale page instead of duplicating keys.
                     _history.update { it.copy(isLoadingMore = false) }
                     return@launch
                 }
@@ -916,7 +943,8 @@ internal class MangaAppViewModel(
                     )
                 }
                 if (_backStack.value.lastOrNull() == AppRoute.History) {
-                    backfillMissingHistoryCovers(page)
+                    val syncPool = if (refresh && userInitiated) _history.value.items else page
+                    syncHistoryChapters(syncPool, explicitPull = refresh && userInitiated)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -944,6 +972,8 @@ internal class MangaAppViewModel(
     }
 
     fun clearHistory() {
+        historyChapterSyncJob?.cancel()
+        latestHistoryDirty = true
         viewModelScope.launch {
             historyWriteMutex.withLock {
                 historyClearGeneration += 1L
@@ -953,8 +983,9 @@ internal class MangaAppViewModel(
                 runCatching { services.history.clearAll() }
             }
             _history.update {
-                it.copy(items = emptyList(), hasMore = false, error = null, clearSuccess = true)
+                it.copy(items = emptyList(), hasMore = false, isSyncingChapters = false, error = null, clearSuccess = true)
             }
+            _browse.update { it.copy(latestHistory = null) }
             _details.update { st ->
                 val (action, _) = resolveDetailsPrimaryAction(st.chapters, emptyMap(), null)
                 st.copy(
@@ -970,6 +1001,7 @@ internal class MangaAppViewModel(
     }
 
     fun deleteHistoryEntry(entry: HistoryCheckpoint) {
+        latestHistoryDirty = true
         viewModelScope.launch {
             historyWriteMutex.withLock {
                 val pending = pendingCheckpoint
@@ -1170,9 +1202,7 @@ internal class MangaAppViewModel(
                 val historyMap = runCatching {
                     services.history.entriesForManga(key.sourceId, key.mangaId)
                 }.getOrDefault(emptyMap())
-                val latest = historyMap.values.maxWithOrNull(
-                    compareBy<HistoryCheckpoint> { it.updatedAtMs }.thenBy { it.chapterId },
-                ) ?: cp
+                val latest = historyMap.values.latestCheckpoint()
                 val (action, unavailable) = resolveDetailsPrimaryAction(deduped, historyMap, latest)
                 _details.update { st ->
                     st.copy(
@@ -1187,10 +1217,8 @@ internal class MangaAppViewModel(
                         error = null,
                     )
                 }
-                if (cp.coverUrl.isBlank() && res.value.cover.isNotBlank()) {
-                    runCatching { services.history.upsertCheckpoint(cp.copy(coverUrl = res.value.cover)) }
-                }
-                if (unavailable == null && action != null && action.label != "Read again") {
+                recordDetailsMetadataForHistory(key, res.value, deduped, isFresh = !res.isStaleSavedData)
+                if (unavailable == null && action != null) {
                     openChapterInReader(
                         mangaKey = key,
                         mangaTitle = res.value.title,
@@ -1245,7 +1273,7 @@ internal class MangaAppViewModel(
             val placeholderChapter = Chapter(
                 id = checkpoint.chapterId,
                 title = checkpoint.chapterTitle,
-                number = 0.0,
+                number = checkpoint.chapterNumber ?: 0.0,
                 date = "",
                 ago = "",
             )
@@ -1281,6 +1309,7 @@ internal class MangaAppViewModel(
                 isReread = false,
                 heroOriginKey = null,
                 seedCheckpoint = checkpoint,
+                hasAuthoritativeChapterList = false,
             )
             try {
                 val res = services.repository.details(key.sourceId, key.mangaId, forceRefresh = false)
@@ -1288,9 +1317,7 @@ internal class MangaAppViewModel(
                 val historyMap = runCatching {
                     services.history.entriesForManga(key.sourceId, key.mangaId)
                 }.getOrDefault(emptyMap())
-                val latest = historyMap.values.maxWithOrNull(
-                    compareBy<HistoryCheckpoint> { it.updatedAtMs }.thenBy { it.chapterId },
-                )
+                val latest = historyMap.values.latestCheckpoint()
                 val (action, unavailable) = resolveDetailsPrimaryAction(deduped, historyMap, latest)
                 _details.update { st ->
                     st.copy(
@@ -1305,28 +1332,24 @@ internal class MangaAppViewModel(
                         error = null,
                     )
                 }
-                if (checkpoint.coverUrl.isBlank() && res.value.cover.isNotBlank()) {
-                    runCatching { services.history.upsertCheckpoint(checkpoint.copy(coverUrl = res.value.cover)) }
-                }
+                recordDetailsMetadataForHistory(key, res.value, deduped, isFresh = !res.isStaleSavedData)
                 val matchIdx = deduped.indexOfFirst { it.id == checkpoint.chapterId }
                 if (matchIdx < 0) {
                     // Saved chapter is missing from fresh list: drop back to Details with notice
                     exitReaderToDetails(unavailableNotice = "Saved chapter is no longer available")
                 } else {
                     _reader.update { st ->
-                        if (st.mangaKey == key && st.currentChapter?.id == checkpoint.chapterId) {
-                            val updatedSegments = if (st.webtoonSegments.any { it.chapter.id == checkpoint.chapterId }) {
-                                st.webtoonSegments.map { seg ->
-                                    if (seg.chapter.id == checkpoint.chapterId) seg.copy(chapterIndex = matchIdx) else seg
-                                }
-                            } else {
-                                st.webtoonSegments
-                            }
+                        if (st.mangaKey == key && (st.currentChapter?.id == checkpoint.chapterId || !st.hasAuthoritativeChapterList)) {
+                            val updatedSegments = reconcileWebtoonSegments(st.webtoonSegments, deduped)
+                            val activeIdx = st.currentChapter?.id?.let { curId ->
+                                deduped.indexOfFirst { it.id == curId }.takeIf { it >= 0 }
+                            } ?: matchIdx
                             st.copy(
                                 mangaTitle = res.value.title,
                                 coverUrl = res.value.cover.ifBlank { st.coverUrl },
                                 chapters = deduped,
-                                currentChapterIndex = matchIdx,
+                                currentChapterIndex = activeIdx,
+                                hasAuthoritativeChapterList = true,
                                 historyByChapterId = historyMap,
                                 webtoonSegments = updatedSegments,
                             )
@@ -1408,13 +1431,44 @@ internal class MangaAppViewModel(
         heroOriginKey: String?,
         seedCheckpoint: HistoryCheckpoint?,
         fallbackPages: List<String> = emptyList(),
+        hasAuthoritativeChapterList: Boolean = true,
     ) {
         webtoonFlatSlotMeta = emptyList()
         webtoonChapterPageCounts = emptyMap()
         cachedWebtoonSegmentsRef = null
         cachedWebtoonSingleChapterId = null
         cachedWebtoonSinglePagesRef = null
+        readerSessionJob?.cancel()
+        autoNextJob?.cancel()
+        webtoonSegmentJob?.cancel()
+        manifestJob?.cancel()
         modeObserveJob?.cancel()
+        val sessGen = ++readerSessionGeneration
+
+        val initialHistory = buildMap {
+            if (_details.value.mangaKey == mangaKey) {
+                putAll(_details.value.historyByChapterId)
+            }
+            if (seedCheckpoint != null && seedCheckpoint.chapterId !in this) {
+                put(seedCheckpoint.chapterId, seedCheckpoint)
+            }
+        }
+        _reader.value = ReaderUiState(
+            mangaKey = mangaKey,
+            mangaTitle = mangaTitle,
+            coverUrl = coverUrl,
+            chapters = chapters,
+            currentChapterIndex = targetIndex,
+            hasAuthoritativeChapterList = hasAuthoritativeChapterList,
+            // Placeholder until readerSessionJob/modeObserveJob resolve the per-manga preference;
+            // reusing the last resolved mode avoids a wrong-layout flash on consecutive opens.
+            mode = _reader.value.mode,
+            isLoadingManifest = true,
+            chromeVisible = true,
+            heroOriginKey = heroOriginKey,
+            historyByChapterId = initialHistory,
+        )
+
         modeObserveJob = viewModelScope.launch {
             services.preferences.readerModeFor(mangaKey).distinctUntilChanged().collect { mode ->
                 _reader.update { st ->
@@ -1448,29 +1502,29 @@ internal class MangaAppViewModel(
             }
         }
 
-        viewModelScope.launch {
+        readerSessionJob = viewModelScope.launch {
             val initialMode = services.preferences.readerModeFor(mangaKey).first()
             val historyMap = runCatching {
                 services.history.entriesForManga(mangaKey.sourceId, mangaKey.mangaId)
             }.getOrDefault(emptyMap())
+            if (sessGen != readerSessionGeneration) return@launch
             val effectiveMap = if (seedCheckpoint != null && seedCheckpoint.chapterId !in historyMap) {
                 historyMap + (seedCheckpoint.chapterId to seedCheckpoint)
             } else {
                 historyMap
             }
-            _reader.value = ReaderUiState(
-                mangaKey = mangaKey,
-                mangaTitle = mangaTitle,
-                coverUrl = coverUrl,
-                chapters = chapters,
-                currentChapterIndex = targetIndex,
-                mode = initialMode,
-                chromeVisible = true,
-                heroOriginKey = heroOriginKey,
-                historyByChapterId = effectiveMap,
-            )
+            var resolvedChapterIndex = targetIndex
+            _reader.update { st ->
+                if (st.mangaKey != mangaKey) return@update st
+                resolvedChapterIndex = st.currentChapterIndex
+                st.copy(
+                    mode = initialMode,
+                    historyByChapterId = effectiveMap,
+                )
+            }
+            if (_reader.value.mangaKey != mangaKey) return@launch
             loadChapterManifest(
-                chapterIndex = targetIndex,
+                chapterIndex = resolvedChapterIndex,
                 forceRefresh = false,
                 isReread = isReread,
                 preserveAutoScroll = false,
@@ -1814,7 +1868,7 @@ internal class MangaAppViewModel(
 
     fun ensureNextWebtoonSegmentLoaded() {
         val st = _reader.value
-        if (st.mode != ReaderMode.WEBTOON) return
+        if (st.mode != ReaderMode.WEBTOON || !st.hasAuthoritativeChapterList) return
         val key = st.mangaKey ?: return
         val lastSeg = st.webtoonSegments.lastOrNull() ?: return
         if (lastSeg.isLoading || lastSeg.error != null || lastSeg.isUnavailable) return
@@ -2011,13 +2065,17 @@ internal class MangaAppViewModel(
             if (chapterIndex < st.currentChapterIndex && st.currentChapter != null && st.pages.isNotEmpty()) {
                 val key = st.mangaKey
                 if (key != null) {
+                    val curChapter = st.currentChapter!!
                     val completedOld = PendingCheckpoint(
                         sourceId = key.sourceId,
                         mangaId = key.mangaId,
-                        chapterId = st.currentChapter!!.id,
+                        chapterId = curChapter.id,
                         mangaTitle = st.mangaTitle,
                         coverUrl = st.coverUrl,
-                        chapterTitle = st.currentChapter!!.title,
+                        chapterTitle = curChapter.title,
+                        chapterNumber = curChapter.number,
+                        chapterTotal = st.chapters.size.takeIf { st.hasAuthoritativeChapterList && it > 0 },
+                        chaptersSyncedAtMs = if (st.hasAuthoritativeChapterList) clockMs() else 0L,
                         pageIndex = st.pages.lastIndex,
                         pageCount = st.pages.size,
                         offsetFraction = 0.9999f,
@@ -2051,52 +2109,193 @@ internal class MangaAppViewModel(
         onVisiblePositionChanged(pageIndex, offsetFraction, scrollPx, threshold24DpPx, isLeadingReady)
     }
 
-    private fun backfillMissingHistoryCovers(entries: List<HistoryCheckpoint>) {
-        val pendingKeys = entries
+    private fun patchHistoryAndBrowseMetadata(updates: List<MangaChapterMetaUpdate>) {
+        if (updates.isEmpty()) return
+        val byManga = HashMap<MangaKey, MangaChapterMetaUpdate>(updates.size)
+        for (u in updates) {
+            byManga[MangaKey(u.sourceId, u.mangaId)] = u
+        }
+        _history.update { st ->
+            var changed = false
+            val nextItems = st.items.map { item ->
+                val u = byManga[MangaKey(item.sourceId, item.mangaId)] ?: return@map item
+                val nextTotal = if (u.chapterTotal != null && u.syncedAtMs >= item.chaptersSyncedAtMs) {
+                    u.chapterTotal
+                } else {
+                    item.chapterTotal
+                }
+                val nextSynced = maxOf(item.chaptersSyncedAtMs, u.syncedAtMs)
+                val nextCover = if (!u.coverUrl.isNullOrBlank() && item.coverUrl.isBlank()) u.coverUrl else item.coverUrl
+                val sameChapter = u.chapterId == null || u.chapterId == item.chapterId
+                val nextTitle = if (sameChapter && !u.chapterTitle.isNullOrBlank()) u.chapterTitle else item.chapterTitle
+                val nextNumber = if (sameChapter && u.chapterNumber != null) u.chapterNumber else item.chapterNumber
+                if (nextTotal != item.chapterTotal ||
+                    nextSynced != item.chaptersSyncedAtMs ||
+                    nextCover != item.coverUrl ||
+                    nextTitle != item.chapterTitle ||
+                    nextNumber != item.chapterNumber
+                ) {
+                    changed = true
+                    item.copy(
+                        chapterTotal = nextTotal,
+                        chaptersSyncedAtMs = nextSynced,
+                        coverUrl = nextCover,
+                        chapterTitle = nextTitle,
+                        chapterNumber = nextNumber,
+                    )
+                } else {
+                    item
+                }
+            }
+            if (changed) st.copy(items = nextItems) else st
+        }
+        _browse.update { st ->
+            val latest = st.latestHistory ?: return@update st
+            val u = byManga[MangaKey(latest.sourceId, latest.mangaId)] ?: return@update st
+            val nextTotal = if (u.chapterTotal != null && u.syncedAtMs >= latest.chaptersSyncedAtMs) {
+                u.chapterTotal
+            } else {
+                latest.chapterTotal
+            }
+            val nextSynced = maxOf(latest.chaptersSyncedAtMs, u.syncedAtMs)
+            val nextCover = if (!u.coverUrl.isNullOrBlank() && latest.coverUrl.isBlank()) u.coverUrl else latest.coverUrl
+            val sameChapter = u.chapterId == null || u.chapterId == latest.chapterId
+            val nextTitle = if (sameChapter && !u.chapterTitle.isNullOrBlank()) u.chapterTitle else latest.chapterTitle
+            val nextNumber = if (sameChapter && u.chapterNumber != null) u.chapterNumber else latest.chapterNumber
+            if (nextTotal != latest.chapterTotal ||
+                nextSynced != latest.chaptersSyncedAtMs ||
+                nextCover != latest.coverUrl ||
+                nextTitle != latest.chapterTitle ||
+                nextNumber != latest.chapterNumber
+            ) {
+                st.copy(
+                    latestHistory = latest.copy(
+                        chapterTotal = nextTotal,
+                        chaptersSyncedAtMs = nextSynced,
+                        coverUrl = nextCover,
+                        chapterTitle = nextTitle,
+                        chapterNumber = nextNumber,
+                    ),
+                )
+            } else {
+                st
+            }
+        }
+    }
+
+    private suspend fun recordDetailsMetadataForHistory(
+        key: MangaKey,
+        details: MangaDetails,
+        chapters: List<Chapter>,
+        isFresh: Boolean,
+    ) {
+        val existing = _history.value.items.firstOrNull { it.sourceId == key.sourceId && it.mangaId == key.mangaId }
+            ?: _browse.value.latestHistory?.takeIf { it.sourceId == key.sourceId && it.mangaId == key.mangaId }
+        val matched = existing?.let { e -> chapters.firstOrNull { it.id == e.chapterId } }
+        val validCover = details.cover.takeIf { isValidHttpsImageUrl(it) }
+        val update = MangaChapterMetaUpdate(
+            sourceId = key.sourceId,
+            mangaId = key.mangaId,
+            chapterId = matched?.id,
+            chapterTitle = matched?.title,
+            chapterNumber = matched?.number,
+            chapterTotal = chapters.size,
+            syncedAtMs = if (isFresh) clockMs() else 0L,
+            coverUrl = validCover,
+        )
+        runCatching { services.history.updateMangaMetadataBatch(listOf(update), notify = false) }
+        patchHistoryAndBrowseMetadata(listOf(update))
+    }
+
+    private fun syncHistoryChapters(
+        entries: List<HistoryCheckpoint>,
+        explicitPull: Boolean,
+    ) {
+        if (entries.isEmpty()) return
+        val now = clockMs()
+        val cooldownMs = if (explicitPull) HISTORY_PULL_COOLDOWN_MS else HISTORY_PASSIVE_SYNC_TTL_MS
+        val maxItems = if (explicitPull) 15 else 12
+        val candidates = entries
             .asSequence()
-            .filter { it.coverUrl.isBlank() }
-            .map { MangaKey(it.sourceId, it.mangaId) }
-            .distinct()
-            .filter { it !in attemptedCoverBackfillKeys }
-            .take(12)
+            .distinctBy { MangaKey(it.sourceId, it.mangaId) }
+            .filter { entry ->
+                val key = MangaKey(entry.sourceId, entry.mangaId)
+                val blockedUntil = sourceRateLimitUntilMs[entry.sourceId] ?: 0L
+                if (now < blockedUntil) return@filter false
+                val needsCover = entry.coverUrl.isBlank() && key !in attemptedCoverBackfillKeys
+                val needsMeta = entry.chapterTotal == null ||
+                    entry.chapterNumber == null ||
+                    entry.chaptersSyncedAtMs == 0L ||
+                    (now - entry.chaptersSyncedAtMs) >= cooldownMs
+                needsCover || needsMeta
+            }
+            .take(maxItems)
             .toList()
-        if (pendingKeys.isEmpty()) return
-        pendingKeys.forEach { attemptedCoverBackfillKeys.add(it) }
-        coverBackfillJob?.cancel()
-        coverBackfillJob = viewModelScope.launch {
-            delay(MIN_REFRESH_SPINNER_MS)
-            coroutineScope {
-                for (batch in pendingKeys.chunked(3)) {
-                    batch.map { key ->
-                        async {
-                            val cover = runCatching {
-                                services.repository.details(key.sourceId, key.mangaId, forceRefresh = false).value.cover
-                            }.getOrNull()
-                            if (cover != null && isValidHttpsImageUrl(cover)) {
-                                _history.update { st ->
-                                    st.copy(
-                                        items = st.items.map { item ->
-                                            if (item.sourceId == key.sourceId && item.mangaId == key.mangaId && item.coverUrl.isBlank()) {
-                                                item.copy(coverUrl = cover)
-                                            } else item
-                                        },
-                                    )
+        if (candidates.isEmpty()) return
+        historyChapterSyncJob?.cancel()
+        val syncGen = ++historySyncGeneration
+        historyChapterSyncJob = viewModelScope.launch {
+            _history.update { it.copy(isSyncingChapters = true) }
+            try {
+                if (!explicitPull) delay(MIN_REFRESH_SPINNER_MS)
+                for (batch in candidates.chunked(3)) {
+                    val batchUpdates = coroutineScope {
+                        batch.map { entry ->
+                            async {
+                                val key = MangaKey(entry.sourceId, entry.mangaId)
+                                val blockedUntil = sourceRateLimitUntilMs[entry.sourceId] ?: 0L
+                                if (clockMs() < blockedUntil) return@async null
+                                val details = try {
+                                    if (explicitPull) {
+                                        // Only a pull-to-refresh or the refresh button spends requests.
+                                        if (entry.coverUrl.isBlank()) attemptedCoverBackfillKeys.add(key)
+                                        services.repository.details(
+                                            source = key.sourceId,
+                                            mangaId = key.mangaId,
+                                            forceRefresh = true,
+                                        ).value
+                                    } else {
+                                        // Passive sync never touches the network: it fills metadata from
+                                        // data the user already loaded and leaves the rest to an explicit
+                                        // refresh, so browsing History is not background traffic.
+                                        services.repository.cachedDetails(key.sourceId, key.mangaId)
+                                            ?: return@async null
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: ApiException.RateLimited) {
+                                    sourceRateLimitUntilMs[entry.sourceId] = clockMs() + RATE_LIMIT_COOLDOWN_MS
+                                    return@async null
+                                } catch (_: Throwable) {
+                                    return@async null
                                 }
-                                _browse.update { st ->
-                                    val latest = st.latestHistory
-                                    if (latest != null && latest.sourceId == key.sourceId && latest.mangaId == key.mangaId && latest.coverUrl.isBlank()) {
-                                        st.copy(latestHistory = latest.copy(coverUrl = cover))
-                                    } else st
-                                }
-                                val toUpdate = (_history.value.items + entries)
-                                    .filter { it.sourceId == key.sourceId && it.mangaId == key.mangaId && it.coverUrl.isBlank() }
-                                    .distinctBy { it.chapterId }
-                                for (entry in toUpdate) {
-                                    runCatching { services.history.upsertCheckpoint(entry.copy(coverUrl = cover), notify = false) }
-                                }
+                                val deduped = deduplicateChapters(details.chapters)
+                                val matched = deduped.firstOrNull { it.id == entry.chapterId }
+                                val validCover = details.cover.takeIf { isValidHttpsImageUrl(it) }
+                                MangaChapterMetaUpdate(
+                                    sourceId = key.sourceId,
+                                    mangaId = key.mangaId,
+                                    chapterId = matched?.id,
+                                    chapterTitle = matched?.title,
+                                    chapterNumber = matched?.number,
+                                    chapterTotal = deduped.size,
+                                    // Force-refresh results are authoritative; cache hits are at most
+                                    // TTL-old, so both may stamp the sync time.
+                                    syncedAtMs = clockMs(),
+                                    coverUrl = validCover,
+                                )
                             }
-                        }
-                    }.awaitAll()
+                        }.awaitAll().filterNotNull()
+                    }
+                    if (batchUpdates.isNotEmpty()) {
+                        runCatching { services.history.updateMangaMetadataBatch(batchUpdates, notify = false) }
+                        patchHistoryAndBrowseMetadata(batchUpdates)
+                    }
+                }
+            } finally {
+                // A newer sync may already have taken over the spinner.
+                if (syncGen == historySyncGeneration) {
+                    _history.update { it.copy(isSyncingChapters = false) }
                 }
             }
         }
@@ -2133,6 +2332,7 @@ internal class MangaAppViewModel(
             _reader.update { it.copy(restoreTarget = null) }
         }
 
+        val now = clockMs()
         val candidate = PendingCheckpoint(
             sourceId = key.sourceId,
             mangaId = key.mangaId,
@@ -2140,6 +2340,9 @@ internal class MangaAppViewModel(
             mangaTitle = st.mangaTitle,
             coverUrl = st.coverUrl,
             chapterTitle = chapter.title,
+            chapterNumber = chapter.number,
+            chapterTotal = st.chapters.size.takeIf { st.hasAuthoritativeChapterList && it > 0 },
+            chaptersSyncedAtMs = if (st.hasAuthoritativeChapterList) now else 0L,
             pageIndex = pageIndex,
             pageCount = st.pages.size,
             offsetFraction = if (st.mode == ReaderMode.WEBTOON) offsetFraction else 0f,
@@ -2148,8 +2351,6 @@ internal class MangaAppViewModel(
             clearGeneration = historyClearGeneration,
         )
         pendingCheckpoint = candidate
-
-        val now = clockMs()
         val isFirstForVisit = lastPersistedSignature == null
         val movedEnoughForPeriodic = (now - lastPersistedAtMs >= 2000L) &&
             (pageIndex != lastPersistedPageIndex || abs(scrollPx - lastPersistedScrollPx) >= threshold24DpPx)
@@ -2170,6 +2371,7 @@ internal class MangaAppViewModel(
         if (st.pages.isEmpty() || !lastPageReady) return
         if (st.chapterEndReached) return
 
+        val now = clockMs()
         val completedCheckpoint = PendingCheckpoint(
             sourceId = key.sourceId,
             mangaId = key.mangaId,
@@ -2177,6 +2379,9 @@ internal class MangaAppViewModel(
             mangaTitle = st.mangaTitle,
             coverUrl = st.coverUrl,
             chapterTitle = chapter.title,
+            chapterNumber = chapter.number,
+            chapterTotal = st.chapters.size.takeIf { st.hasAuthoritativeChapterList && it > 0 },
+            chaptersSyncedAtMs = if (st.hasAuthoritativeChapterList) now else 0L,
             pageIndex = st.pages.lastIndex,
             pageCount = st.pages.size,
             offsetFraction = if (st.mode == ReaderMode.WEBTOON) 0.9999f else 0f,
@@ -2408,24 +2613,41 @@ internal class MangaAppViewModel(
             return
         }
         if (stack.size > 1) {
+            if (top == AppRoute.History) {
+                historyChapterSyncJob?.cancel()
+            }
             _backStack.update { it.dropLast(1) }
             val newTop = _backStack.value.lastOrNull()
             if (newTop is AppRoute.Details && detailsHistoryDirty) {
                 detailsHistoryDirty = false
                 _details.value.mangaKey?.let { k ->
-                    viewModelScope.launch { refreshDetailsHistory(k) }
+                    viewModelScope.launch {
+                        pendingFlushJob?.join()
+                        refreshDetailsHistory(k)
+                    }
                 }
-            } else if ((newTop == AppRoute.Sources || newTop == AppRoute.History) && latestHistoryDirty) {
+            } else if (newTop == AppRoute.Sources || newTop == AppRoute.History) {
+                // Only a pending write can make the continue card / history list stale, so a plain
+                // visit back leaves loaded pages and scroll position alone.
+                val hadWrites = latestHistoryDirty
                 latestHistoryDirty = false
-                viewModelScope.launch {
-                    val latest = runCatching { services.history.latestGlobal() }.getOrNull()
-                    _browse.update { it.copy(latestHistory = latest) }
+                val reloadHistoryList = hadWrites && newTop == AppRoute.History
+                if (hadWrites) {
+                    viewModelScope.launch {
+                        pendingFlushJob?.join()
+                        val latest = runCatching { services.history.latestGlobal() }.getOrNull()
+                        _browse.update { it.copy(latestHistory = latest) }
+                        if (reloadHistoryList) {
+                            loadHistory(refresh = true)
+                        }
+                    }
                 }
             }
         }
     }
 
     private fun exitReaderToDetails(unavailableNotice: String?) {
+        readerSessionJob?.cancel()
         autoNextJob?.cancel()
         manifestJob?.cancel()
         modeObserveJob?.cancel()
@@ -2451,7 +2673,7 @@ internal class MangaAppViewModel(
         if (shouldRefreshDetails) {
             detailsHistoryDirty = false
         }
-        viewModelScope.launch {
+        pendingFlushJob = viewModelScope.launch {
             if (snapshot != null) {
                 flushSpecificCheckpoint(snapshot)
             }
@@ -2482,14 +2704,18 @@ internal class MangaAppViewModel(
         completed = completed,
         updatedAtMs = updatedAtMs,
         coverUrl = coverUrl.ifEmpty { coverFallback },
+        chapterNumber = chapterNumber,
+        chapterTotal = chapterTotal,
+        chaptersSyncedAtMs = chaptersSyncedAtMs,
     )
 
     private suspend fun flushSpecificCheckpoint(cp: PendingCheckpoint): Boolean {
+        latestHistoryDirty = true
         return historyWriteMutex.withLock {
             if (cp.clearGeneration != historyClearGeneration) {
                 return@withLock true
             }
-            val sig = "${cp.sourceId}|${cp.mangaId}|${cp.chapterId}|${cp.pageIndex}|${cp.pageCount}|${(cp.offsetFraction * 1000).toInt()}|${cp.completed}"
+            val sig = "${cp.sourceId}|${cp.mangaId}|${cp.chapterId}|${cp.pageIndex}|${cp.pageCount}|${(cp.offsetFraction * 1000).toInt()}|${cp.completed}|${cp.chapterTotal}|${cp.chaptersSyncedAtMs}"
             if (sig == lastPersistedSignature) {
                 return@withLock true
             }
@@ -3136,9 +3362,7 @@ internal class MangaAppViewModel(
             val historyMap = runCatching {
                 services.history.entriesForManga(key.sourceId, key.mangaId)
             }.getOrDefault(emptyMap())
-            val latest = historyMap.values.maxWithOrNull(
-                compareBy<HistoryCheckpoint> { it.updatedAtMs }.thenBy { it.chapterId },
-            )
+            val latest = historyMap.values.latestCheckpoint()
             val (action, unavailable) = resolveDetailsPrimaryAction(deduped, historyMap, latest)
             val resolvedTitle = baseDetails.title.ifBlank { series.title.ifBlank { series.mangaId } }
             val resolvedCover = baseDetails.cover.ifBlank { series.coverUrl }
@@ -3176,6 +3400,9 @@ internal class MangaAppViewModel(
                     completed = existing?.completed ?: false,
                     updatedAtMs = existing?.updatedAtMs ?: clockMs(),
                     coverUrl = resolvedCover,
+                    chapterNumber = deduped[targetIndex].number,
+                    chapterTotal = existing?.chapterTotal,
+                    chaptersSyncedAtMs = existing?.chaptersSyncedAtMs ?: 0L,
                 )
             } else {
                 null
@@ -3193,6 +3420,7 @@ internal class MangaAppViewModel(
                 heroOriginKey = null,
                 seedCheckpoint = seedCheckpoint,
                 fallbackPages = fallbackUrls,
+                hasAuthoritativeChapterList = false,
             )
         }
     }

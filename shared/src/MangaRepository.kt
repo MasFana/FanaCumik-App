@@ -93,6 +93,28 @@ internal class MangaRepository(
         return result
     }
 
+    /**
+     * Cache-only counterpart of [details]: a RAM entry inside its TTL, else a fresh disk entry, never
+     * a request. Screens use it to enrich what they already show without generating traffic the user
+     * did not ask for; a stale disk entry counts as a miss and waits for an explicit refresh.
+     */
+    suspend fun cachedDetails(source: String, mangaId: String): MangaDetails? {
+        val call = api.details(source, mangaId)
+        val key = call.url.toString()
+        val now = clockMs()
+        stateMutex.withLock {
+            val cached = ramCache[key]
+            if (cached != null) {
+                if (now < cached.freshUntilMs) return cached.value as MangaDetails
+                ramCache.remove(key)
+            }
+        }
+        return when (val diskRead = readDiskEntry(key, call.decode, { false })) {
+            is DiskRead.Fresh -> diskRead.value
+            else -> null
+        }
+    }
+
     suspend fun pages(
         source: String,
         chapterId: String,

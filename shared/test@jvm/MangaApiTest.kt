@@ -25,6 +25,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class MangaApiTest {
@@ -352,6 +353,71 @@ class MangaApiTest {
             assertEquals(1, serverHits.get())
             assertEquals(listOf("https://cdn.example/net1.jpg"), netRes.value.pages)
             assertEquals(0L, repo.diskCacheSizeBytes())
+        } finally {
+            server.stop(0)
+            scope.cancel()
+            client.close()
+            diskCache.shutdown()
+            tempDir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `cachedDetails serves warm cache across instances and never issues a request`() = runBlocking<Unit> {
+        val tempDir = Files.createTempDirectory("fana-cached-details-test")
+        val nowMs = AtomicLong(1_000_000L)
+        val serverHits = AtomicInteger(0)
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/sources/mangadex/manga") { ex ->
+            serverHits.incrementAndGet()
+            val body = """
+                {"id":"m1","title":"Warm","cover":"https://cdn.example/c.jpg","sourceId":"mangadex",
+                 "description":"","authors":[],"status":"ongoing","genres":[],
+                 "chapters":[{"id":"c1","title":"Ch. 1","number":1.0,"date":"","ago":""}]}
+            """.trimIndent().toByteArray()
+            ex.responseHeaders.add("Cache-Control", "max-age=3600")
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+            ex.close()
+        }
+        server.start()
+        val port = server.address.port
+
+        val client = createClient()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val diskCache = DiskCache.Builder()
+            .directory(tempDir.toString().toPath())
+            .maxSizeBytes(4L * 1024L * 1024L)
+            .build()
+
+        try {
+            val api = MangaApi(client, Url("http://127.0.0.1:$port/"))
+            val repo = MangaRepository(api, diskCache, scope) { nowMs.get() }
+
+            // Cold cache: a passive read reports nothing and stays off the wire.
+            assertNull(repo.cachedDetails("mangadex", "m1"))
+            assertEquals(0, serverHits.get())
+
+            val fetched = repo.details("mangadex", "m1")
+            assertEquals("Warm", fetched.value.title)
+            assertEquals(1, serverHits.get())
+
+            // Warm RAM entry.
+            assertEquals("Warm", repo.cachedDetails("mangadex", "m1")?.title)
+            assertEquals(1, serverHits.get())
+
+            // Fresh disk entry, e.g. a later screen or a reopened app.
+            val reopened = MangaRepository(api, diskCache, scope) { nowMs.get() }
+            assertEquals("Warm", reopened.cachedDetails("mangadex", "m1")?.title)
+            assertEquals(1, serverHits.get())
+
+            // A stale disk entry is a miss, not a request: refreshing stays the caller's decision.
+            nowMs.addAndGet(2L * 3_600_000L)
+            assertNull(reopened.cachedDetails("mangadex", "m1"))
+            assertEquals(1, serverHits.get())
+            assertEquals("Warm", reopened.details("mangadex", "m1").value.title)
+            assertEquals(2, serverHits.get())
         } finally {
             server.stop(0)
             scope.cancel()
