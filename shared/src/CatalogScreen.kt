@@ -1787,7 +1787,7 @@ internal fun HistoryScreen(
             MinimalHeaderBar(
                 title = "History",
                 reduceMotion = reduceMotion,
-                isLoadingBarVisible = state.isRefreshing && state.items.isNotEmpty(),
+                isLoadingBarVisible = (state.isRefreshing || state.isSyncingChapters) && state.items.isNotEmpty(),
                 onBack = onBack,
                 searchExpanded = state.searchExpanded,
                 searchQuery = state.searchQuery,

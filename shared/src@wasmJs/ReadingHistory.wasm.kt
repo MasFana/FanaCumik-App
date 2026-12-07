@@ -726,20 +726,18 @@ internal class ReadingHistory(
 
     private fun upsertCachedImageLocked(record: CachedImageRecord) {
         val existing = cachedImages[record.diskKey]
-        val preservedCachedAtMs = if (
-            existing != null &&
-            !existing.isLocal &&
-            !record.isLocal &&
-            existing.cachedAtMs > 0L
-        ) {
+        // Local rows keep their own timestamp; a non-local rewrite of a local row keeps it too.
+        // A non-local rewrite of a non-local row refreshes the access timestamp so re-reading a
+        // chapter moves its pages to the newest end of the FIFO eviction order.
+        val cachedAtMs = if (existing != null && existing.isLocal && !record.isLocal) {
             existing.cachedAtMs
         } else {
             record.cachedAtMs
         }
-        cachedImages[record.diskKey] = if (preservedCachedAtMs == record.cachedAtMs) {
+        cachedImages[record.diskKey] = if (cachedAtMs == record.cachedAtMs) {
             record
         } else {
-            record.copy(cachedAtMs = preservedCachedAtMs)
+            record.copy(cachedAtMs = cachedAtMs)
         }
     }
 

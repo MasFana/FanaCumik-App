@@ -967,12 +967,15 @@ internal class ReadingHistory(
         """.trimIndent()
 
         private val LIST_RECENT_SQL = """
-            SELECT source_id, manga_id, chapter_id, manga_title, chapter_title,
-                   page_index, page_count, offset_fraction, completed,
-                   MAX(updated_at_ms) AS updated_at_ms, cover_url
-            FROM reading_history
-            GROUP BY source_id, manga_id
-            ORDER BY updated_at_ms DESC, source_id ASC, manga_id ASC, chapter_id ASC
+            SELECT rh.source_id, rh.manga_id, rh.chapter_id, rh.manga_title, rh.chapter_title,
+                   rh.page_index, rh.page_count, rh.offset_fraction, rh.completed, rh.updated_at_ms,
+                   rh.cover_url, rh.chapter_number, rh.chapter_total, rh.chapters_synced_at_ms
+            FROM reading_latest l
+            JOIN reading_history rh
+              ON rh.source_id = l.source_id
+             AND rh.manga_id = l.manga_id
+             AND rh.chapter_id = l.chapter_id
+            ORDER BY l.updated_at_ms DESC, l.source_id ASC, l.manga_id ASC, l.chapter_id ASC
             LIMIT ? OFFSET ?
         """.trimIndent()
 
@@ -1374,7 +1377,7 @@ internal class ReadingHistory(
                 local_rel_path = excluded.local_rel_path,
                 cached_at_ms = CASE
                     WHEN excluded.is_local = 1 THEN excluded.cached_at_ms
-                    WHEN cached_image_index.cached_at_ms > 0 THEN cached_image_index.cached_at_ms
+                    WHEN cached_image_index.is_local = 1 THEN cached_image_index.cached_at_ms
                     ELSE excluded.cached_at_ms
                 END,
                 label = CASE
