@@ -76,11 +76,11 @@ fana-cumik-windows-x64.exe
 | :---: | :---: |
 | <img src="docs/screenshots/desktop-browse.png" alt="Desktop Catalog Browse" width="520" /> | <img src="docs/screenshots/desktop-reader.png" alt="Desktop Webtoon Reader" width="520" /> |
 
-### Mobile Flow (Sources, Browse, Details, Reader, History)
+### Mobile Flow (Sources, Browse, Details, Chapter Selection, Reader, History)
 
-| Sources | Browse | Details | Webtoon Reader | History |
-| :---: | :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/mobile-sources.png" alt="Mobile Sources" width="190" /> | <img src="docs/screenshots/mobile-browse.png" alt="Mobile Browse" width="190" /> | <img src="docs/screenshots/mobile-details.png" alt="Mobile Manga Details" width="190" /> | <img src="docs/screenshots/mobile-reader.png" alt="Mobile Webtoon Reader" width="190" /> | <img src="docs/screenshots/mobile-history.png" alt="Mobile Reading History" width="190" /> |
+| Sources | Browse | Details | Webtoon Reader | History | Chapter Selection |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/mobile-sources.png" alt="Mobile Sources" width="190" /> | <img src="docs/screenshots/mobile-browse.png" alt="Mobile Browse" width="190" /> | <img src="docs/screenshots/mobile-details.png" alt="Mobile Manga Details" width="190" /> | <img src="docs/screenshots/mobile-reader.png" alt="Mobile Webtoon Reader" width="190" /> | <img src="docs/screenshots/mobile-history.png" alt="Mobile Reading History" width="190" /> | <img src="docs/screenshots/mobile-details-selection.png" alt="Mobile chapter multi-selection" width="190" /> |
 
 ---
 
@@ -102,6 +102,17 @@ fana-cumik-windows-x64.exe
 - **Offline Local Chapter Downloads**: save a whole series or individual chapters to device storage (`Save offline` on any chapter, series-wide button with `completed/total` progress, cancel and retry), delete series or chapter downloads from Details, and read saved pages from disk first so downloaded chapters open without a network.
 - **Cache Manager Screen**: storage summary for saved chapters, auto-cached pages, covers, and API data; filterable per-series tree with page thumbnails and sizes; prune unused entries, delete one series' storage, clear auto-cache, clear saved chapters, or clear everything (history and settings survive).
 - **DNS-over-HTTPS (Desktop & Android)**: enable a DoH resolver with Cloudflare (`1.1.1.1` / `1.0.0.1`), Google, AdGuard, or custom `https://` endpoints; the browser build keeps the platform resolver.
+
+### New in 1.2.0: Chapter Selection, Ch. X/N History & Cache-First Browsing
+
+- **Chapter multi-selection**: Select multiple chapters to bulk mark read/unread or download offline.
+- **Ch. X/N history & resume**: History rows and the continue card are labelled `Ch. X/N` and resume at the checkpoint you read last.
+- **Center-first HD reader**: Center-first HD reader window with a live tile LRU for responsive scrolling.
+- **Cache-first details**: Manga details are served from the on-device cache and refetched only on pull-to-refresh.
+
+| Chapter selection | Ch. X/N history | Cache-first details |
+|---|---|---|
+| <img src="docs/screenshots/mobile-details-selection.png" width="230" alt="Chapter multi-selection with All, Unread, Mark read, Mark unread, Download and Done"> | <img src="docs/screenshots/mobile-history.png" width="230" alt="Reading history rows labelled Ch. X/N"> | <img src="docs/screenshots/mobile-details.png" width="230" alt="Manga details with read state and Save offline"> |
 
 ### New in 1.1.0: Offline, Cache & DNS
 

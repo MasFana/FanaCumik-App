@@ -65,7 +65,9 @@
             "Configurable 32 to 8192 MB image cache with 7-day offline fallback",
             "Cache manager with per-series usage inspection and auto-cache clearing",
             "Offline local chapter downloads for no-signal reading",
-            "DNS-over-HTTPS resolver with Cloudflare, Google, and AdGuard presets"
+            "DNS-over-HTTPS resolver with Cloudflare, Google, and AdGuard presets",
+            "Chapter multi-selection with bulk mark read, mark unread and download",
+            "Reading history that labels Ch. X/N and resumes at the checkpoint you read last"
           ],
           "image": "https://masfana.github.io/FanaCumik-App/og.png",
           "screenshot": [
@@ -974,6 +976,29 @@
             </ul>
           </div>
         </aside>
+      </div>
+      <div class="feature-block">
+        <h3>New in 1.2.0: chapter selection, Ch. X/N history &amp; cache-first browsing</h3>
+        <div class="feature-strip">
+          <figure class="flow-step">
+            <button type="button" class="panel-shot" data-shot="details-selection" aria-label="Inspect chapter multi-selection">
+              <img src="screenshots/mobile-details-selection.png" width="1080" height="2400" loading="lazy" decoding="async" alt="Chapter multi-selection with the All, Unread, Mark read, Mark unread, Download and Done contextual bar" />
+            </button>
+            <figcaption class="panel-cap"><strong>Chapter selection</strong><span>All / Unread · bulk read &amp; download</span></figcaption>
+          </figure>
+          <figure class="flow-step">
+            <button type="button" class="panel-shot" data-shot="history" aria-label="Inspect reading history">
+              <img src="screenshots/mobile-history.png" width="1080" height="2400" loading="lazy" decoding="async" alt="Reading history rows labelled Ch. X/N with source tags and resume actions" />
+            </button>
+            <figcaption class="panel-cap"><strong>Ch. X/N history</strong><span>Continue reading at last checkpoint</span></figcaption>
+          </figure>
+          <figure class="flow-step">
+            <button type="button" class="panel-shot" data-shot="details" aria-label="Inspect cache-first manga details">
+              <img src="screenshots/mobile-details.png" width="1080" height="2400" loading="lazy" decoding="async" alt="Manga details with cached chapter list, read state and Save offline actions" />
+            </button>
+            <figcaption class="panel-cap"><strong>Cache-first details</strong><span>Saved chapter list &amp; offline actions</span></figcaption>
+          </figure>
+        </div>
       </div>
       <div class="feature-block">
         <h3>New in 1.1.0: offline reading, cache manager &amp; secure DNS</h3>
