@@ -20,6 +20,8 @@ private const val MAX_TILE_HEIGHT_PX = 8192
 
 private val decodeSemaphore = Semaphore(1)
 
+internal actual fun decodedTileCacheBudgetBytes(): Long = 24L * 1024L * 1024L
+
 // Lazy because the wasm actual only needs it when a strip must be re-fetched.
 private val bytesClient: HttpClient by lazy {
     HttpClient(Js) {
@@ -42,7 +44,9 @@ internal actual suspend fun decodeHdWebtoonTiles(
 ): List<ImageBitmap> {
     return decodeSemaphore.withPermit {
         val client = httpClient ?: bytesClient
-        val bytes = runCatching { client.get(source).bodyAsBytes() }.getOrNull() ?: return@withPermit emptyList()
+        val resp = runCatching { client.get(source) }.getOrNull() ?: return@withPermit emptyList()
+        if (resp.status.value !in 200..299) return@withPermit emptyList()
+        val bytes = runCatching { resp.bodyAsBytes() }.getOrNull() ?: return@withPermit emptyList()
         if (bytes.isEmpty()) return@withPermit emptyList()
         runCatching { sliceTiles(bytes, maxWidthPx, currentRenderedWidthPx, maxSingleHeightPx) }
             .getOrDefault(emptyList())
@@ -66,17 +70,23 @@ private suspend fun sliceTiles(
         val effectiveTileHeight = maxOf(TILE_HEIGHT_PX, (origH + MAX_TILES - 1) / MAX_TILES)
         if (effectiveTileHeight > MAX_TILE_HEIGHT_PX) return emptyList()
         val tileCount = ((origH + effectiveTileHeight - 1) / effectiveTileHeight).coerceAtMost(MAX_TILES)
+        // Tiles are drawn at the reader's cap, not the source width: a 1600px strip no longer
+        // allocates 1600px-wide tiles for a narrower viewport.
+        val capW = minOf(origW, maxWidthPx * 2).coerceAtLeast(1)
+        val scaledOrigH = (origH.toLong() * capW / origW).toInt().coerceAtLeast(1)
         val tiles = ArrayList<ImageBitmap>(tileCount)
         var y = 0
         while (y < origH && tiles.size < MAX_TILES) {
             val tileH = minOf(effectiveTileHeight, origH - y)
-            val surface = Surface.makeRasterN32Premul(origW, tileH)
+            val dstTop = (y.toLong() * scaledOrigH / origH).toInt()
+            val dstBottom = ((y + tileH).toLong() * scaledOrigH / origH).toInt()
+            val dstTileH = (dstBottom - dstTop).coerceAtLeast(1)
+            val surface = Surface.makeRasterN32Premul(capW, dstTileH)
             try {
                 surface.canvas.drawImageRect(
                     skiaImg,
                     Rect.makeLTRB(0f, y.toFloat(), origW.toFloat(), (y + tileH).toFloat()),
-                    Rect.makeWH(origW.toFloat(), tileH.toFloat()),
-                    SamplingMode.DEFAULT,
+                    Rect.makeWH(capW.toFloat(), dstTileH.toFloat()),
                     null,
                     true,
                 )

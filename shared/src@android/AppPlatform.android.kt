@@ -28,8 +28,9 @@ import coil3.compose.LocalPlatformContext
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsBytes
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.utils.io.readAvailable
 import coil3.disk.DiskCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -242,6 +243,8 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+internal actual fun decodedTileCacheBudgetBytes(): Long = 64L * 1024L * 1024L
+
 internal actual suspend fun decodeHdWebtoonTiles(
     source: String,
     maxWidthPx: Int,
@@ -250,54 +253,100 @@ internal actual suspend fun decodeHdWebtoonTiles(
     httpClient: HttpClient?,
 ): List<ImageBitmap> = withContext(Dispatchers.IO) {
     runCatching {
-        val isRemote = source.startsWith("http://") || source.startsWith("https://")
-        val remoteBytes = if (isRemote) {
-            val bytes = httpClient?.get(source)?.bodyAsBytes()
-            if (bytes == null || bytes.isEmpty()) return@runCatching emptyList()
-            bytes
+        // Remote strips stream to a temp file instead of being buffered whole: a long strip's
+        // encoded response is held in RAM in full before a single tile exists.
+        var tempFile: File? = null
+        val decodePath: String
+        if (source.startsWith("http://") || source.startsWith("https://")) {
+            val client = httpClient ?: return@runCatching emptyList()
+            val cacheDir = AndroidServicesHolder.peekOrNull()?.platform?.cacheDirPath
+                ?: System.getProperty("java.io.tmpdir")
+            if (cacheDir == null) return@runCatching emptyList()
+            tempFile = downloadToTempFile(client, source, cacheDir) ?: return@runCatching emptyList()
+            decodePath = tempFile.absolutePath
         } else {
-            null
-        }
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        if (remoteBytes != null) {
-            BitmapFactory.decodeByteArray(remoteBytes, 0, remoteBytes.size, bounds)
-        } else {
-            BitmapFactory.decodeFile(source, bounds)
-        }
-        val origW = bounds.outWidth
-        val origH = bounds.outHeight
-        if (origW <= 0 || origH <= 0) return@withContext emptyList()
-
-        if (origH <= maxSingleHeightPx && currentRenderedWidthPx >= origW) {
-            return@withContext emptyList()
-        }
-
-        @Suppress("DEPRECATION")
-        val decoder = if (remoteBytes != null) {
-            BitmapRegionDecoder.newInstance(remoteBytes, 0, remoteBytes.size, false)
-        } else {
-            BitmapRegionDecoder.newInstance(source, false)
+            decodePath = source
         }
         try {
-            val effectiveTileHeight = maxOf(2048, (origH + 24 - 1) / 24)
-            if (effectiveTileHeight > 8192) return@withContext emptyList()
-            val tileCount = ((origH + effectiveTileHeight - 1) / effectiveTileHeight).coerceAtMost(24)
-            val tiles = ArrayList<ImageBitmap>(tileCount)
-            val opts = BitmapFactory.Options().apply {
-                inSampleSize = 1
-                inPreferredConfig = Bitmap.Config.ARGB_8888
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(decodePath, bounds)
+            val origW = bounds.outWidth
+            val origH = bounds.outHeight
+            if (origW <= 0 || origH <= 0) return@runCatching emptyList()
+
+            if (origH <= maxSingleHeightPx && currentRenderedWidthPx >= origW) {
+                return@runCatching emptyList()
             }
-            var top = 0
-            while (top < origH && tiles.size < 24) {
-                val bottom = minOf(origH, top + effectiveTileHeight)
-                val decoded = decoder.decodeRegion(Rect(0, top, origW, bottom), opts)
-                    ?: return@withContext emptyList()
-                tiles.add(decoded.asImageBitmap())
-                top = bottom
+
+            // Decode at the largest power-of-two sample that still covers the cap, then scale the
+            // region down: tiles never allocate at the source width.
+            val capW = minOf(origW, maxWidthPx * 2).coerceAtLeast(1)
+            var sample = 1
+            while (sample * 2 <= origW / capW) sample *= 2
+
+            @Suppress("DEPRECATION")
+            val decoder = BitmapRegionDecoder.newInstance(decodePath, false)
+            try {
+                val effectiveTileHeight = maxOf(2048, (origH + 24 - 1) / 24)
+                if (effectiveTileHeight > 8192) return@runCatching emptyList()
+                val tileCount = ((origH + effectiveTileHeight - 1) / effectiveTileHeight).coerceAtMost(24)
+                val tiles = ArrayList<ImageBitmap>(tileCount)
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                var top = 0
+                while (top < origH && tiles.size < 24) {
+                    val bottom = minOf(origH, top + effectiveTileHeight)
+                    val decoded = decoder.decodeRegion(Rect(0, top, origW, bottom), opts)
+                        ?: return@runCatching emptyList()
+                    val scaled = if (decoded.width == capW) {
+                        decoded
+                    } else {
+                        val scaledH = (decoded.height.toLong() * capW / decoded.width).toInt().coerceAtLeast(1)
+                        Bitmap.createScaledBitmap(decoded, capW, scaledH, true).also {
+                            if (it !== decoded) decoded.recycle()
+                        }
+                    }
+                    tiles.add(scaled.asImageBitmap())
+                    top = bottom
+                }
+                tiles
+            } finally {
+                decoder.recycle()
             }
-            tiles
         } finally {
-            decoder.recycle()
+            tempFile?.delete()
         }
     }.getOrDefault(emptyList())
+}
+
+private suspend fun downloadToTempFile(client: HttpClient, source: String, cacheDirPath: String): File? {
+    val dir = File(cacheDirPath)
+    if (!dir.isDirectory) return null
+    val temp = File.createTempFile("hd_tile_", ".tmp", dir)
+    return try {
+        val ok = client.prepareGet(source).execute { response ->
+            if (response.status.value !in 200..299) return@execute false
+            val body = response.bodyAsChannel()
+            val buf = ByteArray(64 * 1024)
+            temp.outputStream().use { out ->
+                while (!body.isClosedForRead) {
+                    val read = body.readAvailable(buf, 0, buf.size)
+                    if (read <= 0) break
+                    out.write(buf, 0, read)
+                }
+            }
+            true
+        }
+        if (!ok || temp.length() == 0L) {
+            temp.delete()
+            null
+        } else {
+            temp
+        }
+    } catch (t: Throwable) {
+        temp.delete()
+        null
+    }
 }

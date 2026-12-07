@@ -218,6 +218,8 @@ fun DesktopApp(
     }
 }
 
+internal actual fun decodedTileCacheBudgetBytes(): Long = 64L * 1024L * 1024L
+
 internal actual suspend fun decodeHdWebtoonTiles(
     source: String,
     maxWidthPx: Int,
@@ -227,17 +229,22 @@ internal actual suspend fun decodeHdWebtoonTiles(
 ): List<ImageBitmap> = withContext(Dispatchers.IO) {
     runCatching {
         val bytes = if (source.startsWith("http://") || source.startsWith("https://")) {
-            httpClient?.get(source)?.bodyAsBytes() ?: return@runCatching emptyList()
+            val resp = httpClient?.get(source) ?: return@runCatching emptyList()
+            if (resp.status.value !in 200..299) return@runCatching emptyList()
+            resp.bodyAsBytes()
         } else {
             val file = File(source)
             if (!file.isFile) return@runCatching emptyList()
             file.readBytes()
         }
         if (bytes.isEmpty()) return@runCatching emptyList()
-        val skiaImg = org.jetbrains.skia.Image.makeFromEncoded(bytes)
+        // Skia's Codec decodes into a caller-sized bitmap and scales when the size differs, so a strip
+        // wider than the reader's cap never has to materialise at source resolution.
+        val data = org.jetbrains.skia.Data.makeFromBytes(bytes)
+        val codec = org.jetbrains.skia.Codec.makeFromData(data)
         try {
-            val origW = skiaImg.width
-            val origH = skiaImg.height
+            val origW = codec.width
+            val origH = codec.height
             if (origW <= 0 || origH <= 0) return@runCatching emptyList()
             if (origH <= maxSingleHeightPx && currentRenderedWidthPx >= origW) {
                 return@runCatching emptyList()
@@ -245,31 +252,67 @@ internal actual suspend fun decodeHdWebtoonTiles(
             val effectiveTileHeight = maxOf(2048, (origH + 24 - 1) / 24)
             if (effectiveTileHeight > 8192) return@runCatching emptyList()
             val tileCount = ((origH + effectiveTileHeight - 1) / effectiveTileHeight).coerceAtMost(24)
-            val tiles = ArrayList<ImageBitmap>(tileCount)
-            var y = 0
-            while (y < origH && tiles.size < 24) {
-                val tileH = minOf(effectiveTileHeight, origH - y)
-                val surface = org.jetbrains.skia.Surface.makeRasterN32Premul(origW, tileH)
-                try {
-                    surface.canvas.drawImageRect(
-                        skiaImg,
-                        org.jetbrains.skia.Rect.makeLTRB(0f, y.toFloat(), origW.toFloat(), (y + tileH).toFloat()),
-                        org.jetbrains.skia.Rect.makeWH(origW.toFloat(), tileH.toFloat()),
-                        org.jetbrains.skia.SamplingMode.DEFAULT,
-                        null,
-                        true,
-                    )
-                    surface.makeImageSnapshot().use { snap ->
-                        tiles.add(snap.toComposeImageBitmap())
+            val capW = minOf(origW, maxWidthPx * 2).coerceAtLeast(1)
+            val scaledOrigH = (origH.toLong() * capW / origW).toInt().coerceAtLeast(1)
+            // Not every codec supports arbitrary scaling; keep the original full-resolution decode
+            // as the fallback (and for the common case where the cap does not bite).
+            val capped = if (capW < origW) runCatching { decodeScaled(codec, capW, scaledOrigH) }.getOrNull() else null
+            val drawSrc = capped ?: org.jetbrains.skia.Image.makeFromEncoded(bytes)
+            val drawSrcW = drawSrc.width.toFloat()
+            val drawSrcH = drawSrc.height.toFloat()
+            try {
+                val tiles = ArrayList<ImageBitmap>(tileCount)
+                var y = 0
+                while (y < origH && tiles.size < 24) {
+                    val tileH = minOf(effectiveTileHeight, origH - y)
+                    val srcTop = y.toFloat() * drawSrcH / origH.toFloat()
+                    val srcBottom = (y + tileH).toFloat() * drawSrcH / origH.toFloat()
+                    val dstTop = (y.toLong() * scaledOrigH / origH).toInt()
+                    val dstBottom = ((y + tileH).toLong() * scaledOrigH / origH).toInt()
+                    val dstTileH = (dstBottom - dstTop).coerceAtLeast(1)
+                    val surface = org.jetbrains.skia.Surface.makeRasterN32Premul(capW, dstTileH)
+                    try {
+                        surface.canvas.drawImageRect(
+                            drawSrc,
+                            org.jetbrains.skia.Rect.makeLTRB(0f, srcTop, drawSrcW, srcBottom),
+                            org.jetbrains.skia.Rect.makeWH(capW.toFloat(), dstTileH.toFloat()),
+                            null,
+                            true,
+                        )
+                        surface.makeImageSnapshot().use { snap ->
+                            tiles.add(snap.toComposeImageBitmap())
+                        }
+                    } finally {
+                        surface.close()
                     }
-                } finally {
-                    surface.close()
+                    y += tileH
                 }
-                y += tileH
+                tiles
+            } finally {
+                drawSrc.close()
             }
-            tiles
         } finally {
-            skiaImg.close()
+            codec.close()
+            data.close()
         }
     }.getOrDefault(emptyList())
 }
+
+private fun decodeScaled(
+    codec: org.jetbrains.skia.Codec,
+    width: Int,
+    height: Int,
+): org.jetbrains.skia.Image {
+    val bitmap = org.jetbrains.skia.Bitmap()
+    bitmap.allocPixels(codec.imageInfo.withWidthHeight(width, height))
+    return try {
+        codec.readPixels(bitmap)
+        bitmapToImage(bitmap)
+    } catch (t: Throwable) {
+        bitmap.close()
+        throw t
+    }
+}
+
+private fun bitmapToImage(bitmap: org.jetbrains.skia.Bitmap): org.jetbrains.skia.Image =
+    org.jetbrains.skia.Image.makeFromBitmap(bitmap.setImmutable()).also { bitmap.close() }
