@@ -4,6 +4,8 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-07
+
 ### Reading History
 - History rows and the continue-reading card show **`Ch. X/N`** position out of the known chapter total, refreshed with the chapter list when you pull to refresh.
 - Continue-reading and the Details primary action resolve the resumed chapter through one shared latest-chapter ordering, so a resume opens the checkpoint you actually read last instead of a re-ordered newest chapter.
@@ -14,6 +16,20 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 ### Details
 - **Chapter multi-selection**: long-press (or the row's "Select chapter" accessibility action) enters a contextual top bar with All / Unread / Mark read / Mark unread / Download / Done; Escape or Back leaves the mode.
 - Selected chapters can be saved offline in one action, reusing the existing per-chapter download queue.
+
+### Reader
+- **Center-first HD image window**: the reader preloads the visible page's neighbours and keeps a live tile LRU, so jumping pages in webtoon mode shows the target page first instead of a blank frame.
+- Fixed tile decode/cancel races that could leave a stale page painted after a fast jump.
+
+### Cache & Performance
+- Cache eviction runs in budgeted batches and local page reads are offloaded from the UI path, so browsing no longer hitches while the cache trims.
+- The page cache keeps its access timestamp on local rows, so re-reading a chapter keeps its pages newest in the eviction order instead of first out.
+- Manga details are served from the on-device cache and refetched only on pull-to-refresh or the refresh button, so navigating between screens no longer re-requests the source.
+
+### Release & Build
+- Android `versionCode`/`versionName` are derived from the release tag (`major*10000 + minor*100 + patch`) and a version that is not newer than the last tag is refused.
+- The release refuses to sign with a throwaway keystore and verifies the shipped APK certificate fingerprint.
+- The R8 mapping is published with every release as `fana-cumik-mapping.zip` so crash traces can be retraced.
 
 ## [1.1.0] - 2026-12-04
 
