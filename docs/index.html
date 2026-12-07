@@ -1458,7 +1458,7 @@ java -jar fana-cumik-desktop.jar</pre>
         }
 
         document.querySelectorAll("[data-release-version]").forEach(function (el) {
-          el.textContent = releaseTag;
+          el.textContent = String(releaseTag).replace(/^v/, "");
         });
 
         if (release.html_url) {
