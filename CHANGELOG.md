@@ -4,6 +4,17 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 
 ## [Unreleased]
 
+### Reading History
+- History rows and the continue-reading card show **`Ch. X/N`** position out of the known chapter total, refreshed with the chapter list when you pull to refresh.
+- Continue-reading and the Details primary action resolve the resumed chapter through one shared latest-chapter ordering, so a resume opens the checkpoint you actually read last instead of a re-ordered newest chapter.
+- Marking chapters unread now clears their saved reading progress instead of only flipping the read flag.
+- Chapter counts in History come from data already on the device; only pull-to-refresh or the refresh button asks the source for them (at most once a minute per series).
+- History re-reads its list (and the continue card) when you come back from the reader, so `Ch. X/N` reflects what you just read instead of waiting for a pull.
+
+### Details
+- **Chapter multi-selection**: long-press (or the row's "Select chapter" accessibility action) enters a contextual top bar with All / Unread / Mark read / Mark unread / Download / Done; Escape or Back leaves the mode.
+- Selected chapters can be saved offline in one action, reusing the existing per-chapter download queue.
+
 ## [1.1.0] - 2026-12-04
 
 Offline reading, on-device cache management, an encrypted-DNS resolver, and portable Windows/Linux builds on top of the 1.0.0 reader.
