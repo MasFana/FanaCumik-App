@@ -18,6 +18,20 @@ internal data class HistoryCheckpoint(
     val completed: Boolean,
     val updatedAtMs: Long,
     val coverUrl: String = "",
+    val chapterNumber: Double? = null,
+    val chapterTotal: Int? = null,
+    val chaptersSyncedAtMs: Long = 0L,
+)
+
+internal data class MangaChapterMetaUpdate(
+    val sourceId: String,
+    val mangaId: String,
+    val chapterId: String? = null,
+    val chapterTitle: String? = null,
+    val chapterNumber: Double? = null,
+    val chapterTotal: Int? = null,
+    val syncedAtMs: Long = 0L,
+    val coverUrl: String? = null,
 )
 
 /**
@@ -38,8 +52,11 @@ internal interface HistoryStore {
         mangaTitle: String,
         coverUrl: String,
         chapters: List<Chapter>,
+        chapterTotal: Int? = null,
+        chaptersSyncedAtMs: Long = 0L,
     )
     suspend fun markChaptersUnread(sourceId: String, mangaId: String, chapterIds: List<String>)
+    suspend fun updateMangaMetadataBatch(updates: List<MangaChapterMetaUpdate>, notify: Boolean = false)
     suspend fun clearAll()
     suspend fun deleteEntry(sourceId: String, mangaId: String, chapterId: String)
     suspend fun deleteManga(sourceId: String, mangaId: String)
@@ -57,3 +74,9 @@ internal fun HistoryCheckpoint.normalized(): HistoryCheckpoint {
         offsetFraction = safeFraction,
     )
 }
+
+internal val LATEST_CHECKPOINT_COMPARATOR: Comparator<HistoryCheckpoint> =
+    compareByDescending<HistoryCheckpoint> { it.updatedAtMs }.thenBy { it.chapterId }
+
+internal fun Collection<HistoryCheckpoint>.latestCheckpoint(): HistoryCheckpoint? =
+    minWithOrNull(LATEST_CHECKPOINT_COMPARATOR)

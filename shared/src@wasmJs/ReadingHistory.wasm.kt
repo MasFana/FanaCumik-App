@@ -51,11 +51,37 @@ internal class ReadingHistory(
         }
         val updated = if (index >= 0) {
             val existing = all[index]
+            val mergedTotal = if (normalized.chapterTotal != null && normalized.chaptersSyncedAtMs >= existing.chaptersSyncedAtMs) {
+                normalized.chapterTotal
+            } else {
+                existing.chapterTotal
+            }
             normalized.copy(
                 coverUrl = if (normalized.coverUrl.isNotEmpty()) normalized.coverUrl else existing.coverUrl,
+                chapterNumber = normalized.chapterNumber ?: existing.chapterNumber,
+                chapterTotal = mergedTotal,
+                chaptersSyncedAtMs = maxOf(existing.chaptersSyncedAtMs, normalized.chaptersSyncedAtMs),
             ).also { all[index] = it }
         } else {
             normalized.also { all += it }
+        }
+        if (updated.chapterTotal != null && updated.chaptersSyncedAtMs > 0L) {
+            for (i in all.indices) {
+                val sibling = all[i]
+                if (sibling.sourceId == updated.sourceId &&
+                    sibling.mangaId == updated.mangaId &&
+                    sibling.chapterId != updated.chapterId &&
+                    updated.chaptersSyncedAtMs >= sibling.chaptersSyncedAtMs &&
+                    (sibling.chapterTotal != updated.chapterTotal || sibling.chaptersSyncedAtMs != updated.chaptersSyncedAtMs)
+                ) {
+                    val syncedSibling = sibling.copy(
+                        chapterTotal = updated.chapterTotal,
+                        chaptersSyncedAtMs = updated.chaptersSyncedAtMs,
+                    )
+                    all[i] = syncedSibling
+                    dirtyEntries[entryStorageKey(syncedSibling)] = syncedSibling
+                }
+            }
         }
         val key = entryStorageKey(updated)
         deletedKeys.remove(key)
@@ -72,19 +98,19 @@ internal class ReadingHistory(
     }
 
     override suspend fun listRecent(limit: Int, offset: Int): List<HistoryCheckpoint> = mutex.withLock {
-        load().withIndex()
-            .groupBy { it.value.sourceId to it.value.mangaId }
+        load()
+            .groupBy { it.sourceId to it.mangaId }
             .values
-            .map { group -> group.maxWith(compareBy({ it.value.updatedAtMs }, { it.index })) }
+            .mapNotNull { group -> group.latestCheckpoint() }
             .sortedWith(
-                compareByDescending<IndexedValue<HistoryCheckpoint>> { it.value.updatedAtMs }
-                    .thenBy { it.value.sourceId }
-                    .thenBy { it.value.mangaId }
-                    .thenBy { it.value.chapterId },
+                compareByDescending<HistoryCheckpoint> { it.updatedAtMs }
+                    .thenBy { it.sourceId }
+                    .thenBy { it.mangaId }
+                    .thenBy { it.chapterId },
             )
             .drop(offset.coerceAtLeast(0))
             .take(limit.coerceAtLeast(1))
-            .map { it.value.normalized() }
+            .map { it.normalized() }
     }
 
     override suspend fun latestGlobal(): HistoryCheckpoint? = mutex.withLock {
@@ -102,9 +128,7 @@ internal class ReadingHistory(
 
     override suspend fun latestForManga(sourceId: String, mangaId: String): HistoryCheckpoint? = mutex.withLock {
         load().filter { it.sourceId == sourceId && it.mangaId == mangaId }
-            .minWithOrNull(
-                compareByDescending<HistoryCheckpoint> { it.updatedAtMs }.thenBy { it.chapterId },
-            )
+            .minWithOrNull(LATEST_CHECKPOINT_COMPARATOR)
             ?.normalized()
     }
 
@@ -171,6 +195,8 @@ internal class ReadingHistory(
         mangaTitle: String,
         coverUrl: String,
         chapters: List<Chapter>,
+        chapterTotal: Int?,
+        chaptersSyncedAtMs: Long,
     ): Unit = mutex.withLock {
         if (chapters.isEmpty()) return@withLock
         val all = load()
@@ -184,11 +210,19 @@ internal class ReadingHistory(
             val index = indexByChapterId[chapter.id] ?: -1
             val updated = if (index >= 0) {
                 val existing = all[index]
+                val mergedTotal = if (chapterTotal != null && chaptersSyncedAtMs >= existing.chaptersSyncedAtMs) {
+                    chapterTotal
+                } else {
+                    existing.chapterTotal
+                }
                 existing.copy(
                     mangaTitle = if (mangaTitle.isNotEmpty()) mangaTitle else existing.mangaTitle,
                     chapterTitle = if (chapter.title.isNotBlank()) chapter.title else existing.chapterTitle,
                     coverUrl = if (coverUrl.isNotEmpty()) coverUrl else existing.coverUrl,
                     completed = true,
+                    chapterNumber = chapter.number,
+                    chapterTotal = mergedTotal,
+                    chaptersSyncedAtMs = maxOf(existing.chaptersSyncedAtMs, chaptersSyncedAtMs),
                 ).also { all[index] = it }
             } else {
                 HistoryCheckpoint(
@@ -203,6 +237,9 @@ internal class ReadingHistory(
                     completed = true,
                     updatedAtMs = 0L,
                     coverUrl = coverUrl,
+                    chapterNumber = chapter.number,
+                    chapterTotal = chapterTotal,
+                    chaptersSyncedAtMs = chaptersSyncedAtMs,
                 ).also {
                     all += it
                     indexByChapterId[chapter.id] = all.lastIndex
@@ -231,8 +268,7 @@ internal class ReadingHistory(
             if (
                 row.sourceId == sourceId &&
                 row.mangaId == mangaId &&
-                row.chapterId in targetChapters &&
-                row.completed
+                row.chapterId in targetChapters
             ) {
                 val key = entryStorageKey(row)
                 iterator.remove()
@@ -243,6 +279,56 @@ internal class ReadingHistory(
         pruneDanglingManifestsLocked()
         flushLocked(all, currentTimeMillis())
         _revision.value += 1L
+    }
+
+    override suspend fun updateMangaMetadataBatch(
+        updates: List<MangaChapterMetaUpdate>,
+        notify: Boolean,
+    ): Unit = mutex.withLock {
+        if (updates.isEmpty()) return@withLock
+        val byManga = HashMap<Pair<String, String>, MangaChapterMetaUpdate>(updates.size)
+        for (u in updates) {
+            byManga[u.sourceId to u.mangaId] = u
+        }
+        val all = load()
+        var changed = false
+        for (i in all.indices) {
+            val row = all[i]
+            val u = byManga[row.sourceId to row.mangaId] ?: continue
+            val nextTotal = if (u.chapterTotal != null && u.syncedAtMs >= row.chaptersSyncedAtMs) {
+                u.chapterTotal
+            } else {
+                row.chapterTotal
+            }
+            val nextSynced = maxOf(row.chaptersSyncedAtMs, u.syncedAtMs)
+            val nextCover = if (!u.coverUrl.isNullOrBlank() && row.coverUrl.isBlank()) u.coverUrl else row.coverUrl
+            val isTargetChapter = u.chapterId != null && row.chapterId == u.chapterId
+            val nextTitle = if (isTargetChapter && !u.chapterTitle.isNullOrBlank()) u.chapterTitle else row.chapterTitle
+            val nextNumber = if (isTargetChapter && u.chapterNumber != null) u.chapterNumber else row.chapterNumber
+            if (nextTotal != row.chapterTotal ||
+                nextSynced != row.chaptersSyncedAtMs ||
+                nextCover != row.coverUrl ||
+                nextTitle != row.chapterTitle ||
+                nextNumber != row.chapterNumber
+            ) {
+                val updated = row.copy(
+                    chapterTotal = nextTotal,
+                    chaptersSyncedAtMs = nextSynced,
+                    coverUrl = nextCover,
+                    chapterTitle = nextTitle,
+                    chapterNumber = nextNumber,
+                )
+                all[i] = updated
+                val key = entryStorageKey(updated)
+                deletedKeys.remove(key)
+                dirtyEntries[key] = updated
+                changed = true
+            }
+        }
+        if (changed) {
+            flushLocked(all, currentTimeMillis())
+            if (notify) _revision.value += 1L
+        }
     }
 
     private fun mergeMangaManifest(

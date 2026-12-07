@@ -52,6 +52,11 @@ internal class ReadingHistory(
             stmt.bindInt(9, if (entry.completed) 1 else 0)
             stmt.bindLong(10, entry.updatedAtMs)
             stmt.bindText(11, entry.coverUrl)
+            val chNum = entry.chapterNumber
+            if (chNum != null) stmt.bindDouble(12, chNum) else stmt.bindNull(12)
+            val chTot = entry.chapterTotal
+            if (chTot != null) stmt.bindInt(13, chTot) else stmt.bindNull(13)
+            stmt.bindLong(14, entry.chaptersSyncedAtMs)
             stmt.step()
         }
         if (notify) _revision.value += 1L
@@ -141,6 +146,8 @@ internal class ReadingHistory(
         mangaTitle: String,
         coverUrl: String,
         chapters: List<Chapter>,
+        chapterTotal: Int?,
+        chaptersSyncedAtMs: Long,
     ): Unit = withContext(dbDispatcher) {
         if (chapters.isEmpty()) return@withContext
         val conn = ensureConnection()
@@ -153,6 +160,9 @@ internal class ReadingHistory(
                     stmt.bindText(4, mangaTitle)
                     stmt.bindText(5, chapter.title)
                     stmt.bindText(6, coverUrl)
+                    stmt.bindDouble(7, chapter.number)
+                    if (chapterTotal != null) stmt.bindInt(8, chapterTotal) else stmt.bindNull(8)
+                    stmt.bindLong(9, chaptersSyncedAtMs)
                     stmt.step()
                     stmt.reset()
                     stmt.clearBindings()
@@ -183,6 +193,50 @@ internal class ReadingHistory(
             pruneDanglingManifestsLocked(conn)
         }
         _revision.value += 1L
+    }
+
+    override suspend fun updateMangaMetadataBatch(
+        updates: List<MangaChapterMetaUpdate>,
+        notify: Boolean,
+    ): Unit = withContext(dbDispatcher) {
+        if (updates.isEmpty()) return@withContext
+        val conn = ensureConnection()
+        inTransaction(conn) {
+            conn.prepare(UPDATE_MANGA_META_SQL).use { mangaStmt ->
+                conn.prepare(UPDATE_CHAPTER_META_SQL).use { chStmt ->
+                    for (u in updates) {
+                        val chTot = u.chapterTotal
+                        if (chTot != null) mangaStmt.bindInt(1, chTot) else mangaStmt.bindNull(1)
+                        mangaStmt.bindLong(2, u.syncedAtMs)
+                        if (chTot != null) mangaStmt.bindInt(3, chTot) else mangaStmt.bindNull(3)
+                        mangaStmt.bindLong(4, u.syncedAtMs)
+                        val cover = u.coverUrl.orEmpty()
+                        mangaStmt.bindText(5, cover)
+                        mangaStmt.bindText(6, cover)
+                        mangaStmt.bindText(7, u.sourceId)
+                        mangaStmt.bindText(8, u.mangaId)
+                        mangaStmt.step()
+                        mangaStmt.reset()
+                        mangaStmt.clearBindings()
+
+                        val chId = u.chapterId
+                        if (chId != null) {
+                            chStmt.bindText(1, u.chapterTitle.orEmpty())
+                            chStmt.bindText(2, u.chapterTitle.orEmpty())
+                            val chNum = u.chapterNumber
+                            if (chNum != null) chStmt.bindDouble(3, chNum) else chStmt.bindNull(3)
+                            chStmt.bindText(4, u.sourceId)
+                            chStmt.bindText(5, u.mangaId)
+                            chStmt.bindText(6, chId)
+                            chStmt.step()
+                            chStmt.reset()
+                            chStmt.clearBindings()
+                        }
+                    }
+                }
+            }
+        }
+        if (notify) _revision.value += 1L
     }
 
     override suspend fun upsertMangaManifest(record: MangaManifestRecord): Unit = withContext(dbDispatcher) {
@@ -634,32 +688,40 @@ internal class ReadingHistory(
             val version = conn.prepare("PRAGMA user_version").use { stmt ->
                 if (stmt.step()) stmt.getInt(0) else 0
             }
-            if (version < 4) {
+            if (version < 5) {
                 inTransaction(conn) {
-                    if (version < 3) {
-                        if (version < 1) {
-                            conn.execSQL(CREATE_TABLE_SQL)
-                            conn.execSQL(CREATE_INDEX_UPDATED_SQL)
-                            conn.execSQL(CREATE_INDEX_MANGA_SQL)
-                        } else if (version < 2) {
-                            conn.execSQL(ALTER_ADD_COVER_SQL)
+                    if (version < 4) {
+                        if (version < 3) {
+                            if (version < 1) {
+                                conn.execSQL(CREATE_TABLE_SQL)
+                                conn.execSQL(CREATE_INDEX_UPDATED_SQL)
+                                conn.execSQL(CREATE_INDEX_MANGA_SQL)
+                            } else if (version < 2) {
+                                conn.execSQL(ALTER_ADD_COVER_SQL)
+                            }
+                            conn.execSQL(CREATE_MANGA_MANIFEST_SQL)
+                            conn.execSQL(CREATE_CHAPTER_MANIFEST_SQL)
+                            conn.execSQL(CREATE_INDEX_CHAPTER_MANGA_ORDER_SQL)
+                            conn.execSQL(CREATE_INDEX_CHAPTER_ID_SQL)
+                            conn.execSQL(CREATE_CACHED_IMAGE_INDEX_SQL)
+                            conn.execSQL(CREATE_INDEX_CACHED_IMAGES_SERIES_SQL)
+                            conn.execSQL(CREATE_INDEX_CACHED_IMAGES_FIFO_SQL)
+                            conn.execSQL(CREATE_INDEX_CACHED_IMAGES_CAT_SQL)
+                        } else {
+                            conn.execSQL(ALTER_MANGA_MANIFEST_ADD_AUTHORS_SQL)
+                            conn.execSQL(ALTER_MANGA_MANIFEST_ADD_STATUS_SQL)
+                            conn.execSQL(ALTER_MANGA_MANIFEST_ADD_GENRES_SQL)
                         }
-                        conn.execSQL(CREATE_MANGA_MANIFEST_SQL)
-                        conn.execSQL(CREATE_CHAPTER_MANIFEST_SQL)
-                        conn.execSQL(CREATE_INDEX_CHAPTER_MANGA_ORDER_SQL)
-                        conn.execSQL(CREATE_INDEX_CHAPTER_ID_SQL)
-                        conn.execSQL(CREATE_CACHED_IMAGE_INDEX_SQL)
-                        conn.execSQL(CREATE_INDEX_CACHED_IMAGES_SERIES_SQL)
-                        conn.execSQL(CREATE_INDEX_CACHED_IMAGES_FIFO_SQL)
-                        conn.execSQL(CREATE_INDEX_CACHED_IMAGES_CAT_SQL)
-                    } else {
-                        conn.execSQL(ALTER_MANGA_MANIFEST_ADD_AUTHORS_SQL)
-                        conn.execSQL(ALTER_MANGA_MANIFEST_ADD_STATUS_SQL)
-                        conn.execSQL(ALTER_MANGA_MANIFEST_ADD_GENRES_SQL)
                     }
-                    conn.execSQL("PRAGMA user_version = 4")
+                    if (version in 1..4) {
+                        conn.execSQL(ALTER_ADD_CHAPTER_NUMBER_SQL)
+                        conn.execSQL(ALTER_ADD_CHAPTER_TOTAL_SQL)
+                        conn.execSQL(ALTER_ADD_CHAPTERS_SYNCED_AT_SQL)
+                    }
+                    conn.execSQL("PRAGMA user_version = 5")
                 }
             }
+            migrateReadingLatest(conn)
             connection = conn
             schemaReady = true
             return conn
@@ -707,6 +769,25 @@ internal class ReadingHistory(
         }
     }
 
+    /**
+     * Maintains `reading_latest` (one latest chapter per manga) so [LIST_RECENT_SQL] can order by a
+     * materialised timestamp and stop at LIMIT/OFFSET instead of ranking the whole history table.
+     * Populated once when the table is first created; kept current by triggers on `reading_history`.
+     */
+    private fun migrateReadingLatest(conn: SQLiteConnection) {
+        inTransaction(conn) {
+            val existing = conn.prepare(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reading_latest'",
+            ).use { it.step() }
+            conn.execSQL(CREATE_READING_LATEST_SQL)
+            conn.execSQL(CREATE_INDEX_READING_LATEST_SQL)
+            if (!existing) conn.execSQL(POPULATE_READING_LATEST_SQL)
+            conn.execSQL(CREATE_READING_LATEST_INSERT_TRIGGER_SQL)
+            conn.execSQL(CREATE_READING_LATEST_UPDATE_TRIGGER_SQL)
+            conn.execSQL(CREATE_READING_LATEST_DELETE_TRIGGER_SQL)
+        }
+    }
+
     private fun readRow(stmt: androidx.sqlite.SQLiteStatement): HistoryCheckpoint {
         val pageCount = stmt.getInt(6).coerceAtLeast(1)
         val pageIndex = stmt.getInt(5).coerceIn(0, pageCount - 1)
@@ -724,6 +805,9 @@ internal class ReadingHistory(
             completed = stmt.getInt(8) != 0,
             updatedAtMs = stmt.getLong(9),
             coverUrl = stmt.getText(10),
+            chapterNumber = if (stmt.isNull(11)) null else stmt.getDouble(11),
+            chapterTotal = if (stmt.isNull(12)) null else stmt.getInt(12),
+            chaptersSyncedAtMs = stmt.getLong(13),
         )
     }
     private inline fun <T> inTransaction(conn: SQLiteConnection, block: () -> T): T {
@@ -857,8 +941,9 @@ internal class ReadingHistory(
         private val UPSERT_SQL = """
             INSERT INTO reading_history (
                 source_id, manga_id, chapter_id, manga_title, chapter_title,
-                page_index, page_count, offset_fraction, completed, updated_at_ms, cover_url
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                page_index, page_count, offset_fraction, completed, updated_at_ms, cover_url,
+                chapter_number, chapter_total, chapters_synced_at_ms
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(source_id, manga_id, chapter_id) DO UPDATE SET
                 manga_title = excluded.manga_title,
                 chapter_title = excluded.chapter_title,
@@ -870,7 +955,15 @@ internal class ReadingHistory(
                 cover_url = CASE
                     WHEN excluded.cover_url != '' THEN excluded.cover_url
                     ELSE reading_history.cover_url
-                END
+                END,
+                chapter_number = COALESCE(excluded.chapter_number, reading_history.chapter_number),
+                chapter_total = CASE
+                    WHEN excluded.chapter_total IS NOT NULL
+                         AND excluded.chapters_synced_at_ms >= reading_history.chapters_synced_at_ms
+                    THEN excluded.chapter_total
+                    ELSE reading_history.chapter_total
+                END,
+                chapters_synced_at_ms = MAX(reading_history.chapters_synced_at_ms, excluded.chapters_synced_at_ms)
         """.trimIndent()
 
         private val LIST_RECENT_SQL = """
@@ -885,7 +978,8 @@ internal class ReadingHistory(
 
         private val LATEST_GLOBAL_SQL = """
             SELECT source_id, manga_id, chapter_id, manga_title, chapter_title,
-                   page_index, page_count, offset_fraction, completed, updated_at_ms, cover_url
+                   page_index, page_count, offset_fraction, completed, updated_at_ms, cover_url,
+                   chapter_number, chapter_total, chapters_synced_at_ms
             FROM reading_history
             ORDER BY updated_at_ms DESC, source_id ASC, manga_id ASC, chapter_id ASC
             LIMIT 1
@@ -893,7 +987,8 @@ internal class ReadingHistory(
 
         private val LATEST_FOR_MANGA_SQL = """
             SELECT source_id, manga_id, chapter_id, manga_title, chapter_title,
-                   page_index, page_count, offset_fraction, completed, updated_at_ms, cover_url
+                   page_index, page_count, offset_fraction, completed, updated_at_ms, cover_url,
+                   chapter_number, chapter_total, chapters_synced_at_ms
             FROM reading_history
             WHERE source_id = ? AND manga_id = ?
             ORDER BY updated_at_ms DESC, chapter_id ASC
@@ -902,7 +997,8 @@ internal class ReadingHistory(
 
         private val ENTRIES_FOR_MANGA_SQL = """
             SELECT source_id, manga_id, chapter_id, manga_title, chapter_title,
-                   page_index, page_count, offset_fraction, completed, updated_at_ms, cover_url
+                   page_index, page_count, offset_fraction, completed, updated_at_ms, cover_url,
+                   chapter_number, chapter_total, chapters_synced_at_ms
             FROM reading_history
             WHERE source_id = ? AND manga_id = ?
         """.trimIndent()
@@ -915,8 +1011,9 @@ internal class ReadingHistory(
         private val MARK_CHAPTER_READ_SQL = """
             INSERT INTO reading_history (
                 source_id, manga_id, chapter_id, manga_title, chapter_title,
-                page_index, page_count, offset_fraction, completed, updated_at_ms, cover_url
-            ) VALUES (?, ?, ?, ?, ?, 0, 1, 0.0, 1, 0, ?)
+                page_index, page_count, offset_fraction, completed, updated_at_ms, cover_url,
+                chapter_number, chapter_total, chapters_synced_at_ms
+            ) VALUES (?, ?, ?, ?, ?, 0, 1, 0.0, 1, 0, ?, ?, ?, ?)
             ON CONFLICT(source_id, manga_id, chapter_id) DO UPDATE SET
                 completed = 1,
                 chapter_title = excluded.chapter_title,
@@ -927,10 +1024,40 @@ internal class ReadingHistory(
                 cover_url = CASE
                     WHEN excluded.cover_url != '' THEN excluded.cover_url
                     ELSE reading_history.cover_url
-                END
+                END,
+                chapter_number = COALESCE(excluded.chapter_number, reading_history.chapter_number),
+                chapter_total = CASE
+                    WHEN excluded.chapter_total IS NOT NULL
+                         AND excluded.chapters_synced_at_ms >= reading_history.chapters_synced_at_ms
+                    THEN excluded.chapter_total
+                    ELSE reading_history.chapter_total
+                END,
+                chapters_synced_at_ms = MAX(reading_history.chapters_synced_at_ms, excluded.chapters_synced_at_ms)
         """.trimIndent()
         private const val MARK_CHAPTER_UNREAD_SQL =
-            "DELETE FROM reading_history WHERE source_id = ? AND manga_id = ? AND chapter_id = ? AND completed <> 0"
+            "DELETE FROM reading_history WHERE source_id = ? AND manga_id = ? AND chapter_id = ?"
+        private val UPDATE_MANGA_META_SQL = """
+            UPDATE reading_history SET
+                chapter_total = CASE
+                    WHEN ? IS NOT NULL AND ? >= chapters_synced_at_ms THEN ?
+                    ELSE chapter_total
+                END,
+                chapters_synced_at_ms = MAX(chapters_synced_at_ms, ?),
+                cover_url = CASE
+                    WHEN ? != '' AND cover_url = '' THEN ?
+                    ELSE cover_url
+                END
+            WHERE source_id = ? AND manga_id = ?
+        """.trimIndent()
+        private val UPDATE_CHAPTER_META_SQL = """
+            UPDATE reading_history SET
+                chapter_title = CASE
+                    WHEN ? != '' THEN ?
+                    ELSE chapter_title
+                END,
+                chapter_number = COALESCE(?, chapter_number)
+            WHERE source_id = ? AND manga_id = ? AND chapter_id = ?
+        """.trimIndent()
 
         private val CREATE_TABLE_SQL = """
             CREATE TABLE IF NOT EXISTS reading_history (
@@ -945,6 +1072,9 @@ internal class ReadingHistory(
                 completed INTEGER NOT NULL,
                 updated_at_ms INTEGER NOT NULL,
                 cover_url TEXT NOT NULL DEFAULT '',
+                chapter_number REAL,
+                chapter_total INTEGER,
+                chapters_synced_at_ms INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (source_id, manga_id, chapter_id)
             )
         """.trimIndent()
@@ -953,8 +1083,85 @@ internal class ReadingHistory(
             "CREATE INDEX IF NOT EXISTS idx_history_updated ON reading_history(updated_at_ms DESC)"
         private const val CREATE_INDEX_MANGA_SQL =
             "CREATE INDEX IF NOT EXISTS idx_history_manga_updated ON reading_history(source_id, manga_id, updated_at_ms DESC)"
+
+        private val CREATE_READING_LATEST_SQL = """
+            CREATE TABLE IF NOT EXISTS reading_latest (
+                source_id TEXT NOT NULL,
+                manga_id TEXT NOT NULL,
+                chapter_id TEXT NOT NULL,
+                updated_at_ms INTEGER NOT NULL,
+                PRIMARY KEY (source_id, manga_id)
+            )
+        """.trimIndent()
+        private const val CREATE_INDEX_READING_LATEST_SQL =
+            "CREATE INDEX IF NOT EXISTS idx_reading_latest_order ON reading_latest(updated_at_ms DESC, source_id ASC, manga_id ASC, chapter_id ASC)"
+        private val POPULATE_READING_LATEST_SQL = """
+            INSERT INTO reading_latest (source_id, manga_id, chapter_id, updated_at_ms)
+            SELECT source_id, manga_id, chapter_id, updated_at_ms FROM (
+                SELECT source_id, manga_id, chapter_id, updated_at_ms,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY source_id, manga_id
+                           ORDER BY updated_at_ms DESC, chapter_id ASC
+                       ) AS rn
+                FROM reading_history
+            )
+            WHERE rn = 1
+        """.trimIndent()
+        private val CREATE_READING_LATEST_INSERT_TRIGGER_SQL = """
+            CREATE TRIGGER IF NOT EXISTS trg_reading_latest_ins
+            AFTER INSERT ON reading_history BEGIN
+                INSERT INTO reading_latest (source_id, manga_id, chapter_id, updated_at_ms)
+                VALUES (NEW.source_id, NEW.manga_id, NEW.chapter_id, NEW.updated_at_ms)
+                ON CONFLICT(source_id, manga_id) DO UPDATE SET
+                    chapter_id = excluded.chapter_id,
+                    updated_at_ms = excluded.updated_at_ms
+                WHERE excluded.updated_at_ms > reading_latest.updated_at_ms
+                   OR (excluded.updated_at_ms = reading_latest.updated_at_ms
+                       AND excluded.chapter_id < reading_latest.chapter_id);
+            END
+        """.trimIndent()
+        private val CREATE_READING_LATEST_UPDATE_TRIGGER_SQL = """
+            CREATE TRIGGER IF NOT EXISTS trg_reading_latest_upd
+            AFTER UPDATE OF updated_at_ms ON reading_history BEGIN
+                DELETE FROM reading_latest WHERE source_id = OLD.source_id AND manga_id = OLD.manga_id;
+                INSERT INTO reading_latest (source_id, manga_id, chapter_id, updated_at_ms)
+                SELECT source_id, manga_id, chapter_id, updated_at_ms FROM (
+                    SELECT source_id, manga_id, chapter_id, updated_at_ms,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY source_id, manga_id
+                               ORDER BY updated_at_ms DESC, chapter_id ASC
+                           ) AS rn
+                    FROM reading_history
+                    WHERE source_id = OLD.source_id AND manga_id = OLD.manga_id
+                )
+                WHERE rn = 1;
+            END
+        """.trimIndent()
+        private val CREATE_READING_LATEST_DELETE_TRIGGER_SQL = """
+            CREATE TRIGGER IF NOT EXISTS trg_reading_latest_del
+            AFTER DELETE ON reading_history BEGIN
+                DELETE FROM reading_latest WHERE source_id = OLD.source_id AND manga_id = OLD.manga_id;
+                INSERT INTO reading_latest (source_id, manga_id, chapter_id, updated_at_ms)
+                SELECT source_id, manga_id, chapter_id, updated_at_ms FROM (
+                    SELECT source_id, manga_id, chapter_id, updated_at_ms,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY source_id, manga_id
+                               ORDER BY updated_at_ms DESC, chapter_id ASC
+                           ) AS rn
+                    FROM reading_history
+                    WHERE source_id = OLD.source_id AND manga_id = OLD.manga_id
+                )
+                WHERE rn = 1;
+            END
+        """.trimIndent()
         private const val ALTER_ADD_COVER_SQL =
             "ALTER TABLE reading_history ADD COLUMN cover_url TEXT NOT NULL DEFAULT ''"
+        private const val ALTER_ADD_CHAPTER_NUMBER_SQL =
+            "ALTER TABLE reading_history ADD COLUMN chapter_number REAL"
+        private const val ALTER_ADD_CHAPTER_TOTAL_SQL =
+            "ALTER TABLE reading_history ADD COLUMN chapter_total INTEGER"
+        private const val ALTER_ADD_CHAPTERS_SYNCED_AT_SQL =
+            "ALTER TABLE reading_history ADD COLUMN chapters_synced_at_ms INTEGER NOT NULL DEFAULT 0"
         private const val ALTER_MANGA_MANIFEST_ADD_AUTHORS_SQL =
             "ALTER TABLE manga_manifest ADD COLUMN authors_json TEXT NOT NULL DEFAULT '[]'"
         private const val ALTER_MANGA_MANIFEST_ADD_STATUS_SQL =
@@ -966,7 +1173,8 @@ internal class ReadingHistory(
 
         private val LIST_ALL_HISTORY_SQL = """
             SELECT source_id, manga_id, chapter_id, manga_title, chapter_title,
-                   page_index, page_count, offset_fraction, completed, updated_at_ms, cover_url
+                   page_index, page_count, offset_fraction, completed, updated_at_ms, cover_url,
+                   chapter_number, chapter_total, chapters_synced_at_ms
             FROM reading_history
             ORDER BY updated_at_ms DESC, source_id ASC, manga_id ASC, chapter_id ASC
         """.trimIndent()
