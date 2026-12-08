@@ -1489,7 +1489,8 @@ internal class MangaAppViewModel(
                 put(seedCheckpoint.chapterId, seedCheckpoint)
             }
         }
-        _reader.value = ReaderUiState(
+        val savedForTarget = seedCheckpoint ?: initialHistory[chapters.getOrNull(targetIndex)?.id]
+        val baseState = ReaderUiState(
             mangaKey = mangaKey,
             mangaTitle = mangaTitle,
             coverUrl = coverUrl,
@@ -1504,6 +1505,15 @@ internal class MangaAppViewModel(
             heroOriginKey = heroOriginKey,
             historyByChapterId = initialHistory,
         )
+        // Marks the first frame as a restore, so the page-0 viewport before the pages land
+        // cannot overwrite the saved position.
+        _reader.value = if (savedForTarget != null) {
+            baseState.copy(
+                restore = baseState.nextRestore(++restoreSequence, savedForTarget.pageIndex, savedForTarget.offsetFraction, isReread),
+            )
+        } else {
+            baseState
+        }
 
         modeObserveJob = viewModelScope.launch {
             services.preferences.readerModeFor(mangaKey).distinctUntilChanged().collect { mode ->
