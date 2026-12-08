@@ -41,4 +41,28 @@ class ChapterDownloadRegistryTest {
         assertEquals(0, registry.withJobs { it.liveKeys().size })
         assertNull(registry.withJobs { it.remove(key) })
     }
+
+    @Test
+    fun `a bulk seed never resurrects a completed chapter`() = runBlocking<Unit> {
+        val registry = ChapterDownloadRegistry()
+        val key = ChapterDownloadKey(mangaKey, "ch1")
+        registry.publish(mangaKey, ChapterDownloadProgress("ch1", ChapterDownloadState.Completed(5, 5)))
+
+        registry.publishAll(mapOf(key to ChapterDownloadProgress("ch1", ChapterDownloadState.Running(0, 0))))
+
+        assertFalse(key in registry.progress.value)
+        assertTrue(registry.completedFor(mangaKey)?.get("ch1")?.isCompleted == true)
+    }
+
+    @Test
+    fun `a bulk seed keeps a newer running row`() = runBlocking<Unit> {
+        val registry = ChapterDownloadRegistry()
+        val key = ChapterDownloadKey(mangaKey, "ch1")
+        registry.publish(mangaKey, ChapterDownloadProgress("ch1", ChapterDownloadState.Running(3, 10)))
+
+        registry.publishAll(mapOf(key to ChapterDownloadProgress("ch1", ChapterDownloadState.Running(0, 0))))
+
+        assertEquals(3, registry.progress.value[key]?.downloadedPages)
+        assertEquals(10, registry.progress.value[key]?.totalPages)
+    }
 }

@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 
 /**
@@ -17,7 +18,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
  * condition it described.
  */
 internal class UiNotifications {
-    private val channel = Channel<String>(Channel.BUFFERED)
+    private val channel = Channel<String>(Channel.CONFLATED)
     val messages: Flow<String> = channel.receiveAsFlow()
 
     fun show(text: String) {
@@ -30,7 +31,7 @@ internal class UiNotifications {
 internal fun rememberNotice(messages: Flow<String>, visibleMs: Long = 6_000L): String? {
     var notice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(messages) {
-        messages.collect { text ->
+        messages.collectLatest { text ->
             notice = text
             delay(visibleMs)
             if (notice == text) notice = null

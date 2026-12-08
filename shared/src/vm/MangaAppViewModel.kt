@@ -41,7 +41,6 @@ import com.masfana.fanacumik.reader.ReaderPageSlot
 import com.masfana.fanacumik.reader.ReaderSettings
 import com.masfana.fanacumik.reader.SegmentContent
 import kotlin.concurrent.Volatile
-import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -280,9 +279,12 @@ internal data class ReaderUiState(
             else -> false
         }
     val manifestError: String? get() = (content as? ChapterContent.Failed)?.message
-    /** Builds the next restore request, keeping the generation strictly increasing. */
-    fun nextRestore(pageIndex: Int, offsetFraction: Float, isRereadPending: Boolean) = RestoreRequest(
-        generation = (restore?.generation ?: 0L) + 1L,
+    /**
+     * Builds the next restore request with the caller-supplied [generation], which comes from the
+     * view model's own counter so clearing [restore] does not restart the sequence.
+     */
+    fun nextRestore(generation: Long, pageIndex: Int, offsetFraction: Float, isRereadPending: Boolean) = RestoreRequest(
+        generation = generation,
         pageIndex = pageIndex,
         offsetFraction = offsetFraction,
         isRereadPending = isRereadPending,
@@ -456,6 +458,7 @@ internal class MangaAppViewModel(
     private var webtoonSegmentJob: Job? = null
     private var historyChapterSyncJob: Job? = null
     private var historySyncGeneration = 0L
+    private var restoreSequence = 0L
     private var pendingFlushJob: Job? = null
     private val attemptedCoverBackfillKeys = HashSet<MangaKey>()
     private val sourceRateLimitUntilMs = HashMap<String, Long>()
@@ -1516,6 +1519,7 @@ internal class MangaAppViewModel(
                             zoomActive = false,
                             autoScrollPlaying = false,
                             restore = st.nextRestore(
+                                generation = ++restoreSequence,
                                 pageIndex = st.currentPageIndex,
                                 offsetFraction = 0f,
                                 isRereadPending = st.restore?.isRereadPending == true,
@@ -1713,6 +1717,7 @@ internal class MangaAppViewModel(
                 _reader.update { cur ->
                     if (cur.currentChapter?.id != chapter.id) return@update cur
                     val restore = cur.nextRestore(
+                        generation = ++restoreSequence,
                         pageIndex = when {
                             isReread -> 0
                             saved != null -> saved.pageIndex.coerceIn(0, pages.lastIndex)
@@ -2582,7 +2587,7 @@ internal class MangaAppViewModel(
                 zoomActive = false,
                 autoScrollPlaying = false,
                 chapterEndReached = false,
-                restore = it.nextRestore(clamped, 0f, isRereadPending = false),
+                restore = it.nextRestore(++restoreSequence, clamped, 0f, isRereadPending = false),
             )
         }
     }

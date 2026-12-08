@@ -390,7 +390,11 @@ internal class CacheManager(
                     val chapterMap = completedByManga.getOrPut(mangaKey) { LinkedHashMap() }
                     chapterMap[manifest.chapterId] = ChapterDownloadProgress(
                         chapterId = manifest.chapterId,
-                        state = ChapterDownloadState.Completed(downloadedPages = validPages, totalPages = expectedPages),                    )
+                        state = ChapterDownloadState.Completed(
+                            downloadedPages = validPages,
+                            totalPages = expectedPages,
+                        ),
+                    )
 
                     val updatedAt = rec.updatedAtMs.coerceAtLeast(manifest.updatedAtMs)
                     val existingManga = existingMangas[manifest.sourceId to manifest.mangaId]
@@ -825,7 +829,11 @@ internal class CacheManager(
 
                     pendingProgress[key] = ChapterDownloadProgress(
                         chapterId = chapter.id,
-                        state = ChapterDownloadState.Running(downloadedPages = 0, totalPages = 0),                    )
+                        state = ChapterDownloadState.Running(
+                            downloadedPages = 0,
+                            totalPages = 0,
+                        ),
+                    )
 
                     lateinit var job: Job
                     job = scope.launch(ioDispatcher) {

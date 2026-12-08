@@ -13,7 +13,8 @@ class RestoreRequestTest {
 
     @Test
     fun `first restore request starts at generation one`() {
-        val request = ReaderUiState().nextRestore(pageIndex = 3, offsetFraction = 0.5f, isRereadPending = false)
+        var seq = 0L
+        val request = ReaderUiState().nextRestore(++seq, pageIndex = 3, offsetFraction = 0.5f, isRereadPending = false)
 
         assertEquals(1L, request.generation)
         assertEquals(3, request.pageIndex)
@@ -23,25 +24,38 @@ class RestoreRequestTest {
 
     @Test
     fun `each request bumps the generation`() {
-        val first = ReaderUiState().nextRestore(pageIndex = 1, offsetFraction = 0f, isRereadPending = false)
-        val second = ReaderUiState(restore = first).nextRestore(pageIndex = 1, offsetFraction = 0f, isRereadPending = false)
+        var seq = 0L
+        val first = ReaderUiState().nextRestore(++seq, pageIndex = 1, offsetFraction = 0f, isRereadPending = false)
+        val second = ReaderUiState(restore = first).nextRestore(++seq, pageIndex = 1, offsetFraction = 0f, isRereadPending = false)
 
         assertEquals(first.generation + 1, second.generation)
     }
 
     @Test
     fun `reread pending is carried on the request`() {
-        val request = ReaderUiState().nextRestore(pageIndex = 0, offsetFraction = 0f, isRereadPending = true)
+        var seq = 0L
+        val request = ReaderUiState().nextRestore(++seq, pageIndex = 0, offsetFraction = 0f, isRereadPending = true)
 
         assertTrue(request.isRereadPending)
     }
 
     @Test
     fun `clearing the request clears the generation with it`() {
+        var seq = 0L
         val state = ReaderUiState().copy(
-            restore = ReaderUiState().nextRestore(pageIndex = 2, offsetFraction = 0f, isRereadPending = false),
+            restore = ReaderUiState().nextRestore(++seq, pageIndex = 2, offsetFraction = 0f, isRereadPending = false),
         ).copy(restore = null)
 
         assertEquals(null, state.restore)
+    }
+
+    @Test
+    fun `clearing the request does not reset the generation source`() {
+        var seq = 0L
+        val first = ReaderUiState().nextRestore(++seq, pageIndex = 2, offsetFraction = 0f, isRereadPending = false)
+        val cleared = ReaderUiState(restore = first).copy(restore = null)
+        val second = cleared.nextRestore(++seq, pageIndex = 2, offsetFraction = 0f, isRereadPending = false)
+
+        assertEquals(first.generation + 1, second.generation)
     }
 }

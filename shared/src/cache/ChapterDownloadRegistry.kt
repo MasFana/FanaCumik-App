@@ -78,9 +78,21 @@ internal class ChapterDownloadRegistry {
         }
     }
 
+    /**
+     * Bulk seed of the running map. It fills gaps only: an entry is added only when its key is not
+     * already in [_progress] and its chapter is not already completed for that manga. A seed can
+     * therefore neither clobber a newer counter nor bring a finished chapter back into the running
+     * map.
+     */
     fun publishAll(entries: Map<ChapterDownloadKey, ChapterDownloadProgress>) {
         if (entries.isEmpty()) return
-        _progress.update { current -> if (current.isEmpty()) entries else current + entries }
+        val completed = _completed.value
+        _progress.update { current ->
+            val additions = entries.filterKeys { key ->
+                key !in current && completed[key.mangaKey]?.get(key.chapterId)?.isCompleted != true
+            }
+            if (additions.isEmpty()) current else current + additions
+        }
     }
 
     fun clearProgress(mangaKey: MangaKey, chapterId: String) {

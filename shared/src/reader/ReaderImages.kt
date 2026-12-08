@@ -241,6 +241,8 @@ internal class ReaderImageController(
         cacheEnabled: Boolean = true,
     ) {
         mutex.withLock {
+            // A plan older than the last applied one is dropped here, before it builds any task.
+            if (sequence <= lastAppliedSequence) return
             if (currentChapterId == chapterId &&
                 lastPlanPages === pages &&
                 lastVisibleIndices == visibleIndices &&
