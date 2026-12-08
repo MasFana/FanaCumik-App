@@ -481,6 +481,18 @@ internal class MangaAppViewModel(
     )
 
     private var pendingCheckpoint: PendingCheckpoint? = null
+
+    /** Drops the unflushed checkpoint. Callers flush it first when it still has to reach the store. */
+    private fun clearPendingCheckpointState(resetPosition: Boolean = false) {
+        pendingCheckpoint = null
+        lastPersistedSignature = null
+        settleFlushEvents.tryEmit(null)
+        if (resetPosition) {
+            lastPersistedPageIndex = -1
+            lastPersistedScrollPx = 0f
+        }
+    }
+
     private var lastPersistedSignature: String? = null
     private var lastPersistedAtMs: Long = 0L
     private var lastPersistedScrollPx: Float = 0f
@@ -1031,9 +1043,7 @@ internal class MangaAppViewModel(
         viewModelScope.launch {
             historyWriteMutex.withLock {
                 historyClearGeneration += 1L
-                pendingCheckpoint = null
-                lastPersistedSignature = null
-                settleFlushEvents.tryEmit(null)
+                clearPendingCheckpointState()
                 runCatching { services.history.clearAll() }
             }
             _history.update {
@@ -1063,9 +1073,7 @@ internal class MangaAppViewModel(
                     pending.sourceId == entry.sourceId &&
                     pending.mangaId == entry.mangaId
                 ) {
-                    pendingCheckpoint = null
-                    lastPersistedSignature = null
-                    settleFlushEvents.tryEmit(null)
+                    clearPendingCheckpointState()
                 }
                 runCatching {
                     services.history.deleteManga(entry.sourceId, entry.mangaId)
@@ -1177,9 +1185,7 @@ internal class MangaAppViewModel(
                         pending.mangaId == key.mangaId &&
                         pending.chapterId in chapterIds
                     ) {
-                        pendingCheckpoint = null
-                        lastPersistedSignature = null
-                        settleFlushEvents.tryEmit(null)
+                        clearPendingCheckpointState()
                     }
                 }
                 runCatching {
@@ -1645,11 +1651,7 @@ internal class MangaAppViewModel(
                 flushSpecificCheckpoint(oldSnapshot)
             }
         }
-        pendingCheckpoint = null
-        lastPersistedSignature = null
-        lastPersistedPageIndex = -1
-        lastPersistedScrollPx = 0f
-        settleFlushEvents.tryEmit(null)
+        clearPendingCheckpointState(resetPosition = true)
 
         viewModelScope.launch {
             imageController.cancelSpeculation()
@@ -2137,11 +2139,7 @@ internal class MangaAppViewModel(
                     viewModelScope.launch { flushSpecificCheckpoint(snap) }
                 }
             }
-            pendingCheckpoint = null
-            lastPersistedSignature = null
-            lastPersistedPageIndex = -1
-            lastPersistedScrollPx = 0f
-            settleFlushEvents.tryEmit(null)
+            clearPendingCheckpointState(resetPosition = true)
             _reader.update { cur ->
                 cur.copy(
                     currentChapterIndex = chapterIndex,
