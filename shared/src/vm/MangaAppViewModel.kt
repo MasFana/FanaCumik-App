@@ -2432,6 +2432,8 @@ internal class MangaAppViewModel(
     fun onUserBacktrackedFromEnd() {
         if (_reader.value.chapterEndReached) {
             autoNextJob?.cancel()
+            // The completion written at the end is final only while the reader sits there.
+            clearPendingCheckpointState()
             _reader.update {
                 it.copy(
                     chapterEndReached = false,
@@ -2707,6 +2709,10 @@ internal class MangaAppViewModel(
         latestHistoryDirty = true
         return historyWriteMutex.withLock {
             if (cp.clearGeneration != checkpoints.clearGeneration) {
+                return@withLock true
+            }
+            // A position captured before the completion can still be in flight; never let it undo it.
+            if (checkpoints.isSupersededByCompletion(cp)) {
                 return@withLock true
             }
             if (checkpoints.isDuplicate(cp)) {

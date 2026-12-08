@@ -65,7 +65,14 @@ internal class CheckpointTracker {
     fun nextClearGeneration(): Long = ++clearGeneration
 
     /** Remembers [candidate] and reports whether it is due for an immediate write. */
+    /** A completion for the chapter being read is final: later settle captures for it are discarded. */
+    fun isSupersededByCompletion(candidate: PendingCheckpoint): Boolean {
+        val current = pending ?: return false
+        return current.completed && !candidate.completed && current.chapterId == candidate.chapterId
+    }
+
     fun record(candidate: PendingCheckpoint, nowMs: Long, scrollThresholdPx: Float): Boolean {
+        if (isSupersededByCompletion(candidate)) return false
         pending = candidate
         val firstForVisit = lastSignature == null
         val movedEnough = nowMs - lastAtMs >= PERIODIC_FLUSH_MS &&

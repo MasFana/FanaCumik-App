@@ -1,6 +1,7 @@
 package com.masfana.fanacumik.vm
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -9,10 +10,12 @@ class CheckpointTrackerTest {
         pageIndex: Int = 0,
         scrollPx: Float = 0f,
         offsetFraction: Float = 0f,
+        chapterId: String = "ch1",
+        completed: Boolean = false,
     ) = PendingCheckpoint(
         sourceId = "src",
         mangaId = "manga",
-        chapterId = "ch1",
+        chapterId = chapterId,
         mangaTitle = "Title",
         coverUrl = "",
         chapterTitle = "Ch. 1",
@@ -22,7 +25,7 @@ class CheckpointTrackerTest {
         pageIndex = pageIndex,
         pageCount = 20,
         offsetFraction = offsetFraction,
-        completed = false,
+        completed = completed,
         scrollPx = scrollPx,
         clearGeneration = 0L,
     )
@@ -65,6 +68,53 @@ class CheckpointTrackerTest {
 
         assertTrue(tracker.isDuplicate(position))
         assertFalse(tracker.isDuplicate(checkpoint(offsetFraction = 0.5f)))
+    }
+
+    @Test
+    fun `a completed checkpoint survives a later position update in the same chapter`() {
+        val tracker = CheckpointTracker()
+        val atEnd = checkpoint(pageIndex = 19, offsetFraction = 0.9999f, completed = true)
+        tracker.record(atEnd, nowMs = 1_000L, scrollThresholdPx = 24f)
+        tracker.markPersisted(atEnd, nowMs = 1_000L)
+        tracker.setPending(atEnd)
+
+        val settled = checkpoint(pageIndex = 19, offsetFraction = 0.9f)
+        assertFalse(tracker.record(settled, nowMs = 9_000L, scrollThresholdPx = 24f))
+
+        assertEquals(0.9999f, tracker.pendingCheckpoint?.offsetFraction)
+    }
+
+    @Test
+    fun `a flush of an in-flight position never undoes the completion`() {
+        val tracker = CheckpointTracker()
+        tracker.setPending(checkpoint(pageIndex = 19, offsetFraction = 0.9999f, completed = true))
+
+        // Captured before the completion landed, flushed after it.
+        val inFlight = checkpoint(pageIndex = 19, offsetFraction = 0.93f)
+        assertTrue(tracker.isSupersededByCompletion(inFlight))
+        assertFalse(tracker.isSupersededByCompletion(checkpoint(chapterId = "ch2", offsetFraction = 0.93f)))
+        assertFalse(tracker.isSupersededByCompletion(checkpoint(pageIndex = 19, completed = true)))
+
+        tracker.clear()
+        assertFalse(tracker.isSupersededByCompletion(inFlight))
+    }
+
+    @Test
+    fun `a position in another chapter replaces the completed checkpoint`() {
+        val tracker = CheckpointTracker()
+        val atEnd = checkpoint(pageIndex = 19, completed = true)
+        tracker.setPending(atEnd)
+
+        assertTrue(tracker.record(checkpoint(chapterId = "ch2"), nowMs = 9_000L, scrollThresholdPx = 24f))
+    }
+
+    @Test
+    fun `after a clear a plain position is recorded again`() {
+        val tracker = CheckpointTracker()
+        tracker.setPending(checkpoint(pageIndex = 19, completed = true))
+        tracker.clear()
+
+        assertTrue(tracker.record(checkpoint(pageIndex = 4), nowMs = 9_000L, scrollThresholdPx = 24f))
     }
 
     @Test

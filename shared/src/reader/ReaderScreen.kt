@@ -1229,11 +1229,7 @@ private fun WebtoonReaderViewport(
         snapshotFlow { stateState.value.autoScrollPlaying to stateState.value.zoomActive }
             .distinctUntilChanged()
             .collectLatest { (playing, zoomed) ->
-                if (!playing || zoomed) {
-                    autoScrollStepper.reset()
-                    return@collectLatest
-                }
-                autoScrollStepper.reset()
+                if (!playing || zoomed) return@collectLatest
                 var lastNanos = 0L
                 while (stateState.value.autoScrollPlaying && !stateState.value.zoomActive) {
                     withFrameNanos { frameNanos ->
@@ -1321,8 +1317,13 @@ private fun WebtoonReaderViewport(
                         if (!canScrollForwardNow) {
                             if (!hasMoreAfterLast) {
                                 val lastKey = latestLastPageImageKey
-                                val lastReady = lastKey != null && states[lastKey] is PageImageState.Ready
-                                latestOnForwardEndReached(lastReady)
+                                val lastState = if (lastKey != null) states[lastKey] else null
+                                // The bottom is reachable while the last page is still decoding. Ending the
+                                // chapter now would stop playback and skip the completed checkpoint, so wait.
+                                if (lastKey != null && (lastState == null || lastState is PageImageState.Idle || lastState is PageImageState.Loading)) {
+                                    return@withFrameNanos
+                                }
+                                latestOnForwardEndReached(lastState is PageImageState.Ready)
                                 latestOnAutoScrollPlayingChange(false)
                             } else if (!curSettings.autoNext) {
                                 latestOnAutoScrollPlayingChange(false)
@@ -1338,17 +1339,23 @@ private fun WebtoonReaderViewport(
                             secondsPerScreen = curSettings.autoScrollSeconds,
                             nextSlotLoading = nextSlotLoading,
                         )
-                        if (stepPx > 0) {
-                            val consumed = listState.dispatchRawDelta(stepPx.toFloat())
+                        if (stepPx > 0f) {
+                            val consumed = listState.dispatchRawDelta(stepPx)
                             cumulativeScrollPx.value += consumed
                             if (!listState.canScrollForward) {
-                                if (!hasMoreAfterLast) {
-                                    val lastKey = latestLastPageImageKey
-                                    val lastReady = lastKey != null && states[lastKey] is PageImageState.Ready
-                                    latestOnForwardEndReached(lastReady)
-                                    latestOnAutoScrollPlayingChange(false)
-                                } else if (curSettings.autoNext) {
-                                    latestOnLoadNextWebtoonSegment()
+                                val lastKey = latestLastPageImageKey
+                                val lastState = if (lastKey != null) states[lastKey] else null
+                                val lastSettling = lastKey != null &&
+                                    (lastState == null || lastState is PageImageState.Idle || lastState is PageImageState.Loading)
+                                when {
+                                    // The delta above can land on the bottom while the last page is still
+                                    // decoding; finishing here would skip the completed checkpoint.
+                                    lastSettling -> Unit
+                                    !hasMoreAfterLast -> {
+                                        latestOnForwardEndReached(lastState is PageImageState.Ready)
+                                        latestOnAutoScrollPlayingChange(false)
+                                    }
+                                    curSettings.autoNext -> latestOnLoadNextWebtoonSegment()
                                 }
                             }
                         }

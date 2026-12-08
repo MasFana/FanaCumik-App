@@ -71,18 +71,18 @@ class ReaderBehaviorTest {
         val stepper = WebtoonAutoScrollStepper()
 
         // Zero delta returns 0px
-        assertEquals(0, stepper.stepFrame(0L, viewportHeightPx = 1200, secondsPerScreen = 12, nextSlotLoading = false))
+        assertEquals(0f, stepper.stepFrame(0L, viewportHeightPx = 1200, secondsPerScreen = 12, nextSlotLoading = false))
 
         // Large 5-second background gap clamped to 50ms -> 1200 / 12 * 0.05 = 5px
         val clampedStep = stepper.stepFrame(5_000_000_000L, viewportHeightPx = 1200, secondsPerScreen = 12, nextSlotLoading = false)
-        assertEquals(5, clampedStep)
+        assertEquals(5f, clampedStep, 0.0001f)
 
         // When next slot is loading, holds motion without consuming delta
-        assertEquals(0, stepper.stepFrame(50_000_000L, viewportHeightPx = 1200, secondsPerScreen = 12, nextSlotLoading = true))
+        assertEquals(0f, stepper.stepFrame(50_000_000L, viewportHeightPx = 1200, secondsPerScreen = 12, nextSlotLoading = true))
 
-        // Reset clears residual fractional px cleanly
-        stepper.reset()
-        assertEquals(5, stepper.stepFrame(50_000_000L, viewportHeightPx = 1200, secondsPerScreen = 12, nextSlotLoading = false))
+        // A 60 Hz frame keeps its fractional pixel instead of truncating to 1px
+        val frameStep = stepper.stepFrame(16_666_667L, viewportHeightPx = 1200, secondsPerScreen = 12, nextSlotLoading = false)
+        assertEquals(1.6667f, frameStep, 0.001f)
     }
 
     @Test

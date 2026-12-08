@@ -65,27 +65,19 @@ internal class ChromeVisibilityTracker {
 }
 
 internal class WebtoonAutoScrollStepper {
-    private var residualPx = 0f
-
-    fun reset() {
-        residualPx = 0f
-    }
-
+    /** Fractional pixels are kept by [LazyListState], so a step is never truncated to whole pixels. */
     fun stepFrame(
         deltaNanos: Long,
         viewportHeightPx: Int,
         secondsPerScreen: Int,
         nextSlotLoading: Boolean,
-    ): Int {
+    ): Float {
         if (nextSlotLoading || viewportHeightPx <= 0 || secondsPerScreen <= 0 || deltaNanos <= 0L) {
-            return 0
+            return 0f
         }
         val clampedNanos = deltaNanos.coerceAtMost(50_000_000L)
         val pxPerSec = viewportHeightPx.toFloat() / secondsPerScreen.toFloat()
-        residualPx += pxPerSec * (clampedNanos / 1_000_000_000f)
-        val whole = residualPx.toInt()
-        residualPx -= whole
-        return whole
+        return pxPerSec * (clampedNanos / 1_000_000_000f)
     }
 }
 
