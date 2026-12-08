@@ -8,13 +8,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import com.masfana.fanacumik.platform.DesktopApp
 import com.masfana.fanacumik.resources.Res
 import com.masfana.fanacumik.resources.fana_mascot
-import org.jetbrains.compose.resources.painterResource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.awt.Taskbar
 import javax.imageio.ImageIO
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.painterResource
 
 fun main() = application {
     val windowState = rememberWindowState()

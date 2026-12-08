@@ -4,6 +4,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.window.ComposeViewport
+import com.masfana.fanacumik.app.App
 import kotlinx.browser.document
 
 private const val ROOT_ID = "compose-root"
