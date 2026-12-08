@@ -244,8 +244,8 @@ class ReaderBehaviorTest {
     fun `webtoon flat items insert chapter dividers and resolve cross-chapter scroll targets`() {
         val ch1 = Chapter("c1", "First", 1.0, "2026-01-01", "2d")
         val ch2 = Chapter("c2", "Second", 2.0, "2026-01-02", "1d")
-        val seg1 = ReaderChapterSegment(chapterIndex = 1, chapter = ch1, pages = listOf("https://cdn/1.jpg", "https://cdn/2.jpg"))
-        val seg2Loading = ReaderChapterSegment(chapterIndex = 0, chapter = ch2, isLoading = true)
+        val seg1 = ReaderChapterSegment(chapterIndex = 1, chapter = ch1, content = SegmentContent.Ready(listOf("https://cdn/1.jpg", "https://cdn/2.jpg")))
+        val seg2Loading = ReaderChapterSegment(chapterIndex = 0, chapter = ch2, content = SegmentContent.Loading())
 
         val loadingList = buildWebtoonFlatItems(listOf(seg1, seg2Loading), hasMoreChaptersAfterLast = false)
         assertEquals(4, loadingList.size)
@@ -256,7 +256,7 @@ class ReaderBehaviorTest {
         assertTrue(divider.nextSegment.isLoading)
         assertIs<WebtoonFlatItem.EndFooter>(loadingList[3])
 
-        val seg2Loaded = seg2Loading.copy(pages = listOf("https://cdn/3.jpg", "https://cdn/4.jpg"), isLoading = false)
+        val seg2Loaded = seg2Loading.copy(content = SegmentContent.Ready(listOf("https://cdn/3.jpg", "https://cdn/4.jpg")))
         val loadedMore = buildWebtoonFlatItems(listOf(seg1, seg2Loaded), hasMoreChaptersAfterLast = true)
         assertEquals(5, loadedMore.size)
         assertEquals(3, resolveWebtoonScrollTarget(loadedMore, chapterIndex = 0, pageIndex = 0))

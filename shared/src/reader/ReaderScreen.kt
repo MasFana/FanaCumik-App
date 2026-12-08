@@ -993,7 +993,7 @@ private fun WebtoonReaderViewport(
         if (webtoonSegments.isNotEmpty()) {
             webtoonSegments
         } else if (pages.isNotEmpty()) {
-            listOf(ReaderChapterSegment(chapterIndex = currentChapterIndex, chapter = chapter, pages = pages))
+            listOf(ReaderChapterSegment(chapterIndex = currentChapterIndex, chapter = chapter, content = SegmentContent.Ready(pages)))
         } else {
             emptyList()
         }
@@ -1722,8 +1722,9 @@ private fun ChapterTransitionDivider(
                 )
             }
             nextSegment.error != null -> {
+                val segmentError = nextSegment.error ?: return@Column
                 Text(
-                    text = nextSegment.error,
+                    text = segmentError,
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.85f),
                 )

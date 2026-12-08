@@ -38,6 +38,7 @@ import com.masfana.fanacumik.reader.ReaderImageKey
 import com.masfana.fanacumik.reader.ReaderMode
 import com.masfana.fanacumik.reader.ReaderPageSlot
 import com.masfana.fanacumik.reader.ReaderSettings
+import com.masfana.fanacumik.reader.SegmentContent
 import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
@@ -1522,7 +1523,7 @@ internal class MangaAppViewModel(
                 _reader.update { st ->
                     if (st.mangaKey == mangaKey && st.mode != mode) {
                         val seededSegments = if (mode == ReaderMode.WEBTOON && st.webtoonSegments.isEmpty() && st.pages.isNotEmpty() && st.currentChapter != null) {
-                            listOf(ReaderChapterSegment(st.currentChapterIndex, st.currentChapter!!, st.pages))
+                            listOf(ReaderChapterSegment(st.currentChapterIndex, st.currentChapter!!, SegmentContent.Ready(st.pages)))
                         } else {
                             st.webtoonSegments
                         }
@@ -1540,7 +1541,7 @@ internal class MangaAppViewModel(
                         )
                     } else if (st.mangaKey == mangaKey) {
                         val seededSegments = if (mode == ReaderMode.WEBTOON && st.webtoonSegments.isEmpty() && st.pages.isNotEmpty() && st.currentChapter != null) {
-                            listOf(ReaderChapterSegment(st.currentChapterIndex, st.currentChapter!!, st.pages))
+                            listOf(ReaderChapterSegment(st.currentChapterIndex, st.currentChapter!!, SegmentContent.Ready(st.pages)))
                         } else {
                             st.webtoonSegments
                         }
@@ -1747,7 +1748,7 @@ internal class MangaAppViewModel(
                         restoreTarget = restore,
                         restoreGeneration = cur.restoreGeneration + 1L,
                         chromeVisible = if (preserveChromeHidden) cur.chromeVisible else true,
-                        webtoonSegments = listOf(ReaderChapterSegment(chapterIndex = chapterIndex, chapter = chapter, pages = pages)),
+                        webtoonSegments = listOf(ReaderChapterSegment(chapterIndex = chapterIndex, chapter = chapter, content = SegmentContent.Ready(pages))),
                     )
                 }
             } catch (e: CancellationException) {
@@ -1817,9 +1818,9 @@ internal class MangaAppViewModel(
                             val updatedSegments = cur.webtoonSegments.map { seg ->
                                 if (seg.chapter.id == slot.chapterId) {
                                     if (refreshed.isEmpty()) {
-                                        seg.copy(pages = emptyList(), isUnavailable = true)
+                                        seg.copy(content = SegmentContent.Unavailable)
                                     } else {
-                                        seg.copy(pages = refreshed, isUnavailable = false, error = null)
+                                        seg.copy(content = SegmentContent.Ready(refreshed))
                                     }
                                 } else {
                                     seg
@@ -1918,7 +1919,7 @@ internal class MangaAppViewModel(
         val placeholder = ReaderChapterSegment(
             chapterIndex = nextChapterIndex,
             chapter = nextChapter,
-            isLoading = true,
+            content = SegmentContent.Loading(),
         )
         _reader.update { it.copy(webtoonSegments = it.webtoonSegments + placeholder) }
 
@@ -1934,9 +1935,9 @@ internal class MangaAppViewModel(
                         webtoonSegments = cur.webtoonSegments.map { seg ->
                             if (seg.chapter.id == nextChapter.id) {
                                 if (pages.isNotEmpty()) {
-                                    seg.copy(pages = pages, isLoading = false, error = null, isUnavailable = false)
+                                    seg.copy(content = SegmentContent.Ready(pages))
                                 } else {
-                                    seg.copy(isLoading = false, isUnavailable = true)
+                                    seg.copy(content = SegmentContent.Unavailable)
                                 }
                             } else seg
                         },
@@ -1951,7 +1952,7 @@ internal class MangaAppViewModel(
                     cur.copy(
                         webtoonSegments = cur.webtoonSegments.map { seg ->
                             if (seg.chapter.id == nextChapter.id) {
-                                seg.copy(isLoading = false, error = t.message ?: "Could not load chapter")
+                                seg.copy(content = SegmentContent.Failed(t.message ?: "Could not load chapter"))
                             } else seg
                         },
                     )
@@ -1968,7 +1969,7 @@ internal class MangaAppViewModel(
             cur.copy(
                 webtoonSegments = cur.webtoonSegments.map { seg ->
                     if (seg.chapter.id == chapterId) {
-                        seg.copy(isLoading = true, error = null, isUnavailable = false)
+                        seg.copy(content = SegmentContent.Loading(previousPages = seg.pages))
                     } else seg
                 },
             )
@@ -1990,9 +1991,9 @@ internal class MangaAppViewModel(
                         webtoonSegments = cur.webtoonSegments.map { seg ->
                             if (seg.chapter.id == chapterId) {
                                 if (pages.isNotEmpty()) {
-                                    seg.copy(pages = pages, isLoading = false, error = null, isUnavailable = false)
+                                    seg.copy(content = SegmentContent.Ready(pages))
                                 } else {
-                                    seg.copy(isLoading = false, isUnavailable = true)
+                                    seg.copy(content = SegmentContent.Unavailable)
                                 }
                             } else seg
                         },
@@ -2007,7 +2008,7 @@ internal class MangaAppViewModel(
                     cur.copy(
                         webtoonSegments = cur.webtoonSegments.map { seg ->
                             if (seg.chapter.id == chapterId) {
-                                seg.copy(isLoading = false, error = t.message ?: "Could not load chapter")
+                                seg.copy(content = SegmentContent.Failed(t.message ?: "Could not load chapter"))
                             } else seg
                         },
                     )
@@ -2041,7 +2042,7 @@ internal class MangaAppViewModel(
             val segments = if (hasWebtoonSegments) {
                 st.webtoonSegments
             } else if (st.currentChapter != null && st.pages.isNotEmpty()) {
-                listOf(ReaderChapterSegment(st.currentChapterIndex, st.currentChapter!!, st.pages))
+                listOf(ReaderChapterSegment(st.currentChapterIndex, st.currentChapter!!, SegmentContent.Ready(st.pages)))
             } else {
                 emptyList()
             }

@@ -149,14 +149,30 @@ internal fun computeRestoreScrollOffsetPx(
     return (clamped * measuredItemHeightPx).roundToInt().coerceIn(0, measuredItemHeightPx - 1)
 }
 
+/** Body of one chapter inside the continuous webtoon list. */
+internal sealed interface SegmentContent {
+    /** Pages already on screen, if any, stay readable while a retry runs. */
+    data class Loading(val previousPages: List<String> = emptyList()) : SegmentContent
+    data class Ready(val pages: List<String>) : SegmentContent
+    data class Failed(val message: String) : SegmentContent
+    data object Unavailable : SegmentContent
+}
+
 internal data class ReaderChapterSegment(
     val chapterIndex: Int,
     val chapter: Chapter,
-    val pages: List<String> = emptyList(),
-    val isLoading: Boolean = false,
-    val error: String? = null,
-    val isUnavailable: Boolean = false,
-)
+    val content: SegmentContent = SegmentContent.Loading(),
+) {
+    val pages: List<String>
+        get() = when (val c = content) {
+            is SegmentContent.Ready -> c.pages
+            is SegmentContent.Loading -> c.previousPages
+            else -> emptyList()
+        }
+    val isLoading: Boolean get() = content is SegmentContent.Loading
+    val error: String? get() = (content as? SegmentContent.Failed)?.message
+    val isUnavailable: Boolean get() = content is SegmentContent.Unavailable
+}
 
 internal sealed interface WebtoonFlatItem {
     data class Page(
