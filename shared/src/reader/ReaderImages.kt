@@ -170,6 +170,9 @@ internal class ReaderImageController(
     @Volatile
     private var hdTilesEnabled = false
 
+    /** Monotonic plan order: a command submitted earlier never overwrites a later one. */
+    private var lastAppliedSequence = 0L
+
     @Volatile
     private var perKeyStates: Map<ReaderImageKey, MutableStateFlow<PageImageState>> = emptyMap()
     private val idlePageState = MutableStateFlow<PageImageState>(PageImageState.Idle)
@@ -227,6 +230,7 @@ internal class ReaderImageController(
 
     suspend fun updatePlan(
         chapterId: String,
+        sequence: Long,
         pages: List<String>,
         visibleIndices: List<Int>,
         viewportCenterIndex: Float,
@@ -318,6 +322,8 @@ internal class ReaderImageController(
 
         val jobsToCancel = ArrayList<Job>()
         mutex.withLock {
+            if (sequence <= lastAppliedSequence) return
+            lastAppliedSequence = sequence
             if (currentChapterId == chapterId &&
                 desiredKeys == seenKeys &&
                 lastPlan == tasks &&

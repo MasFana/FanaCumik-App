@@ -334,6 +334,7 @@ internal class MangaAppViewModel(
     @Volatile
     private var cachedWebtoonSinglePagesRef: List<String>? = null
 
+    private var imagePlanSequence = 0L
     val imageController = ReaderImageController(
         imageLoader = services.imageLoader,
         platformContext = platformContext,
@@ -1885,6 +1886,7 @@ internal class MangaAppViewModel(
         val strictNext = st.strictNewerIncompleteNext
         val isWebtoonMode = st.mode == ReaderMode.WEBTOON
 
+        val planSequence = ++imagePlanSequence
         viewModelScope.launch {
             var nextChapterId: String? = null
             var nextPage1Url: String? = null
@@ -1902,6 +1904,7 @@ internal class MangaAppViewModel(
             imageController.setHdTilesEnabled(isWebtoonMode)
             imageController.updatePlan(
                 chapterId = chapter.id,
+                sequence = planSequence,
                 pages = pages,
                 visibleIndices = visibleIndices,
                 viewportCenterIndex = viewportCenterIndex,
@@ -2076,10 +2079,12 @@ internal class MangaAppViewModel(
         }
         val prefetchAllowed = _settings.value.prefetch && isUnmeteredNetwork.value
         val isWebtoonMode = st.mode == ReaderMode.WEBTOON
+        val planSequence = ++imagePlanSequence
         viewModelScope.launch {
             imageController.setHdTilesEnabled(isWebtoonMode)
             imageController.updatePlan(
                 chapterId = "webtoon:${key.sourceId}:${key.mangaId}",
+                sequence = planSequence,
                 pages = flatPages,
                 visibleIndices = visibleFlatPageIndices,
                 viewportCenterIndex = viewportCenterFlatPageIndex,
@@ -2503,6 +2508,7 @@ internal class MangaAppViewModel(
                 if (targetSize != null) {
                     imageController.updatePlan(
                         chapterId = nextChapter.id,
+                        sequence = ++imagePlanSequence,
                         pages = listOf(pages.first()),
                         visibleIndices = listOf(0),
                         viewportCenterIndex = 0f,

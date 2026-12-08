@@ -103,6 +103,7 @@ class ReaderImageReuseTest {
             // Start speculative preload of ch2 page 1 while ch1 is visible near end
             controller.updatePlan(
                 chapterId = "ch1",
+                sequence = 1,
                 pages = listOf(url2),
                 visibleIndices = listOf(0),
                 viewportCenterIndex = 0f,
@@ -115,6 +116,7 @@ class ReaderImageReuseTest {
             // Promote ch2 page 1 to visible foreground before gate completes
             controller.updatePlan(
                 chapterId = "ch2",
+                sequence = 2,
                 pages = listOf(url1),
                 visibleIndices = listOf(0),
                 viewportCenterIndex = 0f,
@@ -135,6 +137,7 @@ class ReaderImageReuseTest {
             // Re-running visibility update (simulating Hero transition/recomposition) decodes 0 more times
             controller.updatePlan(
                 chapterId = "ch2",
+                sequence = 3,
                 pages = listOf(url1),
                 visibleIndices = listOf(0),
                 viewportCenterIndex = 0f,
@@ -217,6 +220,7 @@ class ReaderImageReuseTest {
 
             controller.updatePlan(
                 chapterId = "ch1",
+                sequence = 4,
                 pages = pages,
                 visibleIndices = listOf(0),
                 viewportCenterIndex = 0f,
@@ -283,6 +287,7 @@ class ReaderImageReuseTest {
             // A page that leaves the plan keeps its tiles in the LRU instead of dropping them
             controller.updatePlan(
                 chapterId = "ch1",
+                sequence = 5,
                 pages = listOf(freshUrl, fresh2Url),
                 visibleIndices = listOf(1),
                 viewportCenterIndex = 1f,
@@ -313,6 +318,7 @@ class ReaderImageReuseTest {
             )
             prodController.updatePlan(
                 chapterId = "ch1",
+                sequence = 6,
                 pages = listOf(freshUrl),
                 visibleIndices = listOf(0),
                 viewportCenterIndex = 0f,
@@ -400,6 +406,7 @@ class ReaderImageReuseTest {
 
             controller.updatePlan(
                 chapterId = "ch1",
+                sequence = 7,
                 pages = listOf(url),
                 visibleIndices = listOf(0),
                 viewportCenterIndex = 0f,
@@ -441,6 +448,7 @@ class ReaderImageReuseTest {
             controller.setHdTilesEnabled(true)
             controller.updatePlan(
                 chapterId = "ch1",
+                sequence = 8,
                 pages = listOf(url),
                 visibleIndices = listOf(0),
                 viewportCenterIndex = 0f,
@@ -484,6 +492,7 @@ class ReaderImageReuseTest {
             controller.setHdTilesEnabled(true)
             controller.updatePlan(
                 chapterId = "ch1",
+                sequence = 9,
                 pages = urls,
                 visibleIndices = listOf(2),
                 viewportCenterIndex = 2f,
@@ -529,6 +538,7 @@ class ReaderImageReuseTest {
             controller.setHdTilesEnabled(true)
             controller.updatePlan(
                 chapterId = "ch1",
+                sequence = 10,
                 pages = urls,
                 visibleIndices = listOf(0, 1, 2, 3, 4),
                 viewportCenterIndex = 2f,
@@ -595,6 +605,7 @@ class ReaderImageReuseTest {
             controller.setHdTilesEnabled(true)
             controller.updatePlan(
                 chapterId = "ch1",
+                sequence = 11,
                 pages = pages,
                 visibleIndices = listOf(0),
                 viewportCenterIndex = 0f,
@@ -616,6 +627,7 @@ class ReaderImageReuseTest {
             // Scroll away
             controller.updatePlan(
                 chapterId = "ch1",
+                sequence = 12,
                 pages = pages,
                 visibleIndices = listOf(1),
                 viewportCenterIndex = 1f,
@@ -632,6 +644,7 @@ class ReaderImageReuseTest {
             // Scroll back with server serving 200 again
             controller.updatePlan(
                 chapterId = "ch1",
+                sequence = 13,
                 pages = pages,
                 visibleIndices = listOf(0),
                 viewportCenterIndex = 0f,
@@ -670,6 +683,7 @@ class ReaderImageReuseTest {
             controller.setHdTilesEnabled(false)
             controller.updatePlan(
                 chapterId = "ch1",
+                sequence = 14,
                 pages = listOf(url),
                 visibleIndices = listOf(0),
                 viewportCenterIndex = 0f,
@@ -692,6 +706,60 @@ class ReaderImageReuseTest {
             }
             val upgraded = assertIs<PageImageState.Ready>(controller.pageStates.value[key])
             assertTrue(upgraded.hdTiles.isNotEmpty())
+        }
+    }
+    @Test
+    fun `a plan submitted before a newer one never replaces it`() = runBlocking<Unit> {
+        val png = makePngBytes(360, 600)
+        withReaderImageEnv(
+            tempPrefix = "fana-img-plan-order",
+            configureServer = { server ->
+                for (name in listOf("p1.png", "p2.png")) {
+                    server.createContext("/$name") { ex ->
+                        ex.responseHeaders.add("Content-Type", "image/png")
+                        ex.sendResponseHeaders(200, png.size.toLong())
+                        ex.responseBody.use { it.write(png) }
+                        ex.close()
+                    }
+                }
+            },
+        ) { port, controller ->
+            val newer = "http://127.0.0.1:$port/p1.png"
+            val stale = "http://127.0.0.1:$port/p2.png"
+            val size = computeBucketedImageSize(360, 600, ReaderMode.PAGED_RTL)
+            controller.updatePlan(
+                chapterId = "ch1",
+                sequence = 2,
+                pages = listOf(newer),
+                visibleIndices = listOf(0),
+                viewportCenterIndex = 0f,
+                targetSize = size,
+                prefetchEnabled = false,
+                nextChapterId = null,
+                nextChapterFirstPageUrl = null,
+            )
+            awaitCondition("newer plan loads its page") {
+                controller.pageStates.value[ReaderImageKey(newer, size.width, size.height)] is PageImageState.Ready
+            }
+            controller.updatePlan(
+                chapterId = "ch1",
+                sequence = 1,
+                pages = listOf(stale),
+                visibleIndices = listOf(0),
+                viewportCenterIndex = 0f,
+                targetSize = size,
+                prefetchEnabled = false,
+                nextChapterId = null,
+                nextChapterFirstPageUrl = null,
+            )
+            delay(80)
+            assertTrue(
+                controller.pageStates.value.keys.none { it.url == stale },
+                "stale plan scheduled its page",
+            )
+            assertIs<PageImageState.Ready>(
+                controller.pageStates.value[ReaderImageKey(newer, size.width, size.height)],
+            )
         }
     }
 }

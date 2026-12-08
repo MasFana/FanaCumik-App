@@ -195,6 +195,7 @@ class ReaderBehaviorTest {
 
             controller.updatePlan(
                 chapterId = "ch1",
+                sequence = 1,
                 pages = listOf(p1, p2),
                 visibleIndices = listOf(0),
                 viewportCenterIndex = 0f,
@@ -217,6 +218,7 @@ class ReaderBehaviorTest {
             // When prefetch enabled, speculative p2 & next page 1 load
             controller.updatePlan(
                 chapterId = "ch1",
+                sequence = 2,
                 pages = listOf(p1, p2),
                 visibleIndices = listOf(0),
                 viewportCenterIndex = 0f,
