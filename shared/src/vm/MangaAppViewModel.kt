@@ -258,6 +258,8 @@ internal data class ReaderUiState(
     val chapterEndReached: Boolean = false,
     val autoNextStatus: AutoNextStatus = AutoNextStatus.IDLE,
     val autoNextError: String? = null,
+    /** Playback intent carried into the chapter the auto next is waiting for, so a retry resumes it. */
+    val autoNextResumePlaying: Boolean = false,
     val restore: RestoreRequest? = null,
     val heroOriginKey: String? = null,
     val showChaptersOverlay: Boolean = false,
@@ -1691,6 +1693,7 @@ internal class MangaAppViewModel(
                     chapterEndReached = false,
                     autoNextStatus = AutoNextStatus.IDLE,
                     autoNextError = null,
+                    autoNextResumePlaying = false,
                     showChaptersOverlay = false,
                     restore = null,
                     webtoonSegments = emptyList(),
@@ -2431,6 +2434,7 @@ internal class MangaAppViewModel(
                 chromeVisible = true,
                 autoNextStatus = if (shouldAutoNext) AutoNextStatus.LOADING else AutoNextStatus.IDLE,
                 autoNextError = null,
+                autoNextResumePlaying = shouldAutoNext && cur.autoScrollPlaying,
                 autoScrollPlaying = if (shouldAutoNext) cur.autoScrollPlaying else false,
             )
         }
@@ -2449,6 +2453,7 @@ internal class MangaAppViewModel(
                     chapterEndReached = false,
                     autoNextStatus = AutoNextStatus.IDLE,
                     autoNextError = null,
+                    autoNextResumePlaying = false,
                 )
             }
         }
@@ -2460,7 +2465,7 @@ internal class MangaAppViewModel(
         _reader.update {
             it.copy(autoNextStatus = AutoNextStatus.LOADING, autoNextError = null)
         }
-        attemptAutoNext(nextTarget, keepPlaying = false)
+        attemptAutoNext(nextTarget, keepPlaying = st.autoNextResumePlaying)
     }
 
     private fun attemptAutoNext(nextChapter: Chapter, keepPlaying: Boolean) {
@@ -2554,6 +2559,7 @@ internal class MangaAppViewModel(
         _reader.update {
             it.copy(
                 currentPageIndex = clamped,
+                autoNextResumePlaying = false,
                 zoomActive = false,
                 autoScrollPlaying = false,
                 chapterEndReached = false,
