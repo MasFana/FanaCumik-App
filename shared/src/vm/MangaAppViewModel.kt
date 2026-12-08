@@ -141,6 +141,18 @@ internal fun resolveDetailsPrimaryAction(
     }
 }
 
+/**
+ * One list-load phase per screen, so a screen cannot report two loads at once. Starting a newer
+ * load supersedes the older one, which is what the paging generations already enforce on results.
+ */
+internal enum class LoadPhase {
+    IDLE,
+    INITIAL,
+    REFRESHING,
+    APPENDING,
+    LOADING_MORE,
+}
+
 @Immutable
 internal data class BrowseUiState(
     val sources: List<Source> = emptyList(),
@@ -152,13 +164,15 @@ internal data class BrowseUiState(
     val items: List<Manga> = emptyList(),
     val nextPage: Int = 1,
     val hasMore: Boolean = true,
-    val isInitialLoading: Boolean = false,
-    val isRefreshing: Boolean = false,
-    val isAppending: Boolean = false,
+    val phase: LoadPhase = LoadPhase.IDLE,
     val initialError: String? = null,
     val appendError: String? = null,
     val latestHistory: HistoryCheckpoint? = null,
-)
+) {
+    val isInitialLoading: Boolean get() = phase == LoadPhase.INITIAL
+    val isRefreshing: Boolean get() = phase == LoadPhase.REFRESHING
+    val isAppending: Boolean get() = phase == LoadPhase.APPENDING
+}
 
 @Immutable
 internal data class DetailsUiState(
@@ -171,26 +185,38 @@ internal data class DetailsUiState(
     val latestForManga: HistoryCheckpoint? = null,
     val primaryAction: DetailsPrimaryAction? = null,
     val unavailableNotice: String? = null,
-    val isLoading: Boolean = false,
-    val isRefreshing: Boolean = false,
+    val phase: LoadPhase = LoadPhase.IDLE,
     val isStaleSavedData: Boolean = false,
     val error: String? = null,
-    val selectingChapters: Boolean = false,
-    val selectedChapterIds: Set<String> = emptySet(),
-)
+    val selection: ChapterSelection = ChapterSelection.None,
+) {
+    val isLoading: Boolean get() = phase == LoadPhase.INITIAL
+    val isRefreshing: Boolean get() = phase == LoadPhase.REFRESHING
+    val selectingChapters: Boolean get() = selection is ChapterSelection.Active
+    val selectedChapterIds: Set<String>
+        get() = (selection as? ChapterSelection.Active)?.ids ?: emptySet()
+}
+
+/** Chapter multi-select in a series. [Active] with an empty set is a normal "select mode" entry. */
+internal sealed interface ChapterSelection {
+    data object None : ChapterSelection
+    data class Active(val ids: Set<String>) : ChapterSelection
+}
 
 @Immutable
 internal data class HistoryUiState(
     val items: List<HistoryCheckpoint> = emptyList(),
     val searchQuery: String = "",
     val searchExpanded: Boolean = false,
-    val isLoading: Boolean = false,
-    val isRefreshing: Boolean = false,
+    val phase: LoadPhase = LoadPhase.IDLE,
     val isSyncingChapters: Boolean = false,
-    val isLoadingMore: Boolean = false,
     val hasMore: Boolean = true,
     val error: String? = null,
-)
+) {
+    val isLoading: Boolean get() = phase == LoadPhase.INITIAL
+    val isRefreshing: Boolean get() = phase == LoadPhase.REFRESHING
+    val isLoadingMore: Boolean get() = phase == LoadPhase.LOADING_MORE
+}
 
 internal enum class AutoNextStatus {
     IDLE,
@@ -725,9 +751,7 @@ internal class MangaAppViewModel(
                 if (reset) {
                     val keepItems = st.items.isNotEmpty() && st.items.first().sourceId == sourceId
                     st.copy(
-                        isInitialLoading = !keepItems,
-                        isRefreshing = keepItems,
-                        isAppending = false,
+                        phase = if (keepItems) LoadPhase.REFRESHING else LoadPhase.INITIAL,
                         initialError = null,
                         appendError = null,
                         items = if (keepItems) st.items else emptyList(),
@@ -735,7 +759,7 @@ internal class MangaAppViewModel(
                         hasMore = true,
                     )
                 } else {
-                    st.copy(isAppending = true, appendError = null)
+                    st.copy(phase = LoadPhase.APPENDING, appendError = null)
                 }
             }
             try {
@@ -766,9 +790,7 @@ internal class MangaAppViewModel(
                         items = merged,
                         nextPage = targetPage + 1,
                         hasMore = more,
-                        isInitialLoading = false,
-                        isRefreshing = false,
-                        isAppending = false,
+                        phase = LoadPhase.IDLE,
                         initialError = null,
                         appendError = null,
                     )
@@ -780,27 +802,16 @@ internal class MangaAppViewModel(
                 val message = t.message ?: "Failed to load titles."
                 _browse.update { st ->
                     if (reset) {
-                        st.copy(
-                            isInitialLoading = false,
-                            isRefreshing = false,
-                            initialError = message,
-                        )
+                        st.copy(phase = LoadPhase.IDLE, initialError = message)
                     } else {
-                        st.copy(
-                            isAppending = false,
-                            appendError = message,
-                        )
+                        st.copy(phase = LoadPhase.IDLE, appendError = message)
                     }
                 }
             } finally {
                 // Cancellation skips the branches above; never leave the pull indicator waiting.
                 if (gen == browseGeneration) {
                     _browse.update { st ->
-                        if (st.isInitialLoading || st.isRefreshing || st.isAppending) {
-                            st.copy(isInitialLoading = false, isRefreshing = false, isAppending = false)
-                        } else {
-                            st
-                        }
+                        if (st.phase != LoadPhase.IDLE) st.copy(phase = LoadPhase.IDLE) else st
                     }
                 }
             }
@@ -824,7 +835,7 @@ internal class MangaAppViewModel(
             seedTitle = seedTitle,
             seedCover = seedCover,
             unavailableNotice = unavailableNotice,
-            isLoading = true,
+            phase = LoadPhase.INITIAL,
         )
         _backStack.update { stack ->
             stack.filterNot { it is AppRoute.Reader } + AppRoute.Details(key)
@@ -845,8 +856,7 @@ internal class MangaAppViewModel(
             _details.update { st ->
                 val hasDetails = st.mangaKey == key && st.details != null
                 st.copy(
-                    isLoading = !forceRefresh || !hasDetails,
-                    isRefreshing = forceRefresh && hasDetails,
+                    phase = if (forceRefresh && hasDetails) LoadPhase.REFRESHING else LoadPhase.INITIAL,
                     error = null,
                 )
             }
@@ -873,8 +883,7 @@ internal class MangaAppViewModel(
                         latestForManga = latest,
                         primaryAction = action,
                         unavailableNotice = unavailable ?: st.unavailableNotice,
-                        isLoading = false,
-                        isRefreshing = false,
+                        phase = LoadPhase.IDLE,
                         isStaleSavedData = res.isStaleSavedData,
                         error = null,
                     )
@@ -907,8 +916,7 @@ internal class MangaAppViewModel(
                             latestForManga = latest,
                             primaryAction = action,
                             unavailableNotice = unavailable ?: st.unavailableNotice,
-                            isLoading = false,
-                            isRefreshing = false,
+                            phase = LoadPhase.IDLE,
                             isStaleSavedData = true,
                             error = null,
                         )
@@ -916,21 +924,13 @@ internal class MangaAppViewModel(
                 } else {
                     _details.update { st ->
                         if (st.mangaKey != key) return@update st
-                        st.copy(
-                            isLoading = false,
-                            isRefreshing = false,
-                            error = t.message ?: "Could not load manga details.",
-                        )
+                        st.copy(phase = LoadPhase.IDLE, error = t.message ?: "Could not load manga details.")
                     }
                 }
             } finally {
                 if (gen == detailsGeneration) {
                     _details.update { st ->
-                        if (st.mangaKey == key && (st.isLoading || st.isRefreshing)) {
-                            st.copy(isLoading = false, isRefreshing = false)
-                        } else {
-                            st
-                        }
+                        if (st.mangaKey == key && st.phase != LoadPhase.IDLE) st.copy(phase = LoadPhase.IDLE) else st
                     }
                 }
             }
@@ -963,21 +963,20 @@ internal class MangaAppViewModel(
                 _history.update { cur ->
                     val hasItems = cur.items.isNotEmpty()
                     cur.copy(
-                        isLoading = !hasItems,
-                        isRefreshing = hasItems,
+                        phase = if (hasItems) LoadPhase.REFRESHING else LoadPhase.INITIAL,
                         error = null,
                     )
                 }
             } else {
                 val cur = _history.value
-                if (cur.isLoading || cur.isRefreshing || cur.isLoadingMore || !cur.hasMore) return@launch
-                _history.update { it.copy(isLoadingMore = true, error = null) }
+                if (cur.phase != LoadPhase.IDLE || !cur.hasMore) return@launch
+                _history.update { it.copy(phase = LoadPhase.LOADING_MORE, error = null) }
             }
             try {
                 val offset = if (refresh) 0 else _history.value.items.size
                 val page = services.history.listRecent(limit = 50, offset = offset)
                 if (gen != historyGeneration) {
-                    _history.update { it.copy(isLoadingMore = false) }
+                    _history.update { it.copy(phase = LoadPhase.IDLE) }
                     return@launch
                 }
                 if (refresh) {
@@ -989,9 +988,7 @@ internal class MangaAppViewModel(
                     val merged = if (refresh) page else st.items + page
                     st.copy(
                         items = merged,
-                        isLoading = false,
-                        isRefreshing = false,
-                        isLoadingMore = false,
+                        phase = LoadPhase.IDLE,
                         hasMore = page.size >= 50,
                         error = null,
                     )
@@ -1005,20 +1002,14 @@ internal class MangaAppViewModel(
             } catch (t: Throwable) {
                 _history.update {
                     it.copy(
-                        isLoading = false,
-                        isRefreshing = false,
-                        isLoadingMore = false,
+                        phase = LoadPhase.IDLE,
                         error = "Could not load reading history",
                     )
                 }
             } finally {
                 if (gen == historyGeneration) {
                     _history.update { st ->
-                        if (st.isLoading || st.isRefreshing || st.isLoadingMore) {
-                            st.copy(isLoading = false, isRefreshing = false, isLoadingMore = false)
-                        } else {
-                            st
-                        }
+                        if (st.phase != LoadPhase.IDLE) st.copy(phase = LoadPhase.IDLE) else st
                     }
                 }
             }
@@ -1122,7 +1113,7 @@ internal class MangaAppViewModel(
             } else {
                 st.selectedChapterIds
             }
-            st.copy(selectingChapters = true, selectedChapterIds = nextSelected)
+            st.copy(selection = ChapterSelection.Active(nextSelected))
         }
     }
 
@@ -1133,21 +1124,24 @@ internal class MangaAppViewModel(
             } else {
                 st.selectedChapterIds + chapterId
             }
-            st.copy(selectingChapters = true, selectedChapterIds = nextSelected)
+            st.copy(selection = ChapterSelection.Active(nextSelected))
         }
     }
 
     fun selectChapters(chapterIds: Set<String>) {
         _details.update { st ->
-            st.copy(selectingChapters = true, selectedChapterIds = chapterIds)
+            st.copy(selection = ChapterSelection.Active(chapterIds))
         }
     }
 
     fun clearChapterSelection(exitMode: Boolean = true) {
         _details.update { st ->
             st.copy(
-                selectingChapters = if (exitMode) false else st.selectingChapters,
-                selectedChapterIds = emptySet(),
+                selection = when {
+                    exitMode -> ChapterSelection.None
+                    st.selection is ChapterSelection.Active -> ChapterSelection.Active(emptySet())
+                    else -> ChapterSelection.None
+                },
             )
         }
     }
@@ -1242,7 +1236,7 @@ internal class MangaAppViewModel(
             mangaKey = key,
             seedTitle = cp.mangaTitle,
             seedCover = cp.coverUrl,
-            isLoading = true,
+            phase = LoadPhase.INITIAL,
         )
         _backStack.update { stack ->
             stack.filterNot { it is AppRoute.Reader || it is AppRoute.Details } + AppRoute.Details(key)
@@ -1266,7 +1260,7 @@ internal class MangaAppViewModel(
                         latestForManga = latest,
                         primaryAction = action,
                         unavailableNotice = unavailable,
-                        isLoading = false,
+                        phase = LoadPhase.IDLE,
                         isStaleSavedData = res.isStaleSavedData,
                         error = null,
                     )
@@ -1289,13 +1283,13 @@ internal class MangaAppViewModel(
                 if (gen != detailsGeneration) return@launch
                 _details.update {
                     it.copy(
-                        isLoading = false,
+                        phase = LoadPhase.IDLE,
                         error = t.message ?: "Could not load manga details.",
                     )
                 }
             } finally {
                 if (gen == detailsGeneration) {
-                    _details.update { if (it.mangaKey == key && it.isLoading) it.copy(isLoading = false) else it }
+                    _details.update { if (it.mangaKey == key && it.phase != LoadPhase.IDLE) it.copy(phase = LoadPhase.IDLE) else it }
                 }
             }
         }
@@ -1348,7 +1342,7 @@ internal class MangaAppViewModel(
                 seedCover = seedCover,
                 details = offlineDetails,
                 chapters = if (offlineDetails != null) seedChapters else emptyList(),
-                isLoading = true,
+                phase = LoadPhase.INITIAL,
             )
             _backStack.update { stack ->
                 val base = stack.filterNot { it is AppRoute.Reader || it is AppRoute.Details }
@@ -1381,7 +1375,7 @@ internal class MangaAppViewModel(
                         latestForManga = latest,
                         primaryAction = action,
                         unavailableNotice = unavailable,
-                        isLoading = false,
+                        phase = LoadPhase.IDLE,
                         isStaleSavedData = res.isStaleSavedData,
                         error = null,
                     )
@@ -1416,13 +1410,13 @@ internal class MangaAppViewModel(
                 if (gen != detailsGeneration) return@launch
                 _details.update {
                     it.copy(
-                        isLoading = false,
+                        phase = LoadPhase.IDLE,
                         error = t.message ?: "Could not load manga details.",
                     )
                 }
             } finally {
                 if (gen == detailsGeneration) {
-                    _details.update { if (it.mangaKey == key && it.isLoading) it.copy(isLoading = false) else it }
+                    _details.update { if (it.mangaKey == key && it.phase != LoadPhase.IDLE) it.copy(phase = LoadPhase.IDLE) else it }
                 }
             }
         }
@@ -3422,8 +3416,7 @@ internal class MangaAppViewModel(
                 latestForManga = latest,
                 primaryAction = action,
                 unavailableNotice = unavailable,
-                isLoading = false,
-                isRefreshing = false,
+                phase = LoadPhase.IDLE,
                 isStaleSavedData = true,
                 error = null,
             )
