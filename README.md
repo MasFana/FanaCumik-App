@@ -103,6 +103,14 @@ fana-cumik-windows-x64.exe
 - **Cache Manager Screen**: storage summary for saved chapters, auto-cached pages, covers, and API data; filterable per-series tree with page thumbnails and sizes; prune unused entries, delete one series' storage, clear auto-cache, clear saved chapters, or clear everything (history and settings survive).
 - **DNS-over-HTTPS (Desktop & Android)**: on by default, bypassing ISP DNS hijacking with Cloudflare (`1.1.1.1` / `1.0.0.1`), Google, AdGuard, or custom `https://` endpoints; the browser build keeps the platform resolver.
 
+### New in 1.2.1: Reliable Resume, No Auto-Scroll Stalls
+
+- **Resume lands where you left off**: the exact page *and* the in-page scroll offset come back, instead of the chapter reopening at page 1 and overwriting its own checkpoint.
+- **Finishing a chapter is remembered**: the completion written at the end is no longer undone by a position capture that was already in flight.
+- **Auto-scroll keeps moving**: it holds only inside the last screen of loaded content, asks for the page just past the viewport while playing, and steps in sub-pixel increments.
+- **Instant chapter advance**: auto-next switches as soon as the next chapter's page list is known, and a chapter that fails to load offers **Retry next chapter** — retrying keeps auto-scroll playing.
+- **One desktop window at a time**: a second launch exits instead of sharing `history.db`.
+
 ### New in 1.2.0: Chapter Selection, Ch. X/N History & Cache-First Browsing
 
 - **Chapter multi-selection**: Select multiple chapters to bulk mark read/unread or download offline.

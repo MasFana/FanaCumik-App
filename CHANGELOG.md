@@ -4,6 +4,19 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-09
+
+### Reader
+- **Resume goes back where you were**: opening a chapter with a saved checkpoint restores the exact page *and* the in-page scroll offset. The first frame drawn before the pages landed used to be captured as a real position, so a chapter reopened at page 1 and its stored checkpoint was overwritten.
+- **Finishing a chapter sticks**: the completion written when auto-scroll (or a manual scroll) reaches the end is no longer undone by a position capture that was already in flight, so the read state and the resume point survive.
+- **Auto-scroll no longer stops mid-page**: it holds only inside the last screen of loaded content instead of a whole page early, and while playing it asks for the page just past the viewport together with the visible ones, so the hold always resolves.
+- **Chapter advance is immediate**: auto-next switches as soon as the next chapter's page list is known instead of waiting up to 35 s for its first image to decode.
+- **Failed advance is recoverable**: the end-of-chapter card offers **Retry next chapter** when the next chapter cannot be fetched, and retrying keeps auto-scroll playing instead of restarting paused.
+- Auto-scroll advances in sub-pixel steps, so slow speeds no longer jitter between whole pixels.
+
+### Desktop
+- **One window at a time**: a second launch reports `Fana Cumik is already running.` and exits instead of sharing `history.db` with the running instance, which let two windows overwrite each other's checkpoints.
+
 ### Network
 - **DNS-over-HTTPS is on by default** (Desktop & Android), so ISP and captive-portal DNS hijacking is bypassed out of the box; Settings → DNS still turns it off or switches provider.
 - DoH providers use IP literals (Cloudflare `1.1.1.1`, Google `8.8.8.8`, AdGuard `94.140.14.14`), so bootstrapping never depends on the resolver being bypassed.
