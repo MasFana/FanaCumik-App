@@ -86,8 +86,8 @@ internal class ChapterDownloadRegistry {
      */
     fun publishAll(entries: Map<ChapterDownloadKey, ChapterDownloadProgress>) {
         if (entries.isEmpty()) return
-        val completed = _completed.value
         _progress.update { current ->
+            val completed = _completed.value
             val additions = entries.filterKeys { key ->
                 key !in current && completed[key.mangaKey]?.get(key.chapterId)?.isCompleted != true
             }
