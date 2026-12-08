@@ -14,6 +14,8 @@ import io.ktor.http.URLBuilder
 import io.ktor.http.URLProtocol
 import io.ktor.http.Url
 import io.ktor.http.encodeURLPathPart
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
@@ -123,6 +125,12 @@ internal fun isValidHttpsImageUrl(raw: String): Boolean {
 
 private const val RETRY_BACKOFF_MS = 300L
 
+/** Whole budget for one logical GET: the first attempt and its single retry share it. */
+private const val REQUEST_BUDGET_MS = 20_000L
+
+/** Below this, a retry is not worth starting; the first failure is reported instead. */
+private const val RETRY_MIN_REMAINING_MS = 2_000L
+
 internal class MangaApi(
     private val client: HttpClient,
     private val origin: Url = Url("https://api.fmo.qzz.io/"),
@@ -184,14 +192,21 @@ internal class MangaApi(
         }
     }
 
-    suspend fun <T> fetch(call: ApiCall<T>, forceRefresh: Boolean): ApiResponse<T> =
-        try {
-            fetchOnce(call, forceRefresh)
+    suspend fun <T> fetch(call: ApiCall<T>, forceRefresh: Boolean): ApiResponse<T> {
+        val start = TimeSource.Monotonic.markNow()
+        return try {
+            fetchOnce(call, forceRefresh, remainingBudgetMs(start))
         } catch (e: ApiException) {
             if (!isRetryableFailure(e)) throw e
+            if (remainingBudgetMs(start) <= RETRY_MIN_REMAINING_MS) throw e
             delay(RETRY_BACKOFF_MS)
-            fetchOnce(call, forceRefresh)
+            fetchOnce(call, forceRefresh, remainingBudgetMs(start))
         }
+    }
+
+    /** Time left of the shared budget, never zero: Ktor reads a non-positive timeout as unbounded. */
+    private fun remainingBudgetMs(start: TimeMark): Long =
+        (REQUEST_BUDGET_MS - start.elapsedNow().inWholeMilliseconds).coerceAtLeast(1L)
 
     // Retry once for transient transport/5xx faults of an idempotent GET. A timeout has already
     // burned the full request budget, so re-issuing it would only double a dead source's wait.
@@ -218,11 +233,15 @@ internal class MangaApi(
         return false
     }
 
-    private suspend fun <T> fetchOnce(call: ApiCall<T>, forceRefresh: Boolean): ApiResponse<T> {
+    private suspend fun <T> fetchOnce(
+        call: ApiCall<T>,
+        forceRefresh: Boolean,
+        requestTimeoutMs: Long,
+    ): ApiResponse<T> {
         val response = try {
             client.get(call.url) {
                 timeout {
-                    requestTimeoutMillis = 20_000L
+                    requestTimeoutMillis = requestTimeoutMs
                 }
                 if (forceRefresh) {
                     header(HttpHeaders.CacheControl, "no-cache")

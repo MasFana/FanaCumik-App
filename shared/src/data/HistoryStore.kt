@@ -70,7 +70,7 @@ internal interface HistoryStore {
     suspend fun clearAll()
     suspend fun deleteEntry(sourceId: String, mangaId: String, chapterId: String)
     suspend fun deleteManga(sourceId: String, mangaId: String)
-    fun close()
+    suspend fun close()
 }
 
 

@@ -1,7 +1,10 @@
 package com.masfana.fanacumik.cache
 
 import com.masfana.fanacumik.platform.ioDispatcher
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.Path
 import kotlinx.coroutines.withContext
 
 internal actual fun createLocalStorageBridge(
@@ -15,6 +18,7 @@ private class JvmAndroidLocalStorageBridge(
     private val dataDir = File(dataDirPath)
     private val baseLocalDir = File(dataDir, LOCAL_CHAPTERS_DIR_NAME)
     private val baseCanonical: File by lazy { baseLocalDir.canonicalFile }
+    private val baseLocalPath: Path by lazy { baseLocalDir.absoluteFile.toPath().normalize() }
 
     override val supportsDisk: Boolean = true
 
@@ -117,6 +121,40 @@ private class JvmAndroidLocalStorageBridge(
         }.getOrDefault(false)
     }
 
+    override suspend fun openLocalFileSink(relativePath: String): LocalFileSink? {
+        val target = resolveUnderBase(relativePath) ?: return null
+        return withContext(ioDispatcher) {
+            runCatching {
+                target.parentFile?.mkdirs()
+                val tmp = File(target.parentFile, "${target.name}.tmp")
+                JvmLocalFileSink(tmp, target, BufferedOutputStream(FileOutputStream(tmp)))
+            }.getOrNull()
+        }
+    }
+
+    private inner class JvmLocalFileSink(
+        private val tmp: File,
+        private val target: File,
+        private val out: BufferedOutputStream,
+    ) : LocalFileSink {
+        override suspend fun write(bytes: ByteArray, offset: Int, length: Int) {
+            withContext(ioDispatcher) { out.write(bytes, offset, length) }
+        }
+
+        override suspend fun commit(): Long = withContext(ioDispatcher) {
+            out.close()
+            replaceWithTmp(tmp, target)
+            if (target.isFile) target.length() else 0L
+        }
+
+        override suspend fun abort() {
+            withContext(ioDispatcher) {
+                runCatching { out.close() }
+                tmp.delete()
+            }
+        }
+    }
+
     override suspend fun readLocalText(relativePath: String): String? = withContext(ioDispatcher) {
         val target = resolveUnderBase(relativePath) ?: return@withContext null
         runCatching {
@@ -129,6 +167,21 @@ private class JvmAndroidLocalStorageBridge(
         runCatching {
             if (target.isFile) target.readBytes() else null
         }.getOrNull()
+    }
+
+    override suspend fun localFileSize(relativePath: String): Long? = withContext(ioDispatcher) {
+        val target = resolveUnderBase(relativePath) ?: return@withContext null
+        target.takeIf { it.isFile }?.length()
+    }
+
+    override suspend fun listLocalDir(relativeDir: String): List<Pair<String, Long>> = withContext(ioDispatcher) {
+        val dir = resolveUnderBase(relativeDir) ?: return@withContext emptyList()
+        val files = dir.listFiles() ?: return@withContext emptyList()
+        val result = ArrayList<Pair<String, Long>>(files.size)
+        for (file in files) {
+            if (file.isFile) result.add(file.name to file.length())
+        }
+        result
     }
 
     override suspend fun copyFileToLocal(sourceAbsPath: String, destRelativePath: String): Long =
@@ -240,15 +293,19 @@ private class JvmAndroidLocalStorageBridge(
         results
     }
 
+    // Containment is checked lexically against the cached normalized base, so symlinks are no
+    // longer resolved: a symlink inside the app-private store could point outside it. Accepted
+    // trade-off - resolving cost one realpath syscall for every page in the store.
     private fun resolveUnderBase(relativePath: String): File? {
         if (relativePath.isBlank()) return null
         val cleaned = relativePath.replace('\\', '/').trimStart('/')
         if (cleaned.isEmpty()) return null
-        val candidate = File(baseLocalDir, cleaned)
-        val basePath = baseCanonical.path
-        val candPath = runCatching { candidate.canonicalFile.path }.getOrNull() ?: return null
-        if (!candPath.startsWith(basePath + File.separator)) return null
-        return candidate
+        if (cleaned.split('/').any { it == ".." }) return null
+        val candidate = baseLocalPath.resolve(cleaned).normalize()
+        if (!candidate.startsWith(baseLocalPath)) return null
+        // "." / "./" normalise to the base itself; returning it would let deleteLocalPath wipe the store.
+        if (candidate == baseLocalPath) return null
+        return candidate.toFile()
     }
 
     private fun atomicWriteBytes(target: File, bytes: ByteArray) {
@@ -264,7 +321,13 @@ private class JvmAndroidLocalStorageBridge(
             target.delete()
         }
         if (tmp.renameTo(target)) return
-        tmp.copyTo(target, overwrite = true)
+        try {
+            tmp.copyTo(target, overwrite = true)
+        } catch (t: Throwable) {
+            // A truncated target would pass the localFileSize(...) > 0 resume check as a full page.
+            target.delete()
+            throw t
+        }
         tmp.delete()
     }
 

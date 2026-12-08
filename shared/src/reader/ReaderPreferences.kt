@@ -44,7 +44,7 @@ internal data class ReaderSettings(
     val clearCacheOnClose: Boolean = false,
     val cacheOnUnmeteredOnly: Boolean = false,
     val imageScaleType: ImageScaleType = ImageScaleType.FIT_SCREEN,
-    val dnsEnabled: Boolean = false,
+    val dnsEnabled: Boolean = true,
     val dnsProvider: DnsProvider = DnsProvider.CLOUDFLARE,
     val dnsCustomEndpoints: List<String> = emptyList(),
 ) {
@@ -111,7 +111,7 @@ internal class ReaderPreferences(
             clearCacheOnClose = prefs[Keys.CLEAR_CACHE_ON_CLOSE] ?: false,
             cacheOnUnmeteredOnly = prefs[Keys.CACHE_ON_UNMETERED_ONLY] ?: false,
             imageScaleType = ImageScaleType.entries.getOrElse(prefs[Keys.IMAGE_SCALE_TYPE] ?: 0) { ImageScaleType.FIT_SCREEN },
-            dnsEnabled = prefs[Keys.DNS_ENABLED] ?: false,
+            dnsEnabled = prefs[Keys.DNS_ENABLED] ?: true,
             dnsProvider = DnsProvider.fromId(prefs[Keys.DNS_PROVIDER]),
             dnsCustomEndpoints = parseDnsEndpoints(prefs[Keys.DNS_CUSTOM_ENDPOINTS]),
         )

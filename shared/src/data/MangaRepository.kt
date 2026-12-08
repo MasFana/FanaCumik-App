@@ -49,7 +49,7 @@ internal class MangaRepository(
     private val metadataDiskCache: DiskCache?,
     private val scope: CoroutineScope,
     private val shouldDiskCache: () -> Boolean = { true },
-    private val localChapterPages: (suspend (source: String, chapterId: String) -> ChapterPages?)? = null,
+    private val localChapterPages: (suspend (source: String, mangaId: String, chapterId: String) -> ChapterPages?)? = null,
     private val onDiskEntryWritten: ((key: String, bytes: Long, label: String) -> Unit)? = null,
     private val onDiskEntryRemoved: ((key: String) -> Unit)? = null,
     private val onSeriesDetailsLoaded: (suspend (source: String, details: MangaDetails) -> Unit)? = null,
@@ -119,11 +119,12 @@ internal class MangaRepository(
 
     suspend fun pages(
         source: String,
+        mangaId: String,
         chapterId: String,
         forceRefresh: Boolean = false,
     ): RepoResult<ChapterPages> {
         if (!forceRefresh && localChapterPages != null) {
-            val local = localChapterPages.invoke(source, chapterId)
+            val local = localChapterPages.invoke(source, mangaId, chapterId)
             if (local != null && local.pages.isNotEmpty()) {
                 return RepoResult(local, isStaleSavedData = false)
             }

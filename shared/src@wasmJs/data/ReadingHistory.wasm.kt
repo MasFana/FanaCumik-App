@@ -653,7 +653,7 @@ internal class ReadingHistory(
         }
     }
 
-    override fun close() {
+    override suspend fun close() {
         if (closed) return
         pendingFlushJob?.cancel()
         pendingFlushJob = null

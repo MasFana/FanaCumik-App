@@ -199,7 +199,7 @@ internal class AppServices(
         metadataDiskCache = metadataDiskCache,
         scope = scope,
         shouldDiskCache = { isAutoDiskCachingAllowed() },
-        localChapterPages = { source, chapterId -> cacheManager.readLocalChapterPages(source, chapterId) },
+        localChapterPages = { source, mangaId, chapterId -> cacheManager.readLocalChapterPages(source, mangaId, chapterId) },
         onDiskEntryWritten = { key, bytes, label ->
             cacheManager.recordMetadataCached(key = key, bytes = bytes, label = label)
             scheduleBudgetCheck()
@@ -404,7 +404,7 @@ internal class AppServices(
         }
     }
 
-    fun close() {
+    suspend fun close() {
         runCatching { history.close() }
         runCatching { imageLoader.shutdown() }
         runCatching { metadataDiskCache?.shutdown() }

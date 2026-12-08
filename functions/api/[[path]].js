@@ -35,15 +35,14 @@ export async function onRequest(context) {
   const upstreamCacheControl = upstream.headers.get("cache-control");
   if (upstreamCacheControl) {
     headers["cache-control"] = upstreamCacheControl;
-  } else if (upstream.status === 200) {
-    headers["cache-control"] = "public, max-age=60";
-  } else if (upstream.status !== 304) {
+  } else if (upstream.status !== 200 && upstream.status !== 304) {
+    // A 200 with no upstream policy is left unset so the client's own CachePolicy TTL applies.
     headers["cache-control"] = "no-store";
   }
-  const etag = upstream.headers.get("etag");
-  if (etag) headers["etag"] = etag;
-  const age = upstream.headers.get("age");
-  if (age) headers["age"] = age;
+  for (const name of ["etag", "age", "last-modified", "vary"]) {
+    const value = upstream.headers.get(name);
+    if (value) headers[name] = value;
+  }
 
   return new Response(upstream.body, {
     status: upstream.status,

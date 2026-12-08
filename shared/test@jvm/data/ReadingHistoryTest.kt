@@ -172,7 +172,7 @@ class ReadingHistoryTest {
     }
 
     @Test
-    fun `sqlite v2 database upgrades to v4 preserving history and pruning dangling manifests on delete`() = runBlocking<Unit> {
+    fun `sqlite v2 database upgrades to current schema preserving history and pruning dangling manifests on delete`() = runBlocking<Unit> {
         val tempDir = Files.createTempDirectory("fana-history-v2-upgrade")
         val dbPath = tempDir.resolve("history.db").toString()
         val driver = BundledSQLiteDriver()
@@ -263,7 +263,7 @@ class ReadingHistoryTest {
             val userVersion = inspectConn.prepare("PRAGMA user_version").use { stmt ->
                 if (stmt.step()) stmt.getInt(0) else -1
             }
-            assertEquals(5, userVersion)
+            assertEquals(7, userVersion)
             val tables = buildSet {
                 inspectConn.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").use { stmt ->
                     while (stmt.step()) {
@@ -463,4 +463,109 @@ class ReadingHistoryTest {
             tempDir.toFile().deleteRecursively()
         }
     }
+
+    @Test
+    fun `reading latest repairs downward timestamp regression on the continue list`() = runBlocking<Unit> {
+        val tempDir = Files.createTempDirectory("fana-history-demote")
+        val dbPath = tempDir.resolve("history.db").toString()
+        val store = ReadingHistory(dbPath)
+        try {
+            // A is the latest at t=1000; B lags at t=900 and does not displace it.
+            store.upsertCheckpoint(historyCheckpoint("ch_a", 1000L))
+            store.upsertCheckpoint(historyCheckpoint("ch_b", 900L))
+            assertEquals("ch_a", store.listRecent().single().chapterId)
+
+            // Regression: A moves DOWN past B. Without the demote trigger the materialised row
+            // keeps the stale A/1000 pair, so the Continue list still shows A.
+            store.upsertCheckpoint(historyCheckpoint("ch_a", 100L))
+            val latest = store.listRecent().single()
+            assertEquals("ch_b", latest.chapterId)
+            assertEquals(900L, latest.updatedAtMs)
+        } finally {
+            store.close()
+            tempDir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `equal timestamps tie break by chapter id ascending`() = runBlocking<Unit> {
+        val tempDir = Files.createTempDirectory("fana-history-tie")
+        val dbPath = tempDir.resolve("history.db").toString()
+        val store = ReadingHistory(dbPath)
+        try {
+            // Same timestamp: the lexicographically smaller chapter id wins.
+            store.upsertCheckpoint(historyCheckpoint("ch_b", 1000L))
+            store.upsertCheckpoint(historyCheckpoint("ch_a", 1000L))
+            assertEquals("ch_a", store.listRecent().single().chapterId)
+
+            // Re-saving the loser at the same timestamp does not displace the winner.
+            store.upsertCheckpoint(historyCheckpoint("ch_b", 1000L))
+            assertEquals("ch_a", store.listRecent().single().chapterId)
+
+            // Demote the winner below the loser: the repair recompute must promote ch_b.
+            store.upsertCheckpoint(historyCheckpoint("ch_a", 500L))
+            val latest = store.listRecent().single()
+            assertEquals("ch_b", latest.chapterId)
+            assertEquals(1000L, latest.updatedAtMs)
+        } finally {
+            store.close()
+            tempDir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `v6 database without demote trigger upgrades to 7 and repairs demotion`() = runBlocking<Unit> {
+        val tempDir = Files.createTempDirectory("fana-history-v6-upgrade")
+        val dbPath = tempDir.resolve("history.db").toString()
+        val driver = BundledSQLiteDriver()
+        val store1 = ReadingHistory(dbPath)
+        try {
+            store1.upsertCheckpoint(historyCheckpoint("ch_a", 1000L))
+            store1.upsertCheckpoint(historyCheckpoint("ch_b", 900L))
+        } finally {
+            store1.close()
+        }
+
+        // Rewind to the shipped v6 state: update-only trigger, no demote trigger.
+        driver.open(dbPath).use { conn ->
+            conn.execSQL("DROP TRIGGER IF EXISTS trg_reading_latest_demote")
+            conn.execSQL("PRAGMA user_version = 6")
+        }
+
+        val store2 = ReadingHistory(dbPath)
+        try {
+            store2.upsertCheckpoint(historyCheckpoint("ch_a", 100L))
+            assertEquals("ch_b", store2.listRecent().single().chapterId)
+        } finally {
+            store2.close()
+        }
+
+        val inspectConn = driver.open(dbPath)
+        try {
+            val userVersion = inspectConn.prepare("PRAGMA user_version").use { stmt ->
+                if (stmt.step()) stmt.getInt(0) else -1
+            }
+            assertEquals(7, userVersion)
+            val demoteTrigger = inspectConn.prepare(
+                "SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'trg_reading_latest_demote'",
+            ).use { it.step() }
+            assertTrue(demoteTrigger)
+        } finally {
+            inspectConn.close()
+        }
+        tempDir.toFile().deleteRecursively()
+    }
+
+    private fun historyCheckpoint(chapterId: String, updatedAtMs: Long) = HistoryCheckpoint(
+        sourceId = "mangadex",
+        mangaId = "m1",
+        chapterId = chapterId,
+        mangaTitle = "Title One",
+        chapterTitle = "Ch. $chapterId",
+        pageIndex = 0,
+        pageCount = 10,
+        offsetFraction = 0f,
+        completed = false,
+        updatedAtMs = updatedAtMs,
+    )
 }

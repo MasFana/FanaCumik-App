@@ -4,6 +4,12 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 
 ## [Unreleased]
 
+### Network
+- **DNS-over-HTTPS is on by default** (Desktop & Android), so ISP and captive-portal DNS hijacking is bypassed out of the box; Settings → DNS still turns it off or switches provider.
+- DoH providers use IP literals (Cloudflare `1.1.1.1`, Google `8.8.8.8`, AdGuard `94.140.14.14`), so bootstrapping never depends on the resolver being bypassed.
+- Configured DoH endpoints are raced with a 4 s per-query budget; a blocked resolver no longer delays every new connection.
+- Image downloads get a 120 s request budget (API calls keep their own 20 s) and the idle connection pool holds 24 sockets, fixing cut-off webtoon strips on slow links and repeated TLS handshakes while scrolling.
+
 ## [1.2.0] - 2026-12-07
 
 ### Reading History

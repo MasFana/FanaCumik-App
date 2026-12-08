@@ -21,6 +21,8 @@ import com.masfana.fanacumik.platform.ioDispatcher
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsBytes
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.utils.io.readAvailable
 import kotlin.concurrent.Volatile
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
@@ -32,6 +34,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,6 +59,13 @@ internal data class LocalChapterDiskRecord(
     val updatedAtMs: Long,
 )
 
+/** Append-only local file writer; [commit] publishes it atomically, [abort] discards it. */
+internal interface LocalFileSink {
+    suspend fun write(bytes: ByteArray, offset: Int, length: Int)
+    suspend fun commit(): Long
+    suspend fun abort()
+}
+
 internal interface LocalStorageBridge {
     val supportsDisk: Boolean
     fun localChapterRelDir(sourceId: String, mangaId: String, chapterId: String): String
@@ -65,8 +76,11 @@ internal interface LocalStorageBridge {
         protectedRelDirs: Set<String>,
     ): Int
     suspend fun writeLocalFile(relativePath: String, bytes: ByteArray): Boolean
+    suspend fun openLocalFileSink(relativePath: String): LocalFileSink?
     suspend fun readLocalText(relativePath: String): String?
     suspend fun readLocalBytes(relativePath: String): ByteArray?
+    suspend fun localFileSize(relativePath: String): Long?
+    suspend fun listLocalDir(relativeDir: String): List<Pair<String, Long>>
     suspend fun copyFileToLocal(sourceAbsPath: String, destRelativePath: String): Long
     suspend fun deleteLocalPath(relativePath: String): Boolean
     suspend fun clearAllLocalFiles()
@@ -330,138 +344,138 @@ internal class CacheManager(
         }
         localWarmMutex.withLock {
             if (localWarmed) return
-            flushPendingRecords()
-            val records = withContext(ioDispatcher) {
-                runCatching { bridge.scanLocalChapters() }.getOrDefault(emptyList())
-            }
-            val existingMangas = manifestStore.listAllMangaManifests()
-                .associateBy { it.sourceId to it.mangaId }
-            val existingChapters = manifestStore.listAllChapterManifests()
-                .associateBy { Triple(it.sourceId, it.mangaId, it.chapterId) }
-            val existingLocalByKey = manifestStore.listAllCachedImages()
-                .filter { it.isLocal }
-                .associateBy { it.diskKey }
-            val localRecordByRelDir = HashMap<String, CachedImageRecord>()
-            for (rec in existingLocalByKey.values) {
-                val relDir = rec.localRelPath?.substringBeforeLast('/') ?: continue
-                if (relDir !in localRecordByRelDir) localRecordByRelDir[relDir] = rec
-            }
-
-            val parsedManifests = records.map { rec ->
-                val manifest = synthesizeWarmedManifest(
-                    rec = rec,
-                    localRecordByRelDir = localRecordByRelDir,
-                    existingMangas = existingMangas,
-                    existingChapters = existingChapters,
-                    existingLocalByKey = existingLocalByKey,
-                ) ?: rec.manifestText?.let { text ->
-                    runCatching { json.decodeFromString(LocalChapterManifest.serializer(), text) }.getOrNull()
+            withContext(ioDispatcher) {
+                flushPendingRecords()
+                val records = runCatching { bridge.scanLocalChapters() }.getOrDefault(emptyList())
+                val existingMangas = manifestStore.listAllMangaManifests()
+                    .associateBy { it.sourceId to it.mangaId }
+                val existingChapters = manifestStore.listAllChapterManifests()
+                    .associateBy { Triple(it.sourceId, it.mangaId, it.chapterId) }
+                val existingLocalByKey = manifestStore.listAllCachedImages()
+                    .filter { it.isLocal }
+                    .associateBy { it.diskKey }
+                val localRecordByRelDir = HashMap<String, CachedImageRecord>()
+                for (rec in existingLocalByKey.values) {
+                    val relDir = rec.localRelPath?.substringBeforeLast('/') ?: continue
+                    if (relDir !in localRecordByRelDir) localRecordByRelDir[relDir] = rec
                 }
-                rec to manifest
-            }
 
-            val newPagePaths = HashMap<String, String>()
-            val newChapterDirs = HashMap<String, String>()
-            val completedByManga = LinkedHashMap<MangaKey, LinkedHashMap<String, ChapterDownloadProgress>>()
-            val recordsToUpsert = ArrayList<CachedImageRecord>()
-
-            for ((rec, manifest) in parsedManifests) {
-                if (manifest == null) continue
-                newChapterDirs[chapterLookupKey(manifest.sourceId, manifest.chapterId)] = rec.relDir
-
-                val sortedPages = manifest.pages.sortedBy { it.index }
-                var validPages = 0
-                val validEntries = ArrayList<Pair<LocalPageEntry, Long>>(sortedPages.size)
-                for (page in sortedPages) {
-                    val absPath = bridge.resolveLocalFilePath(page.relPath)
-                    if (absPath != null) {
-                        newPagePaths[pageLookupKey(manifest.sourceId, manifest.chapterId, page.index)] = absPath
-                        val fileName = page.relPath.substringAfterLast('/')
-                        val diskBytes = rec.fileSizesByName[fileName] ?: page.bytes
-                        validEntries.add(page to diskBytes)
-                        validPages += 1
+                val parsedManifests = records.map { rec ->
+                    val manifest = synthesizeWarmedManifest(
+                        rec = rec,
+                        localRecordByRelDir = localRecordByRelDir,
+                        existingMangas = existingMangas,
+                        existingChapters = existingChapters,
+                        existingLocalByKey = existingLocalByKey,
+                    ) ?: rec.manifestText?.let { text ->
+                        runCatching { json.decodeFromString(LocalChapterManifest.serializer(), text) }.getOrNull()
                     }
+                    rec to manifest
                 }
 
-                val expectedPages = manifest.totalPages.coerceAtLeast(manifest.pages.size)
-                val allPresent = rec.isComplete && manifest.pages.isNotEmpty() && validPages >= manifest.pages.size
-                if (allPresent) {
-                    val mangaKey = MangaKey(manifest.sourceId, manifest.mangaId)
-                    val chapterMap = completedByManga.getOrPut(mangaKey) { LinkedHashMap() }
-                    chapterMap[manifest.chapterId] = ChapterDownloadProgress(
-                        chapterId = manifest.chapterId,
-                        state = ChapterDownloadState.Completed(
-                            downloadedPages = validPages,
-                            totalPages = expectedPages,
-                        ),
-                    )
+                val newPagePaths = HashMap<String, String>()
+                val newChapterDirs = HashMap<String, String>()
+                val completedByManga = LinkedHashMap<MangaKey, LinkedHashMap<String, ChapterDownloadProgress>>()
+                val recordsToUpsert = ArrayList<CachedImageRecord>()
 
-                    val updatedAt = rec.updatedAtMs.coerceAtLeast(manifest.updatedAtMs)
-                    val existingManga = existingMangas[manifest.sourceId to manifest.mangaId]
-                    if (existingManga == null) {
-                        manifestStore.upsertMangaManifest(
-                            MangaManifestRecord(
-                                sourceId = manifest.sourceId,
-                                mangaId = manifest.mangaId,
-                                title = manifest.mangaTitle.ifBlank { manifest.mangaId },
-                                coverUrl = manifest.coverUrl,
-                                description = "",
-                                updatedAtMs = updatedAt,
+                for ((rec, manifest) in parsedManifests) {
+                    if (manifest == null) continue
+                    newChapterDirs[chapterLookupKey(manifest.sourceId, manifest.mangaId, manifest.chapterId)] = rec.relDir
+
+                    val sortedPages = manifest.pages.sortedBy { it.index }
+                    var validPages = 0
+                    val validEntries = ArrayList<Pair<LocalPageEntry, Long>>(sortedPages.size)
+                    for (page in sortedPages) {
+                        val absPath = bridge.resolveLocalFilePath(page.relPath)
+                        if (absPath != null) {
+                            newPagePaths[pageLookupKey(manifest.sourceId, manifest.mangaId, manifest.chapterId, page.index)] = absPath
+                            val fileName = page.relPath.substringAfterLast('/')
+                            val diskBytes = rec.fileSizesByName[fileName] ?: page.bytes
+                            validEntries.add(page to diskBytes)
+                            validPages += 1
+                        }
+                    }
+
+                    val expectedPages = manifest.totalPages.coerceAtLeast(manifest.pages.size)
+                    val allPresent = rec.isComplete && manifest.pages.isNotEmpty() && validPages >= manifest.pages.size
+                    if (allPresent) {
+                        val mangaKey = MangaKey(manifest.sourceId, manifest.mangaId)
+                        val chapterMap = completedByManga.getOrPut(mangaKey) { LinkedHashMap() }
+                        chapterMap[manifest.chapterId] = ChapterDownloadProgress(
+                            chapterId = manifest.chapterId,
+                            state = ChapterDownloadState.Completed(
+                                downloadedPages = validPages,
+                                totalPages = expectedPages,
                             ),
                         )
-                    }
-                    val chapTriple = Triple(manifest.sourceId, manifest.mangaId, manifest.chapterId)
-                    val existingChapter = existingChapters[chapTriple]
-                    if (existingChapter == null || existingChapter.pageUrls.isEmpty()) {
-                        manifestStore.syncChapterPages(
-                            sourceId = manifest.sourceId,
-                            mangaId = manifest.mangaId,
-                            chapterId = manifest.chapterId,
-                            chapterTitle = manifest.chapterTitle,
-                            chapterNumber = manifest.chapterNumber,
-                            pageUrls = sortedPages.map { it.url },
-                            updatedAtMs = updatedAt,
-                        )
-                    }
 
-                    for ((page, diskBytes) in validEntries) {
-                        val dk = localPageDiskKey(manifest.sourceId, manifest.mangaId, manifest.chapterId, page.index)
-                        val existingImg = existingLocalByKey[dk]
-                        if (existingImg == null ||
-                            existingImg.localRelPath != page.relPath ||
-                            existingImg.bytes != diskBytes ||
-                            existingImg.url != page.url
-                        ) {
-                            recordsToUpsert.add(
-                                CachedImageRecord(
-                                    diskKey = dk,
+                        val updatedAt = rec.updatedAtMs.coerceAtLeast(manifest.updatedAtMs)
+                        val existingManga = existingMangas[manifest.sourceId to manifest.mangaId]
+                        if (existingManga == null) {
+                            manifestStore.upsertMangaManifest(
+                                MangaManifestRecord(
                                     sourceId = manifest.sourceId,
                                     mangaId = manifest.mangaId,
-                                    chapterId = manifest.chapterId,
-                                    pageIndex = page.index,
-                                    url = page.url,
-                                    category = CachedImageCategory.PAGE,
-                                    bytes = diskBytes,
-                                    widthPx = if (page.widthPx > 0) page.widthPx else (existingImg?.widthPx ?: 0),
-                                    heightPx = if (page.heightPx > 0) page.heightPx else (existingImg?.heightPx ?: 0),
-                                    isLocal = true,
-                                    localRelPath = page.relPath,
-                                    cachedAtMs = existingImg?.cachedAtMs ?: updatedAt,
+                                    title = manifest.mangaTitle.ifBlank { manifest.mangaId },
+                                    coverUrl = manifest.coverUrl,
+                                    description = "",
+                                    updatedAtMs = updatedAt,
                                 ),
                             )
                         }
+                        val chapTriple = Triple(manifest.sourceId, manifest.mangaId, manifest.chapterId)
+                        val existingChapter = existingChapters[chapTriple]
+                        if (existingChapter == null || existingChapter.pageUrls.isEmpty()) {
+                            manifestStore.syncChapterPages(
+                                sourceId = manifest.sourceId,
+                                mangaId = manifest.mangaId,
+                                chapterId = manifest.chapterId,
+                                chapterTitle = manifest.chapterTitle,
+                                chapterNumber = manifest.chapterNumber,
+                                pageUrls = sortedPages.map { it.url },
+                                updatedAtMs = updatedAt,
+                            )
+                        }
+
+                        for ((page, diskBytes) in validEntries) {
+                            val dk = localPageDiskKey(manifest.sourceId, manifest.mangaId, manifest.chapterId, page.index)
+                            val existingImg = existingLocalByKey[dk]
+                            if (existingImg == null ||
+                                existingImg.localRelPath != page.relPath ||
+                                existingImg.bytes != diskBytes ||
+                                existingImg.url != page.url
+                            ) {
+                                recordsToUpsert.add(
+                                    CachedImageRecord(
+                                        diskKey = dk,
+                                        sourceId = manifest.sourceId,
+                                        mangaId = manifest.mangaId,
+                                        chapterId = manifest.chapterId,
+                                        pageIndex = page.index,
+                                        url = page.url,
+                                        category = CachedImageCategory.PAGE,
+                                        bytes = diskBytes,
+                                        widthPx = if (page.widthPx > 0) page.widthPx else (existingImg?.widthPx ?: 0),
+                                        heightPx = if (page.heightPx > 0) page.heightPx else (existingImg?.heightPx ?: 0),
+                                        isLocal = true,
+                                        localRelPath = page.relPath,
+                                        cachedAtMs = existingImg?.cachedAtMs ?: updatedAt,
+                                    ),
+                                )
+                            }
+                        }
                     }
                 }
-            }
 
-            if (recordsToUpsert.isNotEmpty()) {
-                manifestStore.upsertCachedImages(recordsToUpsert)
-            }
+                if (recordsToUpsert.isNotEmpty()) {
+                    manifestStore.upsertCachedImages(recordsToUpsert)
+                }
 
-            localPagePathByKey = newPagePaths
-            localChapterDirByKey = newChapterDirs
-            downloads.mergeCompleted(completedByManga)
-            localWarmed = true
+                localPagePathByKey = newPagePaths
+                localChapterDirByKey = newChapterDirs
+                downloads.mergeCompleted(completedByManga)
+                localWarmed = true
+            }
         }
     }
 
@@ -520,16 +534,16 @@ internal class CacheManager(
         )
     }
 
-    fun resolveLocalPagePath(sourceId: String, chapterId: String, pageIndex: Int): String? =
-        localPagePathByKey[pageLookupKey(sourceId, chapterId, pageIndex)]
+    fun resolveLocalPagePath(sourceId: String, mangaId: String, chapterId: String, pageIndex: Int): String? =
+        localPagePathByKey[pageLookupKey(sourceId, mangaId, chapterId, pageIndex)]
 
-    suspend fun readLocalChapterPages(sourceId: String, chapterId: String): ChapterPages? =
+    suspend fun readLocalChapterPages(sourceId: String, mangaId: String, chapterId: String): ChapterPages? =
         withContext(ioDispatcher) {
             if (!bridge.supportsDisk) return@withContext null
             if (!localWarmed) {
                 warmLocalIndex()
             }
-            val relDir = localChapterDirByKey[chapterLookupKey(sourceId, chapterId)] ?: return@withContext null
+            val relDir = localChapterDirByKey[chapterLookupKey(sourceId, mangaId, chapterId)] ?: return@withContext null
             if (bridge.readLocalText("$relDir/.complete") == null) return@withContext null
 
             val manifestText = bridge.readLocalText("$relDir/manifest.json")
@@ -541,7 +555,7 @@ internal class CacheManager(
                 val updatedPaths = HashMap<String, String>(sortedPages.size)
                 for (page in sortedPages) {
                     val absPath = bridge.resolveLocalFilePath(page.relPath) ?: return@withContext null
-                    updatedPaths[pageLookupKey(diskManifest.sourceId, diskManifest.chapterId, page.index)] = absPath
+                    updatedPaths[pageLookupKey(diskManifest.sourceId, diskManifest.mangaId, diskManifest.chapterId, page.index)] = absPath
                 }
                 localPagePathByKey = localPagePathByKey + updatedPaths
                 return@withContext ChapterPages(
@@ -556,7 +570,7 @@ internal class CacheManager(
             for (index in storedChapter.pageUrls.indices) {
                 val relPath = "$relDir/${pageFileName(index)}"
                 val absPath = bridge.resolveLocalFilePath(relPath) ?: return@withContext null
-                updatedPaths[pageLookupKey(sourceId, chapterId, index)] = absPath
+                updatedPaths[pageLookupKey(sourceId, mangaId, chapterId, index)] = absPath
             }
             localPagePathByKey = localPagePathByKey + updatedPaths
             ChapterPages(id = storedChapter.chapterId, pages = storedChapter.pageUrls)
@@ -653,10 +667,10 @@ internal class CacheManager(
             for (relPath in diff.removedLocalRelPaths) {
                 bridge.deleteLocalPath(relPath)
             }
-            val relDir = localChapterDirByKey[chapterLookupKey(sourceId, chapterId)]
+            val relDir = localChapterDirByKey[chapterLookupKey(sourceId, mangaId, chapterId)]
                 ?: bridge.localChapterRelDir(sourceId, mangaId, chapterId)
             bridge.deleteLocalPath("$relDir/.complete")
-            val prefix = "$sourceId|$chapterId|"
+            val prefix = "$sourceId|$mangaId|$chapterId|"
             localPagePathByKey = localPagePathByKey.filterKeys { !it.startsWith(prefix) }
             removeChapterProgress(MangaKey(sourceId, mangaId), chapterId)
         }
@@ -887,13 +901,13 @@ internal class CacheManager(
         val job = downloads.withJobs { it.remove(key) }
         job?.cancel()
 
-        val relDir = localChapterDirByKey[chapterLookupKey(mangaKey.sourceId, chapterId)]
+        val relDir = localChapterDirByKey[chapterLookupKey(mangaKey.sourceId, mangaKey.mangaId, chapterId)]
             ?: bridge.localChapterRelDir(mangaKey.sourceId, mangaKey.mangaId, chapterId)
         bridge.deleteLocalPath(relDir)
 
-        val prefix = "${mangaKey.sourceId}|$chapterId|"
+        val prefix = "${mangaKey.sourceId}|${mangaKey.mangaId}|$chapterId|"
         localPagePathByKey = localPagePathByKey.filterKeys { !it.startsWith(prefix) }
-        localChapterDirByKey = localChapterDirByKey - chapterLookupKey(mangaKey.sourceId, chapterId)
+        localChapterDirByKey = localChapterDirByKey - chapterLookupKey(mangaKey.sourceId, mangaKey.mangaId, chapterId)
         removeChapterProgress(mangaKey, chapterId)
 
         manifestStore.deleteCachedChapterImages(
@@ -916,15 +930,17 @@ internal class CacheManager(
         val dirPrefix = "$mangaRelDir/"
         val knownChapterIds = HashSet<String>()
         downloads.completedFor(mangaKey)?.keys?.let { knownChapterIds.addAll(it) }
+        val chapterKeyPrefix = "${mangaKey.sourceId}|${mangaKey.mangaId}|"
         for ((lookupKey, dir) in localChapterDirByKey) {
-            if (dir.startsWith(dirPrefix) && lookupKey.startsWith("${mangaKey.sourceId}|")) {
-                knownChapterIds.add(lookupKey.substringAfter('|'))
+            if (dir.startsWith(dirPrefix) && lookupKey.startsWith(chapterKeyPrefix)) {
+                knownChapterIds.add(lookupKey.removePrefix(chapterKeyPrefix))
             }
         }
         if (knownChapterIds.isNotEmpty()) {
-            val pagePrefixes = knownChapterIds.map { "${mangaKey.sourceId}|$it|" }
+            val pagePrefixes = knownChapterIds.map { "$chapterKeyPrefix$it|" }
             localPagePathByKey = localPagePathByKey.filterKeys { k -> pagePrefixes.none { k.startsWith(it) } }
-            localChapterDirByKey = localChapterDirByKey - knownChapterIds.map { chapterLookupKey(mangaKey.sourceId, it) }.toSet()
+            localChapterDirByKey = localChapterDirByKey -
+                knownChapterIds.map { chapterLookupKey(mangaKey.sourceId, mangaKey.mangaId, it) }.toSet()
         }
         downloads.removeManga(mangaKey)
 
@@ -1287,10 +1303,10 @@ internal class CacheManager(
         flushPendingRecords()
         if (image.isLocal && image.localRelPath != null) {
             bridge.deleteLocalPath(image.localRelPath)
-            val relDir = localChapterDirByKey[chapterLookupKey(sourceId, chapterId)]
+            val relDir = localChapterDirByKey[chapterLookupKey(sourceId, mangaId, chapterId)]
                 ?: bridge.localChapterRelDir(sourceId, mangaId, chapterId)
             bridge.deleteLocalPath("$relDir/.complete")
-            localPagePathByKey = localPagePathByKey - pageLookupKey(sourceId, chapterId, image.pageIndex)
+            localPagePathByKey = localPagePathByKey - pageLookupKey(sourceId, mangaId, chapterId, image.pageIndex)
             removeChapterProgress(MangaKey(sourceId, mangaId), chapterId)
         }
         val diskKey = image.diskKey
@@ -1567,12 +1583,12 @@ internal class CacheManager(
                             allExist = false
                             break
                         }
-                        paths[pageLookupKey(mangaKey.sourceId, chapter.id, p.index)] = abs
+                        paths[pageLookupKey(mangaKey.sourceId, mangaKey.mangaId, chapter.id, p.index)] = abs
                     }
                     if (allExist) {
                         localPagePathByKey = localPagePathByKey + paths
                         localChapterDirByKey = localChapterDirByKey +
-                            (chapterLookupKey(mangaKey.sourceId, chapter.id) to relDir)
+                            (chapterLookupKey(mangaKey.sourceId, mangaKey.mangaId, chapter.id) to relDir)
                         updateChapterDownloadProgress(
                             mangaKey = mangaKey,
                             progress = ChapterDownloadProgress(
@@ -1589,7 +1605,7 @@ internal class CacheManager(
                 removeChapterProgress(mangaKey, chapter.id)
             }
 
-            val pagesResult = repositoryProvider().pages(mangaKey.sourceId, chapter.id, forceRefresh = forceRefresh)
+            val pagesResult = repositoryProvider().pages(mangaKey.sourceId, mangaKey.mangaId, chapter.id, forceRefresh = forceRefresh)
             val pageUrls = pagesResult.value.pages
             if (pageUrls.isEmpty()) {
                 updateChapterDownloadProgress(
@@ -1696,15 +1712,14 @@ internal class CacheManager(
             val expectedFileNames = downloadedEntries.mapTo(HashSet(downloadedEntries.size)) {
                 it.relPath.substringAfterLast('/')
             }
-            val diskRecord = withContext(ioDispatcher) {
-                runCatching { bridge.scanLocalChapters() }.getOrDefault(emptyList())
-                    .firstOrNull { it.relDir == relDir }
+            val existingFiles = withContext(ioDispatcher) {
+                runCatching { bridge.listLocalDir(relDir) }.getOrDefault(emptyList())
             }
-            if (diskRecord != null) {
-                for (existingName in diskRecord.fileSizesByName.keys) {
-                    if (existingName !in expectedFileNames) {
-                        bridge.deleteLocalPath("$relDir/$existingName")
-                    }
+            for ((existingName, _) in existingFiles) {
+                // Keep the manifest and completion marker; only stale/partial page files are removed.
+                if (existingName == CHAPTER_MANIFEST_FILE_NAME || existingName == CHAPTER_COMPLETE_FILE_NAME) continue
+                if (existingName.endsWith(".tmp") || existingName !in expectedFileNames) {
+                    bridge.deleteLocalPath("$relDir/$existingName")
                 }
             }
 
@@ -1725,16 +1740,16 @@ internal class CacheManager(
             )
             check(completeWritten) { "Failed to write chapter completion marker" }
 
-            val prefix = "${mangaKey.sourceId}|${chapter.id}|"
+            val prefix = "${mangaKey.sourceId}|${mangaKey.mangaId}|${chapter.id}|"
             val newPaths = HashMap<String, String>(downloadedEntries.size)
             for (entry in downloadedEntries) {
                 bridge.resolveLocalFilePath(entry.relPath)?.let { abs ->
-                    newPaths[pageLookupKey(mangaKey.sourceId, chapter.id, entry.index)] = abs
+                    newPaths[pageLookupKey(mangaKey.sourceId, mangaKey.mangaId, chapter.id, entry.index)] = abs
                 }
             }
             localPagePathByKey = localPagePathByKey.filterKeys { !it.startsWith(prefix) } + newPaths
             localChapterDirByKey = localChapterDirByKey +
-                (chapterLookupKey(mangaKey.sourceId, chapter.id) to relDir)
+                (chapterLookupKey(mangaKey.sourceId, mangaKey.mangaId, chapter.id) to relDir)
 
             updateChapterDownloadProgress(
                 mangaKey = mangaKey,
@@ -1785,7 +1800,7 @@ internal class CacheManager(
         overwriteLocal: Boolean = false,
     ): Long {
         if (!overwriteLocal) {
-            val existingBytes = bridge.readLocalBytes(destRelPath)?.size?.toLong()
+            val existingBytes = bridge.localFileSize(destRelPath)
             if (existingBytes != null && existingBytes > 0L) {
                 return existingBytes
             }
@@ -1811,23 +1826,47 @@ internal class CacheManager(
         if (status !in 200..299) {
             error("HTTP $status fetching page")
         }
-        val bytes = response.bodyAsBytes()
-        if (bytes.isEmpty()) {
+        val sink = bridge.openLocalFileSink(destRelPath)
+        if (sink == null) {
+            val bytes = response.bodyAsBytes()
+            if (bytes.isEmpty()) {
+                error("Empty image response")
+            }
+            val wrote = bridge.writeLocalFile(destRelPath, bytes)
+            if (!wrote) {
+                error("Failed to persist local page")
+            }
+            return bytes.size.toLong()
+        }
+
+        return try {
+            val body = response.bodyAsChannel()
+            val buf = ByteArray(64 * 1024)
+            while (!body.isClosedForRead) {
+                val read = body.readAvailable(buf, 0, buf.size)
+                if (read <= 0) break
+                sink.write(buf, 0, read)
+            }
+            val written = sink.commit()
+            if (written > 0L) return written
+            bridge.deleteLocalPath(destRelPath)
             error("Empty image response")
+        } catch (t: Throwable) {
+            // Cancellation included: the sink must not leave a partial page or a `.tmp` behind.
+            withContext(NonCancellable) { sink.abort() }
+            throw t
         }
-        val wrote = bridge.writeLocalFile(destRelPath, bytes)
-        if (!wrote) {
-            error("Failed to persist local page")
-        }
-        return bytes.size.toLong()
     }
 
     private suspend fun flushPendingRecords() {
         if (!drainJob.isActive) return
         val ack = CompletableDeferred<Unit>()
         if (pendingOps.trySend(PendingOp.Flush(ack)).isSuccess && drainJob.isActive) {
-            // A wedged drain loop must not block cache reads/clears forever.
-            withTimeoutOrNull(FLUSH_ACK_TIMEOUT_MS) { ack.await() }
+            // A wedged drain loop must not block cache reads/clears forever; a failed batch
+            // surfaces as an exception here and is swallowed so callers stay on their happy path.
+            runCatching { withTimeoutOrNull(FLUSH_ACK_TIMEOUT_MS) { ack.await() } }
+            // The ack's own cancellation is swallowed above; the caller's must still propagate.
+            currentCoroutineContext().ensureActive()
         }
     }
 
@@ -1865,9 +1904,9 @@ internal class CacheManager(
                     if (op is PendingOp.Flush) op.ack.cancel(e)
                 }
                 throw e
-            } catch (_: Throwable) {
+            } catch (e: Throwable) {
                 for (op in batch) {
-                    if (op is PendingOp.Flush) op.ack.complete(Unit)
+                    if (op is PendingOp.Flush) op.ack.completeExceptionally(e)
                 }
             }
         }
@@ -2022,15 +2061,17 @@ internal class CacheManager(
     private fun localPageDiskKey(sourceId: String, mangaId: String, chapterId: String, pageIndex: Int): String =
         "local|$sourceId|$mangaId|$chapterId|$pageIndex"
 
-    private fun pageLookupKey(sourceId: String, chapterId: String, pageIndex: Int): String =
-        "$sourceId|$chapterId|$pageIndex"
+    private fun pageLookupKey(sourceId: String, mangaId: String, chapterId: String, pageIndex: Int): String =
+        "$sourceId|$mangaId|$chapterId|$pageIndex"
 
-    private fun chapterLookupKey(sourceId: String, chapterId: String): String =
-        "$sourceId|$chapterId"
+    private fun chapterLookupKey(sourceId: String, mangaId: String, chapterId: String): String =
+        "$sourceId|$mangaId|$chapterId"
 
     companion object {
         private const val RECORD_BATCH_WINDOW_MS = 35L
         private const val FLUSH_ACK_TIMEOUT_MS = 10_000L
+        private const val CHAPTER_MANIFEST_FILE_NAME = "manifest.json"
+        private const val CHAPTER_COMPLETE_FILE_NAME = ".complete"
         private const val RECORD_BATCH_MAX_SIZE = 64
         private const val FIFO_EVICT_BATCH_SIZE = 256
         private const val PAGE_DOWNLOAD_CONCURRENCY = 3

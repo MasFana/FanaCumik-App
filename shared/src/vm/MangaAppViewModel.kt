@@ -340,12 +340,12 @@ internal class MangaAppViewModel(
         scope = viewModelScope,
         localPagePathResolver = { chapterId, pageIndex ->
             val readerState = _reader.value
-            val sourceId = readerState.mangaKey?.sourceId ?: return@ReaderImageController null
+            val mangaKey = readerState.mangaKey ?: return@ReaderImageController null
             if (chapterId.startsWith("webtoon:")) {
                 val (ch, realIdx) = webtoonFlatSlotMeta.getOrNull(pageIndex) ?: return@ReaderImageController null
-                services.cacheManager.resolveLocalPagePath(sourceId, ch.id, realIdx)
+                services.cacheManager.resolveLocalPagePath(mangaKey.sourceId, mangaKey.mangaId, ch.id, realIdx)
             } else {
-                services.cacheManager.resolveLocalPagePath(sourceId, chapterId, pageIndex)
+                services.cacheManager.resolveLocalPagePath(mangaKey.sourceId, mangaKey.mangaId, chapterId, pageIndex)
             }
         },
         onPageImageCached = { chapterId, pageIndex, url, diskKey, bytes, widthPx, heightPx ->
@@ -1698,7 +1698,7 @@ internal class MangaAppViewModel(
             }
             try {
                 val res = try {
-                    services.repository.pages(key.sourceId, chapter.id, forceRefresh)
+                    services.repository.pages(key.sourceId, key.mangaId, chapter.id, forceRefresh)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
@@ -1800,7 +1800,7 @@ internal class MangaAppViewModel(
                 targetSize = targetSize,
                 onRefreshManifestOnce = {
                     runCatching {
-                        val res = services.repository.pages(key.sourceId, slot.chapterId, forceRefresh = true)
+                        val res = services.repository.pages(key.sourceId, key.mangaId, slot.chapterId, forceRefresh = true)
                         val refreshed = res.value.pages
                         val slotChapter = _reader.value.chapters.firstOrNull { it.id == slot.chapterId }
                             ?: _reader.value.webtoonSegments.firstOrNull { it.chapter.id == slot.chapterId }?.chapter
@@ -1877,7 +1877,7 @@ internal class MangaAppViewModel(
             if (prefetchAllowed && nearEnd && allVisibleReady && strictNext != null) {
                 nextChapterId = strictNext.id
                 val nextRes = runCatching {
-                    services.repository.pages(key.sourceId, strictNext.id, forceRefresh = false)
+                    services.repository.pages(key.sourceId, key.mangaId, strictNext.id, forceRefresh = false)
                 }.getOrNull()
                 if (nextRes != null) {
                     syncChapterManifestIfFresh(key, strictNext, nextRes, forceRefresh = false)
@@ -1920,7 +1920,7 @@ internal class MangaAppViewModel(
 
         webtoonSegmentJob = viewModelScope.launch {
             try {
-                val res = services.repository.pages(key.sourceId, nextChapter.id, forceRefresh = false)
+                val res = services.repository.pages(key.sourceId, key.mangaId, nextChapter.id, forceRefresh = false)
                 val pages = res.value.pages
                 syncChapterManifestIfFresh(key, nextChapter, res, forceRefresh = false)
                 _reader.update { cur ->
@@ -1972,7 +1972,7 @@ internal class MangaAppViewModel(
         webtoonSegmentJob?.cancel()
         webtoonSegmentJob = viewModelScope.launch {
             try {
-                val res = services.repository.pages(key.sourceId, chapterId, forceRefresh = true)
+                val res = services.repository.pages(key.sourceId, key.mangaId, chapterId, forceRefresh = true)
                 val pages = res.value.pages
                 val segChapter = st.chapters.firstOrNull { it.id == chapterId }
                     ?: st.webtoonSegments.firstOrNull { it.chapter.id == chapterId }?.chapter
@@ -2472,7 +2472,7 @@ internal class MangaAppViewModel(
 
         autoNextJob = viewModelScope.launch {
             try {
-                val pagesRes = services.repository.pages(key.sourceId, nextChapter.id, forceRefresh = false)
+                val pagesRes = services.repository.pages(key.sourceId, key.mangaId, nextChapter.id, forceRefresh = false)
                 val pages = pagesRes.value.pages
                 syncChapterManifestIfFresh(key, nextChapter, pagesRes, forceRefresh = false)
                 if (pages.isEmpty()) {

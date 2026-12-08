@@ -33,12 +33,17 @@ import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsBytes
 import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okio.Path.Companion.toPath
 
 private class JvmAppPlatform : AppPlatform {
@@ -56,11 +61,18 @@ private class JvmAppPlatform : AppPlatform {
     }
 
     override fun createHttpClient(): HttpClient = HttpClient(OkHttp) {
-        engine { dns = CustomDns }
+        engine {
+            dns = CustomDns
+            // Default pool is 5 idle connections: a reader page opens two dozen image sockets at
+            // once against one CDN host, so the surplus is discarded and re-handshakes on scroll.
+            config { connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES)) }
+        }
         install(HttpTimeout) {
+            // Byte-gap stays short; the whole-request budget is the image path's (long webtoon
+            // strips on slow links). API calls set their own 20s per request.
             connectTimeoutMillis = 10_000L
             socketTimeoutMillis = 30_000L
-            requestTimeoutMillis = 30_000L
+            requestTimeoutMillis = 120_000L
         }
     }
 
@@ -210,8 +222,10 @@ fun DesktopApp(
                                         onReadyToClose()
                                     }
                                 } else {
-                                    services.close()
-                                    onReadyToClose()
+                                    scope.launch {
+                                        services.close()
+                                        onReadyToClose()
+                                    }
                                 }
                             },
                         ) {
@@ -255,27 +269,36 @@ internal actual suspend fun decodeHdWebtoonTiles(
             if (origH <= maxSingleHeightPx && currentRenderedWidthPx >= origW) {
                 return@runCatching emptyList()
             }
-            val effectiveTileHeight = maxOf(2048, (origH + 24 - 1) / 24)
+            // 192 MB of RGBA source at 4 bytes/px; a bigger strip is rejected so the caller keeps its
+            // scaled base image instead of blowing the RAM budget. Pixel-count form keeps this in Long.
+            if (origW.toLong() * origH > 48L * 1024L * 1024L) return@runCatching emptyList()
+            val effectiveTileHeight = maxOf(2048, ((origH + 24L - 1) / 24L).toInt())
             if (effectiveTileHeight > 8192) return@runCatching emptyList()
-            val tileCount = ((origH + effectiveTileHeight - 1) / effectiveTileHeight).coerceAtMost(24)
+            val tileCount = ((origH.toLong() + effectiveTileHeight - 1) / effectiveTileHeight).coerceAtMost(24).toInt()
             val capW = minOf(origW, maxWidthPx * 2).coerceAtLeast(1)
             val scaledOrigH = (origH.toLong() * capW / origW).toInt().coerceAtLeast(1)
             // Not every codec supports arbitrary scaling; keep the original full-resolution decode
             // as the fallback (and for the common case where the cap does not bite).
-            val capped = if (capW < origW) runCatching { decodeScaled(codec, capW, scaledOrigH) }.getOrNull() else null
+            val capped = if (capW < origW) runCatching { decodeScaled(codec, capW, scaledOrigH) }.getOrElse { if (it is CancellationException) throw it else null } else null
             val drawSrc = capped ?: org.jetbrains.skia.Image.makeFromEncoded(bytes)
             val drawSrcW = drawSrc.width.toFloat()
             val drawSrcH = drawSrc.height.toFloat()
             try {
                 val tiles = ArrayList<ImageBitmap>(tileCount)
                 var y = 0
+                var totalTileBytes = 0L
                 while (y < origH && tiles.size < 24) {
+                    currentCoroutineContext().ensureActive()
                     val tileH = minOf(effectiveTileHeight, origH - y)
                     val srcTop = y.toFloat() * drawSrcH / origH.toFloat()
                     val srcBottom = (y + tileH).toFloat() * drawSrcH / origH.toFloat()
                     val dstTop = (y.toLong() * scaledOrigH / origH).toInt()
                     val dstBottom = ((y + tileH).toLong() * scaledOrigH / origH).toInt()
                     val dstTileH = (dstBottom - dstTop).coerceAtLeast(1)
+                    val tileBytes = capW.toLong() * dstTileH.toLong() * 4L
+                    if (tileBytes > 32L * 1024L * 1024L) return@runCatching emptyList()
+                    totalTileBytes += tileBytes
+                    if (totalTileBytes > 4L * decodedTileCacheBudgetBytes()) return@runCatching emptyList()
                     val surface = org.jetbrains.skia.Surface.makeRasterN32Premul(capW, dstTileH)
                     try {
                         surface.canvas.drawImageRect(
@@ -301,7 +324,11 @@ internal actual suspend fun decodeHdWebtoonTiles(
             codec.close()
             data.close()
         }
-    }.getOrDefault(emptyList())
+    }.fold(
+        onSuccess = { it },
+        // Cancellation is not a decode failure: let it unwind so a page that left the reader stops here.
+        onFailure = { if (it is CancellationException) throw it else emptyList() },
+    )
 }
 
 private fun decodeScaled(

@@ -10,10 +10,16 @@ import java.net.InetAddress
 import java.net.UnknownHostException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
-/** Longer than one DoH endpoint budget (3s connect + 3s read), short enough to never hang. */
-private const val SINGLE_FLIGHT_WAIT_SECONDS = 15L
+/** One racing sweep plus the system-resolver fallback the leader may still run; never hangs. */
+private const val SINGLE_FLIGHT_WAIT_SECONDS = 20L
 
 /**
  * DNS over HTTPS resolver for the shared OkHttp engine, driven by [DnsConfig] (Settings → DNS).
@@ -24,7 +30,8 @@ private const val SINGLE_FLIGHT_WAIT_SECONDS = 15L
  *
  * [lookup] runs only when OkHttp opens a *new* connection (pooled reuse costs nothing) and answers
  * are cached in memory for the record TTL, so toggling DNS or switching provider applies to the next
- * connection without rebuilding any client. Only A records are queried: no AAAA round trip, no
+ * connection without rebuilding any client. All configured endpoints are raced and the first answer
+ * wins, so one blocked resolver costs nothing. Only A records are queried: no AAAA round trip, no
  * IPv6 black-hole stalls.
  */
 internal object CustomDns : Dns {
@@ -34,11 +41,23 @@ internal object CustomDns : Dns {
     private val minTtlNanos = TimeUnit.SECONDS.toNanos(30)
     private val pauseAfterFailureNanos = TimeUnit.MINUTES.toNanos(1)
 
+    // Queries block on sockets, so they never borrow the shared pool: cached daemon threads that
+    // die after a minute idle, reused across lookups.
+    private val racers: ExecutorService by lazy {
+        Executors.newCachedThreadPool { runnable ->
+            Thread(runnable, "doh-race").apply { isDaemon = true }
+        }
+    }
+
     // Own small client: lookups reuse one TLS session instead of the app's HttpClient (cycle).
     private val client by lazy {
         OkHttpClient.Builder()
             .connectTimeout(3, TimeUnit.SECONDS)
             .readTimeout(3, TimeUnit.SECONDS)
+            // connectTimeout covers only the TCP handshake: a stalled resolver would block the
+            // app's own connect phase for 3s+3s per endpoint with no ceiling. callTimeout caps
+            // the whole query (TLS + request + body + redirects) at one endpoint budget.
+            .callTimeout(4, TimeUnit.SECONDS)
             .build()
     }
 
@@ -92,15 +111,37 @@ internal object CustomDns : Dns {
     }
 
     private fun resolve(endpoints: List<String>, hostname: String): CachedAddresses {
-        var failure: Exception? = null
+        if (endpoints.size == 1) return query(endpoints.single(), hostname)
+        // Race every endpoint and keep the first answer: a blocked or dead resolver then costs
+        // nothing, where serial failover burned one full query budget on it per lookup.
+        val winner = CompletableFuture<CachedAddresses>()
+        val pending = AtomicInteger(endpoints.size)
+        val lastFailure = AtomicReference<Exception>()
         for (endpoint in endpoints) {
-            try {
-                return query(endpoint, hostname)
-            } catch (e: Exception) {
-                failure = e
+            racers.execute {
+                if (!winner.isDone) {
+                    try {
+                        winner.complete(query(endpoint, hostname))
+                    } catch (e: Exception) {
+                        lastFailure.set(e)
+                    }
+                }
+                if (pending.decrementAndGet() == 0 && !winner.isDone) {
+                    winner.completeExceptionally(
+                        UnknownHostException("DoH lookup failed for $hostname: ${lastFailure.get()}"),
+                    )
+                }
             }
         }
-        throw UnknownHostException("DoH lookup failed for $hostname: $failure")
+        return try {
+            winner.get(SINGLE_FLIGHT_WAIT_SECONDS, TimeUnit.SECONDS)
+        } catch (e: ExecutionException) {
+            throw (e.cause as? Exception) ?: e
+        } catch (e: TimeoutException) {
+            throw UnknownHostException("DoH lookup timed out for $hostname")
+        } finally {
+            winner.cancel(true)
+        }
     }
 
     private fun query(endpoint: String, hostname: String): CachedAddresses {

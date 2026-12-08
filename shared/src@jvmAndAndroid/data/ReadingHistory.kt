@@ -5,7 +5,6 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -245,8 +244,7 @@ internal class ReadingHistory(
     }
 
     override suspend fun getMangaManifest(sourceId: String, mangaId: String): MangaManifestRecord? =
-        withContext(dbDispatcher) {
-            val conn = ensureConnection()
+        withReadConnection { conn ->
             conn.prepare(GET_MANGA_MANIFEST_SQL).use { stmt ->
                 stmt.bindText(1, sourceId)
                 stmt.bindText(2, mangaId)
@@ -358,8 +356,7 @@ internal class ReadingHistory(
     }
 
     override suspend fun listChaptersForManga(sourceId: String, mangaId: String): List<ChapterManifestRecord> =
-        withContext(dbDispatcher) {
-            val conn = ensureConnection()
+        withReadConnection { conn ->
             buildList {
                 conn.prepare(LIST_CHAPTERS_FOR_MANGA_SQL).use { stmt ->
                     stmt.bindText(1, sourceId)
@@ -372,8 +369,7 @@ internal class ReadingHistory(
         }
 
     override suspend fun getChapterManifest(sourceId: String, chapterId: String): ChapterManifestRecord? =
-        withContext(dbDispatcher) {
-            val conn = ensureConnection()
+        withReadConnection { conn ->
             conn.prepare(GET_CHAPTER_MANIFEST_BY_ID_SQL).use { stmt ->
                 stmt.bindText(1, sourceId)
                 stmt.bindText(2, chapterId)
@@ -473,8 +469,7 @@ internal class ReadingHistory(
         }
     }
 
-    override suspend fun listAllCachedImages(): List<CachedImageRecord> = withContext(dbDispatcher) {
-        val conn = ensureConnection()
+    override suspend fun listAllCachedImages(): List<CachedImageRecord> = withReadConnection { conn ->
         buildList {
             conn.prepare(LIST_ALL_CACHED_IMAGES_SQL).use { stmt ->
                 while (stmt.step()) {
@@ -488,8 +483,7 @@ internal class ReadingHistory(
         sourceId: String,
         mangaId: String,
         chapterId: String,
-    ): List<CachedImageRecord> = withContext(dbDispatcher) {
-        val conn = ensureConnection()
+    ): List<CachedImageRecord> = withReadConnection { conn ->
         buildList {
             conn.prepare(LIST_CACHED_IMAGES_FOR_CHAPTER_SQL).use { stmt ->
                 stmt.bindText(1, sourceId)
@@ -502,8 +496,7 @@ internal class ReadingHistory(
         }
     }
 
-    override suspend fun listAllMangaManifests(): List<MangaManifestRecord> = withContext(dbDispatcher) {
-        val conn = ensureConnection()
+    override suspend fun listAllMangaManifests(): List<MangaManifestRecord> = withReadConnection { conn ->
         buildList {
             conn.prepare(LIST_ALL_MANGA_MANIFESTS_SQL).use { stmt ->
                 while (stmt.step()) {
@@ -513,8 +506,7 @@ internal class ReadingHistory(
         }
     }
 
-    override suspend fun listAllChapterManifests(): List<ChapterManifestRecord> = withContext(dbDispatcher) {
-        val conn = ensureConnection()
+    override suspend fun listAllChapterManifests(): List<ChapterManifestRecord> = withReadConnection { conn ->
         buildList {
             conn.prepare(LIST_ALL_CHAPTER_MANIFESTS_SQL).use { stmt ->
                 while (stmt.step()) {
@@ -524,8 +516,7 @@ internal class ReadingHistory(
         }
     }
 
-    override suspend fun listAutoCachedImagesFifo(limit: Int): List<CachedImageRecord> = withContext(dbDispatcher) {
-        val conn = ensureConnection()
+    override suspend fun listAutoCachedImagesFifo(limit: Int): List<CachedImageRecord> = withReadConnection { conn ->
         buildList {
             conn.prepare(LIST_AUTO_CACHED_IMAGES_FIFO_SQL).use { stmt ->
                 stmt.bindInt(1, limit.coerceAtLeast(1))
@@ -614,8 +605,7 @@ internal class ReadingHistory(
         conn.execSQL(CLEAR_ALL_CACHED_IMAGES_SQL)
     }
 
-    override suspend fun cachedImageByteTotals(): CachedImageByteTotals = withContext(dbDispatcher) {
-        val conn = ensureConnection()
+    override suspend fun cachedImageByteTotals(): CachedImageByteTotals = withReadConnection { conn ->
         conn.prepare(CACHED_IMAGE_BYTE_TOTALS_SQL).use { stmt ->
             if (!stmt.step()) {
                 CachedImageByteTotals(0L, 0L, 0L)
@@ -629,8 +619,7 @@ internal class ReadingHistory(
         }
     }
 
-    override suspend fun listAllHistoryEntries(): List<HistoryCheckpoint> = withContext(dbDispatcher) {
-        val conn = ensureConnection()
+    override suspend fun listAllHistoryEntries(): List<HistoryCheckpoint> = withReadConnection { conn ->
         buildList {
             conn.prepare(LIST_ALL_HISTORY_SQL).use { stmt ->
                 while (stmt.step()) {
@@ -647,20 +636,18 @@ internal class ReadingHistory(
         }
     }
 
-    override fun close() {
+    override suspend fun close() {
         closed = true
-        runBlocking {
-            withTimeoutOrNull(2000L) {
-                withContext(readDispatcher) {
-                    runCatching { readConnection?.close() }
-                    readConnection = null
-                }
+        withTimeoutOrNull(2000L) {
+            withContext(readDispatcher) {
+                runCatching { readConnection?.close() }
+                readConnection = null
             }
-            withTimeoutOrNull(2000L) {
-                withContext(dbDispatcher) {
-                    runCatching { connection?.close() }
-                    connection = null
-                }
+        }
+        withTimeoutOrNull(2000L) {
+            withContext(dbDispatcher) {
+                runCatching { connection?.close() }
+                connection = null
             }
         }
     }
@@ -719,6 +706,35 @@ internal class ReadingHistory(
                         conn.execSQL(ALTER_ADD_CHAPTERS_SYNCED_AT_SQL)
                     }
                     conn.execSQL("PRAGMA user_version = 5")
+                }
+            }
+            if (version < 6) {
+                inTransaction(conn) {
+                    val latestTableExists = conn.prepare(
+                        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reading_latest'",
+                    ).use { it.step() }
+                    conn.execSQL("DROP TRIGGER IF EXISTS trg_reading_latest_upd")
+                    if (latestTableExists) {
+                        conn.execSQL(CREATE_READING_LATEST_UPDATE_TRIGGER_SQL)
+                    }
+                    conn.execSQL("PRAGMA user_version = 6")
+                }
+            }
+            // Version 6 shipped the update-only trigger, so an installation already at 6 has to be
+            // repaired here: drop both latest triggers and recreate them, now including the demote
+            // trigger that heals a stale `reading_latest` row.
+            if (version < 7) {
+                inTransaction(conn) {
+                    val latestTableExists = conn.prepare(
+                        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reading_latest'",
+                    ).use { it.step() }
+                    conn.execSQL("DROP TRIGGER IF EXISTS trg_reading_latest_upd")
+                    conn.execSQL("DROP TRIGGER IF EXISTS trg_reading_latest_demote")
+                    if (latestTableExists) {
+                        conn.execSQL(CREATE_READING_LATEST_UPDATE_TRIGGER_SQL)
+                        conn.execSQL(CREATE_READING_LATEST_DEMOTE_TRIGGER_SQL)
+                    }
+                    conn.execSQL("PRAGMA user_version = 7")
                 }
             }
             migrateReadingLatest(conn)
@@ -784,6 +800,7 @@ internal class ReadingHistory(
             if (!existing) conn.execSQL(POPULATE_READING_LATEST_SQL)
             conn.execSQL(CREATE_READING_LATEST_INSERT_TRIGGER_SQL)
             conn.execSQL(CREATE_READING_LATEST_UPDATE_TRIGGER_SQL)
+            conn.execSQL(CREATE_READING_LATEST_DEMOTE_TRIGGER_SQL)
             conn.execSQL(CREATE_READING_LATEST_DELETE_TRIGGER_SQL)
         }
     }
@@ -1126,6 +1143,35 @@ internal class ReadingHistory(
         private val CREATE_READING_LATEST_UPDATE_TRIGGER_SQL = """
             CREATE TRIGGER IF NOT EXISTS trg_reading_latest_upd
             AFTER UPDATE OF updated_at_ms ON reading_history BEGIN
+                INSERT INTO reading_latest (source_id, manga_id, chapter_id, updated_at_ms)
+                VALUES (NEW.source_id, NEW.manga_id, NEW.chapter_id, NEW.updated_at_ms)
+                ON CONFLICT(source_id, manga_id) DO UPDATE SET
+                    chapter_id = excluded.chapter_id,
+                    updated_at_ms = excluded.updated_at_ms
+                WHERE excluded.updated_at_ms > reading_latest.updated_at_ms
+                    OR (excluded.updated_at_ms = reading_latest.updated_at_ms
+                        AND excluded.chapter_id < reading_latest.chapter_id);
+            END
+        """.trimIndent()
+
+        // Repairs the single-row upsert above when the row materialised in `reading_latest` moves
+        // its `updated_at_ms` DOWNWARD: the fast trigger's `DO UPDATE ... WHERE` is then false for
+        // that row, so without this the stale (chapter_id, updated_at_ms) pair would survive.
+        // The trigger-level WHEN makes this free in the common case. Firing order between the two
+        // triggers cannot corrupt the result: if this one runs first it recomputes, after which the
+        // fast trigger's WHERE is false for the lowered row; if the fast one runs first it writes
+        // nothing, and this one then recomputes.
+        private val CREATE_READING_LATEST_DEMOTE_TRIGGER_SQL = """
+            CREATE TRIGGER IF NOT EXISTS trg_reading_latest_demote
+            AFTER UPDATE OF updated_at_ms ON reading_history
+            WHEN EXISTS (
+                SELECT 1 FROM reading_latest l
+                 WHERE l.source_id = OLD.source_id
+                   AND l.manga_id = OLD.manga_id
+                   AND l.chapter_id = OLD.chapter_id
+                   AND l.updated_at_ms > NEW.updated_at_ms
+            )
+            BEGIN
                 DELETE FROM reading_latest WHERE source_id = OLD.source_id AND manga_id = OLD.manga_id;
                 INSERT INTO reading_latest (source_id, manga_id, chapter_id, updated_at_ms)
                 SELECT source_id, manga_id, chapter_id, updated_at_ms FROM (
@@ -1136,8 +1182,7 @@ internal class ReadingHistory(
                            ) AS rn
                     FROM reading_history
                     WHERE source_id = OLD.source_id AND manga_id = OLD.manga_id
-                )
-                WHERE rn = 1;
+                ) WHERE rn = 1;
             END
         """.trimIndent()
         private val CREATE_READING_LATEST_DELETE_TRIGGER_SQL = """

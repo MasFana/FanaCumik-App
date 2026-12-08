@@ -384,7 +384,7 @@ class CacheManagerTest {
                 metadataDiskCache = metadataDiskCache,
                 scope = scope,
                 shouldDiskCache = { false },
-                localChapterPages = { s, c -> cacheManager.readLocalChapterPages(s, c) },
+                localChapterPages = { s, m, c -> cacheManager.readLocalChapterPages(s, m, c) },
                 clockMs = { nowMs.get() },
             )
 
@@ -511,10 +511,10 @@ class CacheManagerTest {
             val afterEvict = cacheManager.inspectSnapshot(Long.MAX_VALUE)
             assertEquals(2L * pageSize, afterEvict.autoImageBytes)
 
-            val localPages = cacheManager.readLocalChapterPages("src1", "ch-local")
+            val localPages = cacheManager.readLocalChapterPages("src1", "manga-local", "ch-local")
             assertNotNull(localPages)
             assertEquals(1, localPages.pages.size)
-            val localPath = cacheManager.resolveLocalPagePath("src1", "ch-local", 0)
+            val localPath = cacheManager.resolveLocalPagePath("src1", "manga-local", "ch-local", 0)
             assertNotNull(localPath)
             assertContentEquals(localPageBytes, File(localPath).readBytes())
             assertTrue(cacheManager.localCompletedChapters.value[localMangaKey]?.get("ch-local")?.isCompleted == true)
@@ -609,7 +609,7 @@ class CacheManagerTest {
                 api = api,
                 metadataDiskCache = metadataDiskCache,
                 scope = scope,
-                localChapterPages = { s, c -> cacheManager.readLocalChapterPages(s, c) },
+                localChapterPages = { s, m, c -> cacheManager.readLocalChapterPages(s, m, c) },
                 onDiskEntryWritten = { key, bytes, label ->
                     cacheManager.recordMetadataCached(key = key, bytes = bytes, label = label)
                 },
@@ -666,12 +666,12 @@ class CacheManagerTest {
             server.stop(0)
             serverRunning = false
 
-            val offlinePages = cacheManager.readLocalChapterPages("src1", "ch1")
+            val offlinePages = cacheManager.readLocalChapterPages("src1", "manga1", "ch1")
             assertEquals(ChapterPages(id = "ch1", pages = listOf(page0Url, page1Url)), offlinePages)
-            assertEquals(offlinePages, repository.pages("src1", "ch1").value)
+            assertEquals(offlinePages, repository.pages("src1", "manga1", "ch1").value)
 
-            val path0 = cacheManager.resolveLocalPagePath("src1", "ch1", 0)
-            val path1 = cacheManager.resolveLocalPagePath("src1", "ch1", 1)
+            val path0 = cacheManager.resolveLocalPagePath("src1", "manga1", "ch1", 0)
+            val path1 = cacheManager.resolveLocalPagePath("src1", "manga1", "ch1", 1)
             assertNotNull(path0)
             assertNotNull(path1)
             assertTrue(File(path0).exists())
@@ -703,7 +703,7 @@ class CacheManagerTest {
             assertEquals(0L, metadataDiskCache.size)
 
             // Local chapter & offline series details remain intact after clearAutoCachesOnly.
-            assertEquals(offlinePages, cacheManager.readLocalChapterPages("src1", "ch1"))
+            assertEquals(offlinePages, cacheManager.readLocalChapterPages("src1", "manga1", "ch1"))
             assertContentEquals(page0Bytes, File(path0).readBytes())
             assertContentEquals(page1Bytes, File(path1).readBytes())
             assertTrue(cacheManager.localCompletedChapters.value[mangaKey]?.get("ch1")?.isCompleted == true)
@@ -711,18 +711,18 @@ class CacheManagerTest {
 
             // Delete ch1 cleanly
             cacheManager.deleteLocalChapter(mangaKey, "ch1")
-            assertNull(cacheManager.readLocalChapterPages("src1", "ch1"))
-            assertNull(cacheManager.resolveLocalPagePath("src1", "ch1", 0))
-            assertNull(cacheManager.resolveLocalPagePath("src1", "ch1", 1))
+            assertNull(cacheManager.readLocalChapterPages("src1", "manga1", "ch1"))
+            assertNull(cacheManager.resolveLocalPagePath("src1", "manga1", "ch1", 0))
+            assertNull(cacheManager.resolveLocalPagePath("src1", "manga1", "ch1", 1))
             assertNull(cacheManager.localCompletedChapters.value[mangaKey]?.get("ch1"))
             assertFalse(File(path0).exists())
             assertFalse(File(path1).exists())
 
             // ch2 still exists until clearLocalChaptersOnly wipes all remaining local chapters.
-            assertNotNull(cacheManager.readLocalChapterPages("src1", "ch2"))
+            assertNotNull(cacheManager.readLocalChapterPages("src1", "manga1", "ch2"))
             cacheManager.clearLocalChaptersOnly()
-            assertNull(cacheManager.readLocalChapterPages("src1", "ch2"))
-            assertNull(cacheManager.resolveLocalPagePath("src1", "ch2", 0))
+            assertNull(cacheManager.readLocalChapterPages("src1", "manga1", "ch2"))
+            assertNull(cacheManager.resolveLocalPagePath("src1", "manga1", "ch2", 0))
             assertTrue(cacheManager.localCompletedChapters.value.isEmpty())
             assertNull(cacheManager.readOfflineSeriesDetails("src1", "manga1"))
         } finally {
@@ -812,7 +812,7 @@ class CacheManagerTest {
                 api = api,
                 metadataDiskCache = metadataDiskCache,
                 scope = scope,
-                localChapterPages = { s, c -> cacheManager.readLocalChapterPages(s, c) },
+                localChapterPages = { s, m, c -> cacheManager.readLocalChapterPages(s, m, c) },
                 onDiskEntryWritten = { key, bytes, label ->
                     cacheManager.recordMetadataCached(key = key, bytes = bytes, label = label)
                 },
@@ -839,9 +839,9 @@ class CacheManagerTest {
                 cacheManager.localCompletedChapters.value[mangaKey]?.get("ch1")?.isCompleted == true
             }
 
-            val path0 = cacheManager.resolveLocalPagePath("src1", "ch1", 0)
-            val path1 = cacheManager.resolveLocalPagePath("src1", "ch1", 1)
-            val path2 = cacheManager.resolveLocalPagePath("src1", "ch1", 2)
+            val path0 = cacheManager.resolveLocalPagePath("src1", "manga1", "ch1", 0)
+            val path1 = cacheManager.resolveLocalPagePath("src1", "manga1", "ch1", 1)
+            val path2 = cacheManager.resolveLocalPagePath("src1", "manga1", "ch1", 2)
             assertNotNull(path0)
             assertNotNull(path1)
             assertNotNull(path2)
@@ -956,7 +956,7 @@ class CacheManagerTest {
                 api = api,
                 metadataDiskCache = metadataDiskCache,
                 scope = scope,
-                localChapterPages = { s, c -> cacheManager.readLocalChapterPages(s, c) },
+                localChapterPages = { s, m, c -> cacheManager.readLocalChapterPages(s, m, c) },
                 onDiskEntryWritten = { key, bytes, label ->
                     cacheManager.recordMetadataCached(key = key, bytes = bytes, label = label)
                 },
@@ -1205,6 +1205,49 @@ class CacheManagerTest {
             httpClient.close()
             imageDiskCache.shutdown()
             metadataDiskCache.shutdown()
+            tempDir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `local file sink commits the whole stream and abort leaves no file or tmp`() = runBlocking<Unit> {
+        val tempDir = Files.createTempDirectory("fana-cache-mgr-sink")
+        val root = tempDir.toFile()
+        val bridge = createLocalStorageBridge(root.absolutePath, root.absolutePath)
+        val relPath = "src1/manga1/ch1/0001.img"
+        val head = byteArrayOf(1, 2, 3)
+        val bulk = ByteArray(5000) { (it % 97).toByte() }
+        val dir = File(root, "local-chapters/src1/manga1/ch1")
+
+        try {
+            val sink = assertNotNull(bridge.openLocalFileSink(relPath))
+            sink.write(head, 0, head.size)
+            sink.write(bulk, 0, bulk.size)
+            assertEquals((head.size + bulk.size).toLong(), sink.commit())
+            assertContentEquals(head + bulk, assertNotNull(bridge.readLocalBytes(relPath)))
+            assertFalse(File(dir, "0001.img.tmp").exists())
+
+            val aborted = assertNotNull(bridge.openLocalFileSink("src1/manga1/ch1/0002.img"))
+            aborted.write(head, 0, head.size)
+            aborted.abort()
+            assertNull(bridge.readLocalBytes("src1/manga1/ch1/0002.img"))
+            assertFalse(File(dir, "0002.img.tmp").exists())
+        } finally {
+            tempDir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `deleteLocalPath of dot cannot wipe the local store`() = runBlocking<Unit> {
+        val tempDir = Files.createTempDirectory("fana-cache-mgr-dot")
+        val root = tempDir.toFile()
+        val bridge = createLocalStorageBridge(root.absolutePath, root.absolutePath)
+        val relPath = "src1/manga1/ch1/0001.img"
+        try {
+            assertTrue(bridge.writeLocalFile(relPath, byteArrayOf(1, 2, 3)))
+            bridge.deleteLocalPath(".")
+            assertNotNull(bridge.readLocalBytes(relPath))
+        } finally {
             tempDir.toFile().deleteRecursively()
         }
     }

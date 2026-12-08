@@ -38,15 +38,20 @@ import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.utils.io.readAvailable
 import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.ConnectionPool
 import okio.Path.Companion.toPath
 
 private class AndroidAppPlatform(
@@ -65,11 +70,18 @@ private class AndroidAppPlatform(
     }
 
     override fun createHttpClient(): HttpClient = HttpClient(OkHttp) {
-        engine { dns = CustomDns }
+        engine {
+            dns = CustomDns
+            // Default pool holds 5 idle connections; one reader page opens ~24 image sockets
+            // against the same CDN host, so the surplus is torn down and re-handshakes on scroll.
+            config { connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES)) }
+        }
         install(HttpTimeout) {
+            // Byte-gap stays short; the whole-request budget is the image path's (long webtoon
+            // strips on slow links). API calls set their own 20s per request.
             connectTimeoutMillis = 10_000L
             socketTimeoutMillis = 30_000L
-            requestTimeoutMillis = 30_000L
+            requestTimeoutMillis = 120_000L
         }
     }
 
@@ -162,6 +174,7 @@ private object AndroidServicesHolder {
 fun clearAndroidAutoCacheOnDestroyIfEnabled(context: Context) {
     val services = AndroidServicesHolder.peekOrNull() ?: return
     if (services.shouldClearCacheOnClose()) {
+        // onDestroy has no coroutine scope to launch on; block briefly to flush before teardown.
         runBlocking(Dispatchers.IO) {
             withTimeoutOrNull(1500L) {
                 services.prepareForClose()
@@ -283,6 +296,10 @@ internal actual suspend fun decodeHdWebtoonTiles(
                 return@runCatching emptyList()
             }
 
+            // 192 MB of RGBA source at 4 bytes/px; a bigger strip is rejected so the caller keeps its
+            // scaled base image instead of blowing the RAM budget. Pixel-count form keeps this in Long.
+            if (origW.toLong() * origH > 48L * 1024L * 1024L) return@runCatching emptyList()
+
             // Decode at the largest power-of-two sample that still covers the cap, then scale the
             // region down: tiles never allocate at the source width.
             val capW = minOf(origW, maxWidthPx * 2).coerceAtLeast(1)
@@ -292,17 +309,24 @@ internal actual suspend fun decodeHdWebtoonTiles(
             @Suppress("DEPRECATION")
             val decoder = BitmapRegionDecoder.newInstance(decodePath, false)
             try {
-                val effectiveTileHeight = maxOf(2048, (origH + 24 - 1) / 24)
+                val effectiveTileHeight = maxOf(2048, ((origH + 24L - 1) / 24L).toInt())
                 if (effectiveTileHeight > 8192) return@runCatching emptyList()
-                val tileCount = ((origH + effectiveTileHeight - 1) / effectiveTileHeight).coerceAtMost(24)
+                val tileCount = ((origH.toLong() + effectiveTileHeight - 1) / effectiveTileHeight).coerceAtMost(24).toInt()
                 val tiles = ArrayList<ImageBitmap>(tileCount)
                 val opts = BitmapFactory.Options().apply {
                     inSampleSize = sample
                     inPreferredConfig = Bitmap.Config.ARGB_8888
                 }
                 var top = 0
+                var totalTileBytes = 0L
                 while (top < origH && tiles.size < 24) {
-                    val bottom = minOf(origH, top + effectiveTileHeight)
+                    currentCoroutineContext().ensureActive()
+                    val bottom = minOf(origH.toLong(), top.toLong() + effectiveTileHeight).toInt()
+                    val dstTileH = (((bottom - top).toLong() * capW) / origW).toInt().coerceAtLeast(1)
+                    val tileBytes = capW.toLong() * dstTileH.toLong() * 4L
+                    if (tileBytes > 32L * 1024L * 1024L) return@runCatching emptyList()
+                    totalTileBytes += tileBytes
+                    if (totalTileBytes > 4L * decodedTileCacheBudgetBytes()) return@runCatching emptyList()
                     val decoded = decoder.decodeRegion(Rect(0, top, origW, bottom), opts)
                         ?: return@runCatching emptyList()
                     val scaled = if (decoded.width == capW) {
@@ -323,7 +347,11 @@ internal actual suspend fun decodeHdWebtoonTiles(
         } finally {
             tempFile?.delete()
         }
-    }.getOrDefault(emptyList())
+    }.fold(
+        onSuccess = { it },
+        // Cancellation is not a decode failure: let it unwind so a page that left the reader stops here.
+        onFailure = { if (it is CancellationException) throw it else emptyList() },
+    )
 }
 
 private suspend fun downloadToTempFile(client: HttpClient, source: String, cacheDirPath: String): File? {
@@ -350,6 +378,9 @@ private suspend fun downloadToTempFile(client: HttpClient, source: String, cache
         } else {
             temp
         }
+    } catch (e: CancellationException) {
+        temp.delete()
+        throw e
     } catch (t: Throwable) {
         temp.delete()
         null

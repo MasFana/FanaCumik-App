@@ -139,4 +139,45 @@ class CustomDnsTest {
             DnsConfig.update(DnsSettings())
         }
     }
+
+    @Test
+    fun stalledEndpointDoesNotDelayTheHealthyOne() {
+        val release = CountDownLatch(1)
+        val stalledPoll = Executors.newCachedThreadPool()
+        val stalled = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        stalled.executor = stalledPoll
+        stalled.createContext("/hang") { release.await(10, TimeUnit.SECONDS) }
+        stalled.start()
+        val healthy = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        healthy.createContext("/ok") { exchange ->
+            val body = """{"Status":0,"Answer":[{"name":"x","type":1,"TTL":60,"data":"203.0.113.11"}]}"""
+                .toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        healthy.start()
+        try {
+            DnsConfig.update(
+                DnsSettings(
+                    enabled = true,
+                    provider = DnsProvider.CUSTOM,
+                    customEndpoints = listOf(
+                        "http://127.0.0.1:${stalled.address.port}/hang",
+                        "http://127.0.0.1:${healthy.address.port}/ok",
+                    ),
+                ),
+            )
+            val start = System.nanoTime()
+            val addresses = CustomDns.lookup("raced.example")
+            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+            assertEquals("203.0.113.11", addresses.single().hostAddress)
+            assertTrue(elapsedMs < 2_000, "endpoints race, so the stalled one must not be awaited: ${elapsedMs}ms")
+        } finally {
+            release.countDown()
+            stalled.stop(0)
+            stalledPoll.shutdownNow()
+            healthy.stop(0)
+            DnsConfig.update(DnsSettings())
+        }
+    }
 }

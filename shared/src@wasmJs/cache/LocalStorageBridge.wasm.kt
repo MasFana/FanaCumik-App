@@ -22,9 +22,16 @@ private class WasmLocalStorageBridge : LocalStorageBridge {
 
     override suspend fun writeLocalFile(relativePath: String, bytes: ByteArray): Boolean = false
 
+    // No local store on wasm: the caller keeps its in-memory write path.
+    override suspend fun openLocalFileSink(relativePath: String): LocalFileSink? = null
+
     override suspend fun readLocalText(relativePath: String): String? = null
 
     override suspend fun readLocalBytes(relativePath: String): ByteArray? = null
+
+    override suspend fun localFileSize(relativePath: String): Long? = null
+
+    override suspend fun listLocalDir(relativeDir: String): List<Pair<String, Long>> = emptyList()
 
     override suspend fun copyFileToLocal(sourceAbsPath: String, destRelativePath: String): Long = 0L
 
