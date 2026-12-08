@@ -290,7 +290,7 @@ internal class CacheManager(
         get() = bridge.supportsDisk
 
     private val localWarmMutex = Mutex()
-    private val downloadMutex = Mutex()
+    private val downloads = ChapterDownloadRegistry()
     private val chapterDownloadSemaphore = Semaphore(MAX_CONCURRENT_CHAPTER_DOWNLOADS)
     private val pendingOps = Channel<PendingOp>(Channel.UNLIMITED)
 
@@ -303,17 +303,11 @@ internal class CacheManager(
     @Volatile
     private var localWarmed: Boolean = false
 
-    private val _localCompletedChapters =
-        MutableStateFlow<Map<MangaKey, Map<String, ChapterDownloadProgress>>>(emptyMap())
     val localCompletedChapters: StateFlow<Map<MangaKey, Map<String, ChapterDownloadProgress>>> =
-        _localCompletedChapters.asStateFlow()
+        downloads.completed
 
-    private val _downloadProgress =
-        MutableStateFlow<Map<ChapterDownloadKey, ChapterDownloadProgress>>(emptyMap())
     val downloadProgress: StateFlow<Map<ChapterDownloadKey, ChapterDownloadProgress>> =
-        _downloadProgress.asStateFlow()
-
-    private val activeDownloadJobs = LinkedHashMap<ChapterDownloadKey, Job>()
+        downloads.progress
 
     private val drainJob: Job = scope.launch(ioDispatcher) {
         drainPendingLoop()
@@ -462,7 +456,7 @@ internal class CacheManager(
 
             localPagePathByKey = newPagePaths
             localChapterDirByKey = newChapterDirs
-            _localCompletedChapters.update { current -> current + completedByManga }
+            downloads.mergeCompleted(completedByManga)
             localWarmed = true
         }
     }
@@ -821,13 +815,12 @@ internal class CacheManager(
                 warmLocalIndex()
             }
             val pendingProgress = LinkedHashMap<ChapterDownloadKey, ChapterDownloadProgress>(chapters.size)
-            downloadMutex.withLock {
-                val completedForManga = if (forceRefresh) null else _localCompletedChapters.value[mangaKey]
+            downloads.withJobs { jobs ->
+                val completedForManga = if (forceRefresh) null else downloads.completedFor(mangaKey)
                 for (chapter in chapters) {
                     val key = ChapterDownloadKey(mangaKey, chapter.id)
                     if (key in pendingProgress) continue
-                    val existingJob = activeDownloadJobs[key]
-                    if (existingJob != null && existingJob.isActive) continue
+                    if (jobs.isLive(key)) continue
                     if (!forceRefresh && completedForManga?.get(chapter.id)?.isCompleted == true) continue
 
                     pendingProgress[key] = ChapterDownloadProgress(
@@ -848,19 +841,15 @@ internal class CacheManager(
                             }
                         } finally {
                             withContext(NonCancellable) {
-                                downloadMutex.withLock {
-                                    if (activeDownloadJobs[key] === job) activeDownloadJobs.remove(key)
-                                }
+                                downloads.withJobs { it.removeIfCurrent(key, job) }
                             }
                         }
                     }
-                    activeDownloadJobs[key] = job
+                    jobs.put(key, job)
                 }
             }
             if (pendingProgress.isNotEmpty()) {
-                _downloadProgress.update { current ->
-                    if (current.isEmpty()) pendingProgress else current + pendingProgress
-                }
+                downloads.publishAll(pendingProgress)
             }
         }
     }
@@ -868,7 +857,7 @@ internal class CacheManager(
     fun cancelLocalChapter(mangaKey: MangaKey, chapterId: String) {
         scope.launch {
             val key = ChapterDownloadKey(mangaKey, chapterId)
-            val job = downloadMutex.withLock { activeDownloadJobs.remove(key) }
+            val job = downloads.withJobs { it.remove(key) }
             job?.cancel()
             clearNonCompletedProgress(mangaKey, chapterId)
         }
@@ -876,11 +865,7 @@ internal class CacheManager(
 
     fun cancelLocalSeries(mangaKey: MangaKey) {
         scope.launch {
-            val jobsToCancel = downloadMutex.withLock {
-                val matched = activeDownloadJobs.entries.filter { it.key.mangaKey == mangaKey }
-                matched.forEach { activeDownloadJobs.remove(it.key) }
-                matched.map { it.key.chapterId to it.value }
-            }
+            val jobsToCancel = downloads.withJobs { it.removeMatching(mangaKey) }
             for ((chapterId, job) in jobsToCancel) {
                 job.cancel()
                 clearNonCompletedProgress(mangaKey, chapterId)
@@ -891,7 +876,7 @@ internal class CacheManager(
     suspend fun deleteLocalChapter(mangaKey: MangaKey, chapterId: String) {
         flushPendingRecords()
         val key = ChapterDownloadKey(mangaKey, chapterId)
-        val job = downloadMutex.withLock { activeDownloadJobs.remove(key) }
+        val job = downloads.withJobs { it.remove(key) }
         job?.cancel()
 
         val relDir = localChapterDirByKey[chapterLookupKey(mangaKey.sourceId, chapterId)]
@@ -914,11 +899,7 @@ internal class CacheManager(
 
     suspend fun deleteLocalSeries(mangaKey: MangaKey) {
         flushPendingRecords()
-        val jobsToCancel = downloadMutex.withLock {
-            val matched = activeDownloadJobs.entries.filter { it.key.mangaKey == mangaKey }
-            matched.forEach { activeDownloadJobs.remove(it.key) }
-            matched.map { it.value }
-        }
+        val jobsToCancel = downloads.withJobs { it.removeMatching(mangaKey) }.map { it.second }
         jobsToCancel.forEach { it.cancel() }
 
         val mangaRelDir = bridge.localMangaRelDir(mangaKey.sourceId, mangaKey.mangaId)
@@ -926,7 +907,7 @@ internal class CacheManager(
 
         val dirPrefix = "$mangaRelDir/"
         val knownChapterIds = HashSet<String>()
-        _localCompletedChapters.value[mangaKey]?.keys?.let { knownChapterIds.addAll(it) }
+        downloads.completedFor(mangaKey)?.keys?.let { knownChapterIds.addAll(it) }
         for ((lookupKey, dir) in localChapterDirByKey) {
             if (dir.startsWith(dirPrefix) && lookupKey.startsWith("${mangaKey.sourceId}|")) {
                 knownChapterIds.add(lookupKey.substringAfter('|'))
@@ -937,8 +918,7 @@ internal class CacheManager(
             localPagePathByKey = localPagePathByKey.filterKeys { k -> pagePrefixes.none { k.startsWith(it) } }
             localChapterDirByKey = localChapterDirByKey - knownChapterIds.map { chapterLookupKey(mangaKey.sourceId, it) }.toSet()
         }
-        _localCompletedChapters.update { it - mangaKey }
-        _downloadProgress.update { map -> map.filterKeys { it.mangaKey != mangaKey } }
+        downloads.removeManga(mangaKey)
 
         manifestStore.deleteCachedSeriesImages(
             sourceId = mangaKey.sourceId,
@@ -1016,8 +996,8 @@ internal class CacheManager(
         }
 
         if (bridge.supportsDisk) {
-            val protectedRelDirs = downloadMutex.withLock {
-                activeDownloadJobs.keys.mapTo(HashSet()) {
+            val protectedRelDirs = downloads.withJobs { jobs ->
+                jobs.liveKeys().mapTo(HashSet()) {
                     bridge.localChapterRelDir(it.mangaKey.sourceId, it.mangaKey.mangaId, it.chapterId)
                 }
             }
@@ -1036,7 +1016,7 @@ internal class CacheManager(
                 localChapterDirByKey = localChapterDirByKey.filterKeys { it !in staleSet }
                 localPagePathByKey = localPagePathByKey.filterKeys { k -> pagePrefixes.none { k.startsWith(it) } }
             }
-            _localCompletedChapters.update { current ->
+            downloads.editCompleted { current ->
                 var changed = false
                 val next = LinkedHashMap<MangaKey, Map<String, ChapterDownloadProgress>>(current.size)
                 for ((mk, chapters) in current) {
@@ -1120,7 +1100,7 @@ internal class CacheManager(
         var metadataBytes = 0L
         val countedAutoDiskKeys = HashSet<String>()
         val countedMetaKeys = HashSet<String>()
-        val completedState = _localCompletedChapters.value
+        val completedState = downloads.completed.value
 
         val seriesGroups = allSeriesKeys.mapNotNull { mk ->
             val manga = mangaByKey[mk]
@@ -1522,17 +1502,12 @@ internal class CacheManager(
 
     suspend fun clearLocalChaptersOnly() {
         flushPendingRecords()
-        val jobs = downloadMutex.withLock {
-            val all = activeDownloadJobs.values.toList()
-            activeDownloadJobs.clear()
-            all
-        }
+        val jobs = downloads.withJobs { it.takeAll() }
         jobs.forEach { it.cancel() }
 
         localPagePathByKey = emptyMap()
         localChapterDirByKey = emptyMap()
-        _localCompletedChapters.value = emptyMap()
-        _downloadProgress.value = emptyMap()
+        downloads.clear()
         bridge.clearAllLocalFiles()
 
         manifestStore.clearLocalCachedImages()
@@ -1540,18 +1515,13 @@ internal class CacheManager(
     }
 
     suspend fun clearEverything() {
-        val jobs = downloadMutex.withLock {
-            val all = activeDownloadJobs.values.toList()
-            activeDownloadJobs.clear()
-            all
-        }
+        val jobs = downloads.withJobs { it.takeAll() }
         jobs.forEach { it.cancel() }
 
         flushPendingRecords()
         localPagePathByKey = emptyMap()
         localChapterDirByKey = emptyMap()
-        _localCompletedChapters.value = emptyMap()
-        _downloadProgress.value = emptyMap()
+        downloads.clear()
 
         runCatching { repositoryProvider().clearAll() }
         runCatching { memoryCacheProvider()?.clear() }
@@ -1787,7 +1757,7 @@ internal class CacheManager(
             clearNonCompletedProgress(mangaKey, chapter.id)
             throw e
         } catch (t: Throwable) {
-            val previous = _downloadProgress.value[ChapterDownloadKey(mangaKey, chapter.id)]
+            val previous = downloads.progress.value[ChapterDownloadKey(mangaKey, chapter.id)]
             updateChapterDownloadProgress(
                 mangaKey = mangaKey,
                 progress = ChapterDownloadProgress(
@@ -2011,40 +1981,15 @@ internal class CacheManager(
         mangaKey: MangaKey,
         progress: ChapterDownloadProgress,
     ) {
-        val key = ChapterDownloadKey(mangaKey, progress.chapterId)
-        if (progress.isCompleted) {
-            _localCompletedChapters.update { current ->
-                val next = LinkedHashMap(current)
-                val mangaChapters = LinkedHashMap(current[mangaKey].orEmpty())
-                mangaChapters[progress.chapterId] = progress
-                next[mangaKey] = mangaChapters
-                next
-            }
-            _downloadProgress.update { it - key }
-        } else {
-            _downloadProgress.update { it + (key to progress) }
-        }
+        downloads.publish(mangaKey, progress)
     }
 
     private fun clearNonCompletedProgress(mangaKey: MangaKey, chapterId: String) {
-        _downloadProgress.update { it - ChapterDownloadKey(mangaKey, chapterId) }
+        downloads.clearProgress(mangaKey, chapterId)
     }
 
     private fun removeChapterProgress(mangaKey: MangaKey, chapterId: String) {
-        _localCompletedChapters.update { current ->
-            val existingMap = current[mangaKey] ?: return@update current
-            if (chapterId !in existingMap) return@update current
-            val next = LinkedHashMap(current)
-            val mangaChapters = LinkedHashMap(existingMap)
-            mangaChapters.remove(chapterId)
-            if (mangaChapters.isEmpty()) {
-                next.remove(mangaKey)
-            } else {
-                next[mangaKey] = mangaChapters
-            }
-            next
-        }
-        _downloadProgress.update { it - ChapterDownloadKey(mangaKey, chapterId) }
+        downloads.removeChapter(mangaKey, chapterId)
     }
 
     private fun probeImageDiskSize(diskCache: DiskCache, key: String): Long? =
