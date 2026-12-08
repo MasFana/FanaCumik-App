@@ -211,14 +211,37 @@ internal data class CacheSnapshot(
     val supportsLocalDisk: Boolean,
 )
 
+/** One offline chapter download. Counters live with the state that owns them. */
+internal sealed interface ChapterDownloadState {
+    data class Running(val downloadedPages: Int, val totalPages: Int) : ChapterDownloadState
+    data class Completed(val downloadedPages: Int, val totalPages: Int) : ChapterDownloadState
+    data class Failed(
+        val message: String,
+        val downloadedPages: Int = 0,
+        val totalPages: Int = 0,
+    ) : ChapterDownloadState
+}
+
 internal data class ChapterDownloadProgress(
     val chapterId: String,
-    val downloadedPages: Int,
-    val totalPages: Int,
-    val isCompleted: Boolean,
-    val isRunning: Boolean,
-    val error: String? = null,
-)
+    val state: ChapterDownloadState,
+) {
+    val downloadedPages: Int
+        get() = when (val s = state) {
+            is ChapterDownloadState.Running -> s.downloadedPages
+            is ChapterDownloadState.Completed -> s.downloadedPages
+            is ChapterDownloadState.Failed -> s.downloadedPages
+        }
+    val totalPages: Int
+        get() = when (val s = state) {
+            is ChapterDownloadState.Running -> s.totalPages
+            is ChapterDownloadState.Completed -> s.totalPages
+            is ChapterDownloadState.Failed -> s.totalPages
+        }
+    val isRunning: Boolean get() = state is ChapterDownloadState.Running
+    val isCompleted: Boolean get() = state is ChapterDownloadState.Completed
+    val error: String? get() = (state as? ChapterDownloadState.Failed)?.message
+}
 
 internal data class ChapterDownloadKey(
     val mangaKey: MangaKey,
@@ -373,11 +396,7 @@ internal class CacheManager(
                     val chapterMap = completedByManga.getOrPut(mangaKey) { LinkedHashMap() }
                     chapterMap[manifest.chapterId] = ChapterDownloadProgress(
                         chapterId = manifest.chapterId,
-                        downloadedPages = validPages,
-                        totalPages = expectedPages,
-                        isCompleted = true,
-                        isRunning = false,
-                    )
+                        state = ChapterDownloadState.Completed(downloadedPages = validPages, totalPages = expectedPages),                    )
 
                     val updatedAt = rec.updatedAtMs.coerceAtLeast(manifest.updatedAtMs)
                     val existingManga = existingMangas[manifest.sourceId to manifest.mangaId]
@@ -813,11 +832,7 @@ internal class CacheManager(
 
                     pendingProgress[key] = ChapterDownloadProgress(
                         chapterId = chapter.id,
-                        downloadedPages = 0,
-                        totalPages = 0,
-                        isCompleted = false,
-                        isRunning = true,
-                    )
+                        state = ChapterDownloadState.Running(downloadedPages = 0, totalPages = 0),                    )
 
                     lateinit var job: Job
                     job = scope.launch(ioDispatcher) {
@@ -1584,11 +1599,7 @@ internal class CacheManager(
                             mangaKey = mangaKey,
                             progress = ChapterDownloadProgress(
                                 chapterId = chapter.id,
-                                downloadedPages = existingManifest.pages.size,
-                                totalPages = existingManifest.totalPages.coerceAtLeast(existingManifest.pages.size),
-                                isCompleted = true,
-                                isRunning = false,
-                            ),
+                                state = ChapterDownloadState.Completed(downloadedPages = existingManifest.pages.size, totalPages = existingManifest.totalPages.coerceAtLeast(existingManifest.pages.size)),                            ),
                         )
                         return
                     }
@@ -1607,12 +1618,11 @@ internal class CacheManager(
                     mangaKey = mangaKey,
                     progress = ChapterDownloadProgress(
                         chapterId = chapter.id,
-                        downloadedPages = 0,
-                        totalPages = 0,
-                        isCompleted = false,
-                        isRunning = false,
-                        error = "Chapter has no pages",
-                    ),
+                        state = ChapterDownloadState.Failed(
+                            message = "Chapter has no pages",
+                            downloadedPages = 0,
+                            totalPages = 0,
+                        ),                    ),
                 )
                 return
             }
@@ -1667,11 +1677,7 @@ internal class CacheManager(
                 mangaKey = mangaKey,
                 progress = ChapterDownloadProgress(
                     chapterId = chapter.id,
-                    downloadedPages = 0,
-                    totalPages = totalPages,
-                    isCompleted = false,
-                    isRunning = true,
-                ),
+                    state = ChapterDownloadState.Running(downloadedPages = 0, totalPages = totalPages),                ),
             )
 
             val pageSemaphore = Semaphore(PAGE_DOWNLOAD_CONCURRENCY)
@@ -1692,11 +1698,7 @@ internal class CacheManager(
                                     mangaKey = mangaKey,
                                     progress = ChapterDownloadProgress(
                                         chapterId = chapter.id,
-                                        downloadedPages = completedCount,
-                                        totalPages = totalPages,
-                                        isCompleted = false,
-                                        isRunning = true,
-                                    ),
+                                        state = ChapterDownloadState.Running(downloadedPages = completedCount, totalPages = totalPages),                                    ),
                                 )
                             }
                             LocalPageEntry(
@@ -1760,11 +1762,7 @@ internal class CacheManager(
                 mangaKey = mangaKey,
                 progress = ChapterDownloadProgress(
                     chapterId = chapter.id,
-                    downloadedPages = downloadedEntries.size,
-                    totalPages = totalPages,
-                    isCompleted = true,
-                    isRunning = false,
-                ),
+                    state = ChapterDownloadState.Completed(downloadedPages = downloadedEntries.size, totalPages = totalPages),                ),
             )
 
             val imageRecords = downloadedEntries.map { entry ->
@@ -1794,12 +1792,11 @@ internal class CacheManager(
                 mangaKey = mangaKey,
                 progress = ChapterDownloadProgress(
                     chapterId = chapter.id,
-                    downloadedPages = previous?.downloadedPages ?: 0,
-                    totalPages = previous?.totalPages ?: 0,
-                    isCompleted = false,
-                    isRunning = false,
-                    error = t.message ?: "Download failed",
-                ),
+                    state = ChapterDownloadState.Failed(
+                        message = t.message ?: "Download failed",
+                        downloadedPages = previous?.downloadedPages ?: 0,
+                        totalPages = previous?.totalPages ?: 0,
+                    ),                ),
             )
         }
     }
