@@ -271,6 +271,7 @@ fun App() {
                         val lastOpenedChapter = detailsState.latestForManga?.chapterId
                         DetailsScreen(
                             state = detailsState,
+                            notices = vm.catalogNotices.messages,
                             listState = listState,
                             imageLoader = services.imageLoader,
                             reduceMotion = settings.reduceMotion,
@@ -314,6 +315,7 @@ fun App() {
                         val liveTiles by vm.imageController.liveTiles.collectAsState()
                         CacheManagerScreen(
                             state = cacheState,
+                            notices = vm.cacheNotices.messages,
                             sources = sources,
                             liveTiles = liveTiles,
                             imageLoader = services.imageLoader,
@@ -341,6 +343,7 @@ fun App() {
                         }.collectAsState(initial = vm.settingsSheet.value.open)
                         ReaderScreen(
                             state = readerState,
+                            notices = vm.readerNotices.messages,
                             settings = settings,
                             isAndroid = services.platform.isAndroid,
                             imageController = vm.imageController,
@@ -437,6 +440,7 @@ private fun SettingsSheetHost(
     }.collectAsState(initial = vm.reader.value.mode)
     SettingsSheet(
         sheetState = settingsSheet,
+        notices = vm.settingsNotices.messages,
         settings = settings,
         readerMode = readerMode,
         isAndroid = isAndroid,

@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil3.PlatformContext
+import com.masfana.fanacumik.app.UiNotifications
 import com.masfana.fanacumik.cache.CacheManager
 import com.masfana.fanacumik.cache.CacheSnapshot
 import com.masfana.fanacumik.cache.CachedChapterGroup
@@ -185,7 +186,6 @@ internal data class DetailsUiState(
     val historyByChapterId: Map<String, HistoryCheckpoint> = emptyMap(),
     val latestForManga: HistoryCheckpoint? = null,
     val primaryAction: DetailsPrimaryAction? = null,
-    val unavailableNotice: String? = null,
     val phase: LoadPhase = LoadPhase.IDLE,
     val isStaleSavedData: Boolean = false,
     val error: String? = null,
@@ -260,7 +260,6 @@ internal data class ReaderUiState(
     val autoNextStatus: AutoNextStatus = AutoNextStatus.IDLE,
     val autoNextError: String? = null,
     val restore: RestoreRequest? = null,
-    val saveWarning: String? = null,
     val heroOriginKey: String? = null,
     val showChaptersOverlay: Boolean = false,
     val historyByChapterId: Map<String, HistoryCheckpoint> = emptyMap(),
@@ -307,7 +306,6 @@ internal data class SettingsSheetUiState(
     val open: Boolean = false,
     val showPerMangaMode: Boolean = false,
     val cacheSizeBytes: Long? = null,
-    val cacheFeedback: String? = null,
     val clearingCache: Boolean = false,
 )
 
@@ -315,7 +313,6 @@ internal data class CacheManagerUiState(
     val isLoading: Boolean = false,
     val snapshot: CacheSnapshot? = null,
     val workingKey: String? = null,
-    val feedback: String? = null,
 )
 
 internal class MangaAppViewModel(
@@ -424,6 +421,10 @@ internal class MangaAppViewModel(
 
     private val _cacheManagerState = MutableStateFlow(CacheManagerUiState())
     val cacheManagerState: StateFlow<CacheManagerUiState> = _cacheManagerState.asStateFlow()
+    val readerNotices = UiNotifications()
+    val catalogNotices = UiNotifications()
+    val cacheNotices = UiNotifications()
+    val settingsNotices = UiNotifications()
 
     val localDownloads: StateFlow<Map<ChapterDownloadKey, ChapterDownloadProgress>> =
         services.cacheManager.downloadProgress
@@ -842,21 +843,19 @@ internal class MangaAppViewModel(
 
     fun openDetails(manga: Manga) {
         val key = MangaKey(manga.sourceId, manga.id)
-        pushDetails(key, seedTitle = manga.title, seedCover = manga.cover, unavailableNotice = null)
+        pushDetails(key, seedTitle = manga.title, seedCover = manga.cover)
     }
 
     private fun pushDetails(
         key: MangaKey,
         seedTitle: String,
         seedCover: String,
-        unavailableNotice: String?,
     ) {
         detailsHistoryDirty = false
         _details.value = DetailsUiState(
             mangaKey = key,
             seedTitle = seedTitle,
             seedCover = seedCover,
-            unavailableNotice = unavailableNotice,
             phase = LoadPhase.INITIAL,
         )
         _backStack.update { stack ->
@@ -896,6 +895,7 @@ internal class MangaAppViewModel(
                 }.getOrDefault(emptyMap())
                 val latest = historyMap.values.latestCheckpoint()
                 val (action, unavailable) = resolveDetailsPrimaryAction(deduped, historyMap, latest)
+                if (unavailable != null) catalogNotices.show(unavailable)
                 _details.update { st ->
                     if (st.mangaKey != key) return@update st
                     st.copy(
@@ -904,7 +904,6 @@ internal class MangaAppViewModel(
                         historyByChapterId = historyMap,
                         latestForManga = latest,
                         primaryAction = action,
-                        unavailableNotice = unavailable ?: st.unavailableNotice,
                         phase = LoadPhase.IDLE,
                         isStaleSavedData = res.isStaleSavedData,
                         error = null,
@@ -929,6 +928,7 @@ internal class MangaAppViewModel(
                     }.getOrDefault(emptyMap())
                     val latest = historyMap.values.latestCheckpoint()
                     val (action, unavailable) = resolveDetailsPrimaryAction(deduped, historyMap, latest)
+                    if (unavailable != null) catalogNotices.show(unavailable)
                     _details.update { st ->
                         if (st.mangaKey != key) return@update st
                         st.copy(
@@ -937,7 +937,6 @@ internal class MangaAppViewModel(
                             historyByChapterId = historyMap,
                             latestForManga = latest,
                             primaryAction = action,
-                            unavailableNotice = unavailable ?: st.unavailableNotice,
                             phase = LoadPhase.IDLE,
                             isStaleSavedData = true,
                             error = null,
@@ -1057,7 +1056,6 @@ internal class MangaAppViewModel(
                     historyByChapterId = emptyMap(),
                     latestForManga = null,
                     primaryAction = action,
-                    unavailableNotice = null,
                 )
             }
             _reader.update { it.copy(historyByChapterId = emptyMap()) }
@@ -1097,11 +1095,11 @@ internal class MangaAppViewModel(
                         emptyMap(),
                         null,
                     )
+                    if (unavailable != null) catalogNotices.show(unavailable)
                     st.copy(
                         historyByChapterId = emptyMap(),
                         latestForManga = null,
                         primaryAction = action,
-                        unavailableNotice = unavailable,
                     )
                 }
             }
@@ -1236,7 +1234,6 @@ internal class MangaAppViewModel(
             key = MangaKey(cp.sourceId, cp.mangaId),
             seedTitle = cp.mangaTitle,
             seedCover = cp.coverUrl,
-            unavailableNotice = null,
         )
     }
 
@@ -1268,6 +1265,7 @@ internal class MangaAppViewModel(
                 }.getOrDefault(emptyMap())
                 val latest = historyMap.values.latestCheckpoint()
                 val (action, unavailable) = resolveDetailsPrimaryAction(deduped, historyMap, latest)
+                if (unavailable != null) catalogNotices.show(unavailable)
                 _details.update { st ->
                     st.copy(
                         details = res.value,
@@ -1275,7 +1273,6 @@ internal class MangaAppViewModel(
                         historyByChapterId = historyMap,
                         latestForManga = latest,
                         primaryAction = action,
-                        unavailableNotice = unavailable,
                         phase = LoadPhase.IDLE,
                         isStaleSavedData = res.isStaleSavedData,
                         error = null,
@@ -1316,7 +1313,6 @@ internal class MangaAppViewModel(
             key = MangaKey(checkpoint.sourceId, checkpoint.mangaId),
             seedTitle = checkpoint.mangaTitle,
             seedCover = checkpoint.coverUrl,
-            unavailableNotice = null,
         )
     }
 
@@ -1383,6 +1379,7 @@ internal class MangaAppViewModel(
                 }.getOrDefault(emptyMap())
                 val latest = historyMap.values.latestCheckpoint()
                 val (action, unavailable) = resolveDetailsPrimaryAction(deduped, historyMap, latest)
+                if (unavailable != null) catalogNotices.show(unavailable)
                 _details.update { st ->
                     st.copy(
                         details = res.value,
@@ -1390,7 +1387,6 @@ internal class MangaAppViewModel(
                         historyByChapterId = historyMap,
                         latestForManga = latest,
                         primaryAction = action,
-                        unavailableNotice = unavailable,
                         phase = LoadPhase.IDLE,
                         isStaleSavedData = res.isStaleSavedData,
                         error = null,
@@ -1400,7 +1396,8 @@ internal class MangaAppViewModel(
                 val matchIdx = deduped.indexOfFirst { it.id == checkpoint.chapterId }
                 if (matchIdx < 0) {
                     // Saved chapter is missing from fresh list: drop back to Details with notice
-                    exitReaderToDetails(unavailableNotice = "Saved chapter is no longer available")
+                    catalogNotices.show("Saved chapter is no longer available")
+                    exitReaderToDetails()
                 } else {
                     _reader.update { st ->
                         if (st.mangaKey == key && (st.currentChapter?.id == checkpoint.chapterId || !st.hasAuthoritativeChapterList)) {
@@ -2646,7 +2643,7 @@ internal class MangaAppViewModel(
                 _reader.update { it.copy(showChaptersOverlay = false) }
                 return
             }
-            exitReaderToDetails(unavailableNotice = null)
+            exitReaderToDetails()
             return
         }
         val top = stack.lastOrNull()
@@ -2696,7 +2693,7 @@ internal class MangaAppViewModel(
         }
     }
 
-    private fun exitReaderToDetails(unavailableNotice: String?) {
+    private fun exitReaderToDetails() {
         readerSessionJob?.cancel()
         autoNextJob?.cancel()
         manifestJob?.cancel()
@@ -2712,9 +2709,6 @@ internal class MangaAppViewModel(
         cachedWebtoonSingleChapterId = null
         cachedWebtoonSinglePagesRef = null
         _reader.value = ReaderUiState()
-        if (unavailableNotice != null) {
-            _details.update { it.copy(unavailableNotice = unavailableNotice) }
-        }
         _backStack.update { stack ->
             val dropped = stack.dropLastWhile { it is AppRoute.Reader }
             if (dropped.isEmpty()) listOf(AppRoute.Sources) else dropped
@@ -2777,12 +2771,11 @@ internal class MangaAppViewModel(
                 lastPersistedAtMs = now
                 lastPersistedPageIndex = cp.pageIndex
                 lastPersistedScrollPx = cp.scrollPx
-                _reader.update { it.copy(saveWarning = null) }
                 true
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
-                _reader.update { it.copy(saveWarning = "Progress couldn't be saved") }
+                readerNotices.show("Progress couldn't be saved")
                 false
             }
         }
@@ -2798,7 +2791,6 @@ internal class MangaAppViewModel(
             open = true,
             showPerMangaMode = fromReader,
             cacheSizeBytes = lastKnownBytes,
-            cacheFeedback = null,
         )
         viewModelScope.launch {
             val size = services.combinedCacheSizeBytes()
@@ -2942,7 +2934,7 @@ internal class MangaAppViewModel(
 
     fun clearCaches() {
         viewModelScope.launch {
-            _settingsSheet.update { it.copy(clearingCache = true, cacheFeedback = null) }
+            _settingsSheet.update { it.copy(clearingCache = true) }
             var feedback = "Could not clear cache."
             try {
                 if (services.clearAutoCaches().isSuccess) {
@@ -2958,7 +2950,8 @@ internal class MangaAppViewModel(
                     }
                 }
             } finally {
-                _settingsSheet.update { it.copy(clearingCache = false, cacheFeedback = feedback) }
+                _settingsSheet.update { it.copy(clearingCache = false) }
+                settingsNotices.show(feedback)
             }
         }
     }
@@ -3160,7 +3153,7 @@ internal class MangaAppViewModel(
 
     fun cleanDanglingCache() {
         viewModelScope.launch {
-            _cacheManagerState.update { it.copy(workingKey = "prune_dangling", feedback = null) }
+            _cacheManagerState.update { it.copy(workingKey = "prune_dangling") }
             try {
                 val prune = runCatching { services.pruneDanglingData() }.getOrNull()
                 val snap = runCatching { services.inspectCacheSnapshot() }.getOrNull()
@@ -3178,9 +3171,9 @@ internal class MangaAppViewModel(
                     it.copy(
                         isLoading = false,
                         snapshot = snap ?: it.snapshot,
-                        feedback = msg,
                     )
                 }
+                cacheNotices.show(msg)
                 _settingsSheet.update { it.copy(cacheSizeBytes = totalBytes) }
             } finally {
                 _cacheManagerState.update {
@@ -3208,7 +3201,7 @@ internal class MangaAppViewModel(
         block: suspend () -> Unit,
     ) {
         viewModelScope.launch {
-            _cacheManagerState.update { it.copy(workingKey = workingKey, feedback = null) }
+            _cacheManagerState.update { it.copy(workingKey = workingKey) }
             try {
                 val result = runCatching { block() }
                 val currentSnap = _cacheManagerState.value.snapshot
@@ -3224,9 +3217,9 @@ internal class MangaAppViewModel(
                     it.copy(
                         isLoading = false,
                         snapshot = snap ?: it.snapshot,
-                        feedback = if (result.isSuccess) feedbackOnSuccess else feedbackOnError,
                     )
                 }
+                cacheNotices.show(if (result.isSuccess) feedbackOnSuccess else feedbackOnError)
                 _settingsSheet.update { it.copy(cacheSizeBytes = totalBytes) }
             } finally {
                 _cacheManagerState.update {
@@ -3414,6 +3407,7 @@ internal class MangaAppViewModel(
             }.getOrDefault(emptyMap())
             val latest = historyMap.values.latestCheckpoint()
             val (action, unavailable) = resolveDetailsPrimaryAction(deduped, historyMap, latest)
+            if (unavailable != null) catalogNotices.show(unavailable)
             val resolvedTitle = baseDetails.title.ifBlank { series.title.ifBlank { series.mangaId } }
             val resolvedCover = baseDetails.cover.ifBlank { series.coverUrl }
             detailsHistoryDirty = false
@@ -3426,7 +3420,6 @@ internal class MangaAppViewModel(
                 historyByChapterId = historyMap,
                 latestForManga = latest,
                 primaryAction = action,
-                unavailableNotice = unavailable,
                 phase = LoadPhase.IDLE,
                 isStaleSavedData = true,
                 error = null,

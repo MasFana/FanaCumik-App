@@ -1,6 +1,8 @@
 package com.masfana.fanacumik.reader
 
 import androidx.compose.animation.AnimatedVisibility
+import com.masfana.fanacumik.app.rememberNotice
+import kotlinx.coroutines.flow.Flow
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -161,6 +163,7 @@ private val ReaderCanvasColor = Color(0xFF101115)
 @Composable
 internal fun ReaderScreen(
     state: ReaderUiState,
+    notices: Flow<String>,
     settings: ReaderSettings,
     isAndroid: Boolean,
     imageController: ReaderImageController,
@@ -195,6 +198,7 @@ internal fun ReaderScreen(
     onRetryWebtoonSegment: (chapterId: String) -> Unit,
 ) {
     val mangaKey = state.mangaKey ?: return
+    val saveWarning = rememberNotice(notices)
     val latestStateState = rememberUpdatedState(state)
     val currentChapter = state.currentChapter
     val pageStatesState = imageController.pageStates.collectAsState()
@@ -422,6 +426,7 @@ internal fun ReaderScreen(
                     stateState = latestStateState,
                     mangaKey = mangaKey,
                     currentChapter = currentChapter,
+                    saveWarning = saveWarning,
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = animatedVisibilityScope,
                     reduceMotion = settings.reduceMotion,
@@ -1814,6 +1819,7 @@ private fun ReaderChromeOverlay(
     stateState: State<ReaderUiState>,
     mangaKey: MangaKey,
     currentChapter: Chapter?,
+    saveWarning: String?,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     reduceMotion: Boolean,
@@ -1951,7 +1957,7 @@ private fun ReaderChromeOverlay(
                             }
                         }
                     }
-                    state.saveWarning?.let { warning ->
+                    saveWarning?.let { warning ->
                         Text(
                             text = warning,
                             color = MaterialTheme.colorScheme.error,

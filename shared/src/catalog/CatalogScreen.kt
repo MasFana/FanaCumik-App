@@ -1,6 +1,8 @@
 package com.masfana.fanacumik.catalog
 
 import androidx.compose.animation.AnimatedContent
+import com.masfana.fanacumik.app.rememberNotice
+import kotlinx.coroutines.flow.Flow
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -856,6 +858,7 @@ private fun MangaCoverCard(
 @Composable
 internal fun DetailsScreen(
     state: DetailsUiState,
+    notices: Flow<String>,
     listState: LazyListState,
     imageLoader: ImageLoader,
     reduceMotion: Boolean,
@@ -883,6 +886,7 @@ internal fun DetailsScreen(
     onDeleteSeriesLocal: () -> Unit = {},
 ) {
     val mangaKey = state.mangaKey ?: return
+    val notice = rememberNotice(notices)
     val details = state.details
     val title = details?.title ?: state.seedTitle
     val cover = details?.cover ?: state.seedCover
@@ -1074,7 +1078,7 @@ internal fun DetailsScreen(
                         }
                     }
 
-                    state.unavailableNotice?.let { notice ->
+                    notice?.let { message ->
                         item(key = "unavailable_notice", contentType = "unavailable_notice") {
                             Surface(
                                 color = MaterialTheme.colorScheme.errorContainer,
@@ -1082,7 +1086,7 @@ internal fun DetailsScreen(
                                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                             ) {
                                 Text(
-                                    text = notice,
+                                    text = message,
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                     modifier = Modifier.padding(12.dp),
                                 )
@@ -2495,6 +2499,7 @@ private fun SideCoverThumb(
 @Composable
 internal fun SettingsSheet(
     sheetState: SettingsSheetUiState,
+    notices: Flow<String>,
     settings: ReaderSettings,
     readerMode: ReaderMode,
     isAndroid: Boolean,
@@ -2520,6 +2525,7 @@ internal fun SettingsSheet(
     onDnsCustomEndpointsChange: (List<String>) -> Unit = {},
 ) {
     if (!sheetState.open) return
+    val cacheFeedback = rememberNotice(notices)
     var confirmClearCache by remember { mutableStateOf(false) }
 
     val speedUnitLabel = when {
@@ -3052,7 +3058,7 @@ internal fun SettingsSheet(
                         Text(if (sheetState.clearingCache) "Clearing…" else "Clear cache")
                     }
                 }
-                sheetState.cacheFeedback?.let { feedback ->
+                cacheFeedback?.let { feedback ->
                     Text(
                         text = feedback,
                         style = MaterialTheme.typography.bodySmall,

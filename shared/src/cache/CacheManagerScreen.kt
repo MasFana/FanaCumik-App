@@ -1,6 +1,8 @@
 package com.masfana.fanacumik.cache
 
 import androidx.compose.foundation.background
+import com.masfana.fanacumik.app.rememberNotice
+import kotlinx.coroutines.flow.Flow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -113,6 +115,7 @@ private val MetadataSegmentColor = Color(0xFF2A9D8F)
 @Composable
 internal fun CacheManagerScreen(
     state: CacheManagerUiState,
+    notices: Flow<String>,
     sources: List<Source>,
     imageLoader: ImageLoader,
     liveTiles: ReaderLiveTileStats,
@@ -132,6 +135,7 @@ internal fun CacheManagerScreen(
     onCleanDangling: () -> Unit = {},
     onSyncSeries: (CachedSeriesGroup) -> Unit = {},
 ) {
+    val notice = rememberNotice(notices)
     var selectedTab by remember { mutableStateOf(CacheManagerTab.SERIES) }
     var searchQuery by remember { mutableStateOf("") }
     var searchExpanded by remember { mutableStateOf(false) }
@@ -169,7 +173,7 @@ internal fun CacheManagerScreen(
                 .padding(innerPadding),
         ) {
             // Top bar carries the hairline loading bar so toggling it never shifts layout.
-            state.feedback?.let { feedback ->
+            notice?.let { feedback ->
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
