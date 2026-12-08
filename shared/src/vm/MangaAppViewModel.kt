@@ -225,7 +225,9 @@ internal enum class AutoNextStatus {
     FAILED,
 }
 
-internal data class RestoreTarget(
+/** Pending scroll restore for the reader. The generation makes each request a distinct key. */
+internal data class RestoreRequest(
+    val generation: Long,
     val pageIndex: Int,
     val offsetFraction: Float,
     val isRereadPending: Boolean,
@@ -257,8 +259,7 @@ internal data class ReaderUiState(
     val chapterEndReached: Boolean = false,
     val autoNextStatus: AutoNextStatus = AutoNextStatus.IDLE,
     val autoNextError: String? = null,
-    val restoreTarget: RestoreTarget? = null,
-    val restoreGeneration: Long = 0L,
+    val restore: RestoreRequest? = null,
     val saveWarning: String? = null,
     val heroOriginKey: String? = null,
     val showChaptersOverlay: Boolean = false,
@@ -280,6 +281,13 @@ internal data class ReaderUiState(
             else -> false
         }
     val manifestError: String? get() = (content as? ChapterContent.Failed)?.message
+    /** Builds the next restore request, keeping the generation strictly increasing. */
+    fun nextRestore(pageIndex: Int, offsetFraction: Float, isRereadPending: Boolean) = RestoreRequest(
+        generation = (restore?.generation ?: 0L) + 1L,
+        pageIndex = pageIndex,
+        offsetFraction = offsetFraction,
+        isRereadPending = isRereadPending,
+    )
     val currentChapter: Chapter? get() = chapters.getOrNull(currentChapterIndex)
     val previousChapter: Chapter? get() = chapters.getOrNull(currentChapterIndex + 1)
     val nextChapter: Chapter? get() = chapters.getOrNull(currentChapterIndex - 1)
@@ -1531,12 +1539,11 @@ internal class MangaAppViewModel(
                             mode = mode,
                             zoomActive = false,
                             autoScrollPlaying = false,
-                            restoreTarget = RestoreTarget(
+                            restore = st.nextRestore(
                                 pageIndex = st.currentPageIndex,
                                 offsetFraction = 0f,
-                                isRereadPending = st.restoreTarget?.isRereadPending == true,
+                                isRereadPending = st.restore?.isRereadPending == true,
                             ),
-                            restoreGeneration = st.restoreGeneration + 1L,
                             webtoonSegments = seededSegments,
                         )
                     } else if (st.mangaKey == mangaKey) {
@@ -1699,7 +1706,7 @@ internal class MangaAppViewModel(
                     autoNextStatus = AutoNextStatus.IDLE,
                     autoNextError = null,
                     showChaptersOverlay = false,
-                    restoreTarget = null,
+                    restore = null,
                     webtoonSegments = emptyList(),
                 )
             }
@@ -1730,23 +1737,22 @@ internal class MangaAppViewModel(
                 }
 
                 val saved = seedCheckpoint ?: _reader.value.historyByChapterId[chapter.id]
-                val restore = when {
-                    isReread -> RestoreTarget(pageIndex = 0, offsetFraction = 0f, isRereadPending = true)
-                    saved != null -> RestoreTarget(
-                        pageIndex = saved.pageIndex.coerceIn(0, pages.lastIndex),
-                        offsetFraction = if (curModeIsWebtoon()) saved.offsetFraction else 0f,
-                        isRereadPending = false,
-                    )
-                    else -> RestoreTarget(pageIndex = 0, offsetFraction = 0f, isRereadPending = false)
-                }
 
                 _reader.update { cur ->
                     if (cur.currentChapter?.id != chapter.id) return@update cur
+                    val restore = cur.nextRestore(
+                        pageIndex = when {
+                            isReread -> 0
+                            saved != null -> saved.pageIndex.coerceIn(0, pages.lastIndex)
+                            else -> 0
+                        },
+                        offsetFraction = if (!isReread && saved != null && curModeIsWebtoon()) saved.offsetFraction else 0f,
+                        isRereadPending = isReread,
+                    )
                     cur.copy(
                         content = ChapterContent.Ready(pages, isStale = res.isStaleSavedData),
                         currentPageIndex = restore.pageIndex,
-                        restoreTarget = restore,
-                        restoreGeneration = cur.restoreGeneration + 1L,
+                        restore = restore,
                         chromeVisible = if (preserveChromeHidden) cur.chromeVisible else true,
                         webtoonSegments = listOf(ReaderChapterSegment(chapterIndex = chapterIndex, chapter = chapter, content = SegmentContent.Ready(pages))),
                     )
@@ -1792,7 +1798,7 @@ internal class MangaAppViewModel(
     private fun curModeIsWebtoon(): Boolean = _reader.value.mode == ReaderMode.WEBTOON
 
     fun onRestoreCompleted() {
-        _reader.update { it.copy(restoreTarget = null) }
+        _reader.update { it.copy(restore = null) }
     }
 
     fun onPageSlotRetry(slot: ReaderPageSlot) {
@@ -2142,7 +2148,7 @@ internal class MangaAppViewModel(
                     content = ChapterContent.Ready(seg.pages, isStale = cur.isStaleManifest),
                     currentPageIndex = pageIndex.coerceIn(0, (seg.pages.size - 1).coerceAtLeast(0)),
                     chapterEndReached = false,
-                    restoreTarget = null,
+                    restore = null,
                 )
             }
         }
@@ -2358,18 +2364,19 @@ internal class MangaAppViewModel(
         }
 
         // Wait until restore completes and only save ready pages
-        if (st.restoreTarget != null && !st.restoreTarget.isRereadPending) return
+        val pendingRestore = st.restore
+        if (pendingRestore != null && !pendingRestore.isRereadPending) return
         if (!isLeadingSlotReady) return
 
         val existing = st.historyByChapterId[chapter.id]
-        val wasRereadPending = st.restoreTarget?.isRereadPending == true
+        val wasRereadPending = pendingRestore?.isRereadPending == true
         val completed = when {
             wasRereadPending && pageIndex == 0 -> false
             wasRereadPending -> false
             else -> existing?.completed ?: false
         }
         if (wasRereadPending && pageIndex == 0) {
-            _reader.update { it.copy(restoreTarget = null) }
+            _reader.update { it.copy(restore = null) }
         }
 
         val now = clockMs()
@@ -2607,8 +2614,7 @@ internal class MangaAppViewModel(
                 zoomActive = false,
                 autoScrollPlaying = false,
                 chapterEndReached = false,
-                restoreTarget = RestoreTarget(clamped, 0f, isRereadPending = false),
-                restoreGeneration = it.restoreGeneration + 1L,
+                restore = it.nextRestore(clamped, 0f, isRereadPending = false),
             )
         }
     }

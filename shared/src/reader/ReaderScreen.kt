@@ -145,7 +145,7 @@ import com.masfana.fanacumik.platform.PlatformBackHandler
 import com.masfana.fanacumik.platform.ReaderPlatformEffect
 import com.masfana.fanacumik.vm.AutoNextStatus
 import com.masfana.fanacumik.vm.ReaderUiState
-import com.masfana.fanacumik.vm.RestoreTarget
+import com.masfana.fanacumik.vm.RestoreRequest
 import com.masfana.fanacumik.vm.chapterHeroKey
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -358,8 +358,7 @@ internal fun ReaderScreen(
                             pages = state.pages,
                             webtoonSegments = state.webtoonSegments,
                             chaptersCount = state.chapters.size,
-                            restoreGeneration = state.restoreGeneration,
-                            restoreTarget = state.restoreTarget,
+                            restore = state.restore,
                             stateState = latestStateState,
                             imageController = imageController,
                             settings = settings,
@@ -387,8 +386,7 @@ internal fun ReaderScreen(
                             chapter = currentChapter,
                             pages = state.pages,
                             mode = state.mode,
-                            restoreGeneration = state.restoreGeneration,
-                            restoreTarget = state.restoreTarget,
+                            restore = state.restore,
                             stateState = latestStateState,
                             settings = settings,
                             targetSize = committedTargetSize,
@@ -513,8 +511,7 @@ private fun PagedReaderViewport(
     chapter: Chapter?,
     pages: List<String>,
     mode: ReaderMode,
-    restoreGeneration: Long,
-    restoreTarget: RestoreTarget?,
+    restore: RestoreRequest?,
     stateState: State<ReaderUiState>,
     settings: ReaderSettings,
     targetSize: ImageTargetSize,
@@ -560,8 +557,8 @@ private fun PagedReaderViewport(
             .collect { panOffset = Offset.Zero }
     }
 
-    LaunchedEffect(restoreGeneration, restoreTarget) {
-        val target = restoreTarget ?: return@LaunchedEffect
+    LaunchedEffect(restore) {
+        val target = restore ?: return@LaunchedEffect
         val clamped = target.pageIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
         if (pagerState.currentPage != clamped) {
             pagerState.scrollToPage(clamped)
@@ -965,8 +962,7 @@ private fun WebtoonReaderViewport(
     pages: List<String>,
     webtoonSegments: List<ReaderChapterSegment>,
     chaptersCount: Int,
-    restoreGeneration: Long,
-    restoreTarget: RestoreTarget?,
+    restore: RestoreRequest?,
     stateState: State<ReaderUiState>,
     settings: ReaderSettings,
     targetSize: ImageTargetSize,
@@ -1071,9 +1067,9 @@ private fun WebtoonReaderViewport(
     val latestOnChromeVisibleChange by rememberUpdatedState(onChromeVisibleChange)
 
     // Initial restore jump + single measured offset correction
-    LaunchedEffect(restoreGeneration, restoreTarget) {
+    LaunchedEffect(restore) {
         userMovedDuringRestore.value = false
-        val target = restoreTarget ?: return@LaunchedEffect
+        val target = restore ?: return@LaunchedEffect
         val targetFlatIdx = snapshotFlow {
             val items = latestFlatItems
             val cur = stateState.value
