@@ -36,7 +36,17 @@ internal data class MangaChapterMetaUpdate(
 
 /**
  * Reading-history storage contract. Android/JVM back it with SQLite, the web build with
- * `localStorage` (see `src@wasmJs/ReadingHistory.kt`).
+ * `localStorage` (see `src@wasmJs/data/ReadingHistory.wasm.kt`).
+ *
+ * Implementations agree on the contract that callers rely on: the latest-row ordering
+ * ([LATEST_CHECKPOINT_COMPARATOR], [latestCheckpoint]), and mark-unread deleting the row instead of
+ * resetting it. Two behaviours are deliberately platform-specific because `localStorage` is
+ * synchronous and quota-bound:
+ * - the web build coalesces writes on a 5 s throttle, keeps at most 500 rows and backs off when the
+ *   quota is exceeded; Android/JVM write every upsert and never drop rows,
+ * - the web build copies a chapter total to the manga's sibling rows in one pass and dedupes
+ *   [updateMangaMetadataBatch] by chapter; the SQLite stores reach the same state through SQL.
+ * Treat both lists as part of the contract, not as local optimisation.
  */
 internal interface HistoryStore {
     val revision: StateFlow<Long>
