@@ -156,7 +156,6 @@ internal data class HistoryUiState(
     val isLoadingMore: Boolean = false,
     val hasMore: Boolean = true,
     val error: String? = null,
-    val clearSuccess: Boolean = false,
 )
 
 internal enum class AutoNextStatus {
@@ -983,7 +982,7 @@ internal class MangaAppViewModel(
                 runCatching { services.history.clearAll() }
             }
             _history.update {
-                it.copy(items = emptyList(), hasMore = false, isSyncingChapters = false, error = null, clearSuccess = true)
+                it.copy(items = emptyList(), hasMore = false, isSyncingChapters = false, error = null)
             }
             _browse.update { it.copy(latestHistory = null) }
             _details.update { st ->
