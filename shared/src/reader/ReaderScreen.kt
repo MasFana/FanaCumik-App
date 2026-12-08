@@ -325,6 +325,7 @@ internal fun ReaderScreen(
                     }
                 }
 
+                val manifestError = state.manifestError
                 when {
                     state.isLoadingManifest && state.pages.isEmpty() -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -334,10 +335,10 @@ internal fun ReaderScreen(
                             }
                         }
                     }
-                    state.manifestError != null && state.pages.isEmpty() -> {
+                    manifestError != null && state.pages.isEmpty() -> {
                         Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text(state.manifestError, color = Color.White)
+                                Text(manifestError, color = Color.White)
                                 Button(onClick = onRetryManifest, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
                                     Text("Retry")
                                 }

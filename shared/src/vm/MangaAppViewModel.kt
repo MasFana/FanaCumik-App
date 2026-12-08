@@ -204,6 +204,15 @@ internal data class RestoreTarget(
     val isRereadPending: Boolean,
 )
 
+/** Chapter body lifecycle. [Loading] may carry the pages still on screen during a reload. */
+internal sealed interface ChapterContent {
+    data object Idle : ChapterContent
+    data class Loading(val previousPages: List<String> = emptyList()) : ChapterContent
+    data class Ready(val pages: List<String>, val isStale: Boolean = false) : ChapterContent
+    data class Empty(val isStale: Boolean = false) : ChapterContent
+    data class Failed(val message: String) : ChapterContent
+}
+
 @Immutable
 internal data class ReaderUiState(
     val mangaKey: MangaKey? = null,
@@ -213,10 +222,7 @@ internal data class ReaderUiState(
     val currentChapterIndex: Int = -1,
     val hasAuthoritativeChapterList: Boolean = true,
     val mode: ReaderMode = ReaderMode.WEBTOON,
-    val isLoadingManifest: Boolean = false,
-    val isStaleManifest: Boolean = false,
-    val manifestError: String? = null,
-    val pages: List<String> = emptyList(),
+    val content: ChapterContent = ChapterContent.Idle,
     val currentPageIndex: Int = 0,
     val zoomActive: Boolean = false,
     val chromeVisible: Boolean = true,
@@ -232,6 +238,21 @@ internal data class ReaderUiState(
     val historyByChapterId: Map<String, HistoryCheckpoint> = emptyMap(),
     val webtoonSegments: List<ReaderChapterSegment> = emptyList(),
 ) {
+    /** Pages currently renderable: the loaded body, or the previous body during a reload. */
+    val pages: List<String>
+        get() = when (val c = content) {
+            is ChapterContent.Ready -> c.pages
+            is ChapterContent.Loading -> c.previousPages
+            else -> emptyList()
+        }
+    val isLoadingManifest: Boolean get() = content is ChapterContent.Loading
+    val isStaleManifest: Boolean
+        get() = when (val c = content) {
+            is ChapterContent.Ready -> c.isStale
+            is ChapterContent.Empty -> c.isStale
+            else -> false
+        }
+    val manifestError: String? get() = (content as? ChapterContent.Failed)?.message
     val currentChapter: Chapter? get() = chapters.getOrNull(currentChapterIndex)
     val previousChapter: Chapter? get() = chapters.getOrNull(currentChapterIndex + 1)
     val nextChapter: Chapter? get() = chapters.getOrNull(currentChapterIndex - 1)
@@ -1496,7 +1517,7 @@ internal class MangaAppViewModel(
             // Placeholder until readerSessionJob/modeObserveJob resolve the per-manga preference;
             // reusing the last resolved mode avoids a wrong-layout flash on consecutive opens.
             mode = _reader.value.mode,
-            isLoadingManifest = true,
+            content = ChapterContent.Loading(),
             chromeVisible = true,
             heroOriginKey = heroOriginKey,
             historyByChapterId = initialHistory,
@@ -1674,9 +1695,7 @@ internal class MangaAppViewModel(
             _reader.update { cur ->
                 cur.copy(
                     currentChapterIndex = chapterIndex,
-                    isLoadingManifest = true,
-                    manifestError = null,
-                    pages = emptyList(),
+                    content = ChapterContent.Loading(),
                     currentPageIndex = 0,
                     zoomActive = false,
                     autoScrollPlaying = if (preserveAutoScroll) cur.autoScrollPlaying else false,
@@ -1707,10 +1726,7 @@ internal class MangaAppViewModel(
                     _reader.update { cur ->
                         if (cur.currentChapter?.id != chapter.id) return@update cur
                         cur.copy(
-                            isLoadingManifest = false,
-                            isStaleManifest = res.isStaleSavedData,
-                            manifestError = null,
-                            pages = emptyList(),
+                            content = ChapterContent.Empty(isStale = res.isStaleSavedData),
                             chromeVisible = true,
                             autoScrollPlaying = false,
                         )
@@ -1732,10 +1748,7 @@ internal class MangaAppViewModel(
                 _reader.update { cur ->
                     if (cur.currentChapter?.id != chapter.id) return@update cur
                     cur.copy(
-                        isLoadingManifest = false,
-                        isStaleManifest = res.isStaleSavedData,
-                        manifestError = null,
-                        pages = pages,
+                        content = ChapterContent.Ready(pages, isStale = res.isStaleSavedData),
                         currentPageIndex = restore.pageIndex,
                         restoreTarget = restore,
                         restoreGeneration = cur.restoreGeneration + 1L,
@@ -1749,8 +1762,7 @@ internal class MangaAppViewModel(
                 _reader.update { cur ->
                     if (cur.currentChapter?.id != chapter.id) return@update cur
                     cur.copy(
-                        isLoadingManifest = false,
-                        manifestError = t.message ?: "Could not load chapter",
+                        content = ChapterContent.Failed(t.message ?: "Could not load chapter"),
                         chromeVisible = true,
                         autoScrollPlaying = false,
                     )
@@ -1822,7 +1834,7 @@ internal class MangaAppViewModel(
                             if (cur.currentChapter?.id == slot.chapterId) {
                                 if (refreshed.isEmpty()) {
                                     cur.copy(
-                                        pages = emptyList(),
+                                        content = ChapterContent.Empty(isStale = cur.isStaleManifest),
                                         currentPageIndex = 0,
                                         chromeVisible = true,
                                         autoScrollPlaying = false,
@@ -1830,7 +1842,7 @@ internal class MangaAppViewModel(
                                     )
                                 } else {
                                     cur.copy(
-                                        pages = refreshed,
+                                        content = ChapterContent.Ready(refreshed, isStale = cur.isStaleManifest),
                                         currentPageIndex = cur.currentPageIndex.coerceIn(0, refreshed.lastIndex),
                                         webtoonSegments = updatedSegments,
                                     )
@@ -2132,7 +2144,7 @@ internal class MangaAppViewModel(
             _reader.update { cur ->
                 cur.copy(
                     currentChapterIndex = chapterIndex,
-                    pages = seg.pages,
+                    content = ChapterContent.Ready(seg.pages, isStale = cur.isStaleManifest),
                     currentPageIndex = pageIndex.coerceIn(0, (seg.pages.size - 1).coerceAtLeast(0)),
                     chapterEndReached = false,
                     restoreTarget = null,
