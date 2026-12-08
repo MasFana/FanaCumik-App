@@ -67,6 +67,13 @@ class ReaderBehaviorTest {
     }
 
     @Test
+    fun `a loading next slot holds the scroll only inside the last screenful of ready content`() {
+        assertTrue(shouldHoldAutoScrollForNextSlot(nextSlotPending = true, remainingReadyPx = 200f, runwayPx = 1200f))
+        assertFalse(shouldHoldAutoScrollForNextSlot(nextSlotPending = true, remainingReadyPx = 4_000f, runwayPx = 1200f))
+        assertFalse(shouldHoldAutoScrollForNextSlot(nextSlotPending = false, remainingReadyPx = 10f, runwayPx = 1200f))
+    }
+
+    @Test
     fun `webtoon auto scroll clamps background frame gaps and holds when next slot loading`() {
         val stepper = WebtoonAutoScrollStepper()
 

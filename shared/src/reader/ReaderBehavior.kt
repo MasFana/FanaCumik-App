@@ -64,6 +64,16 @@ internal class ChromeVisibilityTracker {
     }
 }
 
+/**
+ * A next slot that is still loading holds the scroll only inside the last screenful of ready content:
+ * stopping a full page early is what reads as a stall, while scrolling into an unloaded slot shows a blank.
+ */
+internal fun shouldHoldAutoScrollForNextSlot(
+    nextSlotPending: Boolean,
+    remainingReadyPx: Float,
+    runwayPx: Float,
+): Boolean = nextSlotPending && remainingReadyPx <= runwayPx
+
 internal class WebtoonAutoScrollStepper {
     /** Fractional pixels are kept by [LazyListState], so a step is never truncated to whole pixels. */
     fun stepFrame(

@@ -2457,7 +2457,6 @@ internal class MangaAppViewModel(
         autoNextJob?.cancel()
         val st = _reader.value
         val key = st.mangaKey ?: return
-        val targetSize = readerTargetSize
         val targetIdx = st.chapters.indexOfFirst { it.id == nextChapter.id }
         if (targetIdx < 0) return
 
@@ -2475,47 +2474,6 @@ internal class MangaAppViewModel(
                         )
                     }
                     return@launch
-                }
-                if (targetSize != null) {
-                    imageController.updatePlan(
-                        chapterId = nextChapter.id,
-                        sequence = ++imagePlanSequence,
-                        pages = listOf(pages.first()),
-                        visibleIndices = listOf(0),
-                        viewportCenterIndex = 0f,
-                        targetSize = targetSize,
-                        prefetchEnabled = false,
-                        nextChapterId = null,
-                        nextChapterFirstPageUrl = null,
-                        cacheEnabled = services.isAutoDiskCachingAllowed(),
-                    )
-                    val firstKey = ReaderImageKey(pages.first(), targetSize.width, targetSize.height)
-                    val readyOrError = withTimeoutOrNull(35_000L) {
-                        imageController.pageStates.first { map ->
-                            val s = map[firstKey]
-                            s is PageImageState.Ready || s is PageImageState.Error
-                        }[firstKey]
-                    }
-                    if (readyOrError == null) {
-                        _reader.update {
-                            it.copy(
-                                autoScrollPlaying = false,
-                                autoNextStatus = AutoNextStatus.FAILED,
-                                autoNextError = "Next chapter preview timed out",
-                            )
-                        }
-                        return@launch
-                    }
-                    if (readyOrError is PageImageState.Error) {
-                        _reader.update {
-                            it.copy(
-                                autoScrollPlaying = false,
-                                autoNextStatus = AutoNextStatus.FAILED,
-                                autoNextError = readyOrError.message,
-                            )
-                        }
-                        return@launch
-                    }
                 }
                 switchChapter(
                     targetIndex = targetIdx,

@@ -575,10 +575,12 @@ private fun PagedReaderViewport(
         }
     }
     LaunchedEffect(pagerState, chapter.id, targetSize, settings.prefetch, pages) {
-        snapshotFlow { pagerState.currentPage }
+        snapshotFlow { pagerState.currentPage to stateState.value.autoScrollPlaying }
             .distinctUntilChanged()
-            .collect { page ->
-                onUpdateImagePlan(listOf(page), page.toFloat(), targetSize)
+            .collect { (page, playing) ->
+                // Auto-play turns the page before the image is asked for otherwise, so the next one is requested with it.
+                val indices = if (playing && page < pages.lastIndex) listOf(page, page + 1) else listOf(page)
+                onUpdateImagePlan(indices, page.toFloat(), targetSize)
             }
     }
 
@@ -1185,7 +1187,21 @@ private fun WebtoonReaderViewport(
                     val center = (indexMap[key.centerFlatIndex]?.toFloat())
                         ?: if (visiblePageIndices.isEmpty()) 0f else kotlin.math.round((pageIndexSum.toFloat() / visiblePageIndices.size.toFloat()) * 4f) / 4f
                     if (visiblePageIndices.isNotEmpty() && pagesNow.isNotEmpty()) {
-                        onUpdateWebtoonImagePlan(pagesNow, visiblePageIndices, center, targetSize)
+                        // Auto-scroll needs the slot past the viewport before it reaches it, or it holds on an Idle page.
+                        val planPageIndices = if (stateState.value.autoScrollPlaying) {
+                            val nextPage = indexMap[visibleInfos.lastOrNull()?.index?.plus(1) ?: -1]
+                            if (nextPage != null) {
+                                ArrayList<Int>(visiblePageIndices.size + 1).apply {
+                                    addAll(visiblePageIndices)
+                                    add(nextPage)
+                                }
+                            } else {
+                                visiblePageIndices
+                            }
+                        } else {
+                            visiblePageIndices
+                        }
+                        onUpdateWebtoonImagePlan(pagesNow, planPageIndices, center, targetSize)
                     }
                     val triggerMargin = if (latestSettings.prefetch) 3 else 1
                     if (key.lastVisibleFlatIndex >= 0 && items.isNotEmpty() && key.lastVisibleFlatIndex >= items.lastIndex - triggerMargin) {
@@ -1312,6 +1328,22 @@ private fun WebtoonReaderViewport(
                             }
                         }
 
+                        val lastVisibleInfo = if (lastVisibleFlatIdx >= 0) {
+                            visibleInfos.firstOrNull { it.index == lastVisibleFlatIdx }
+                        } else {
+                            null
+                        }
+                        val remainingReadyPx = if (lastVisibleInfo != null) {
+                            ((lastVisibleInfo.offset + lastVisibleInfo.size) - listState.layoutInfo.viewportEndOffset).toFloat()
+                        } else {
+                            0f
+                        }
+                        val holdForNextSlot = shouldHoldAutoScrollForNextSlot(
+                            nextSlotPending = nextSlotLoading,
+                            remainingReadyPx = remainingReadyPx,
+                            runwayPx = viewportHeightPx.toFloat(),
+                        )
+
                         val segLast = curSegments.lastOrNull()
                         val hasMoreAfterLast = segLast != null && (segLast.chapterIndex - 1) in curState.chapters.indices
                         if (!canScrollForwardNow) {
@@ -1337,7 +1369,7 @@ private fun WebtoonReaderViewport(
                             deltaNanos = deltaNanos,
                             viewportHeightPx = viewportHeightPx,
                             secondsPerScreen = curSettings.autoScrollSeconds,
-                            nextSlotLoading = nextSlotLoading,
+                            nextSlotLoading = holdForNextSlot,
                         )
                         if (stepPx > 0f) {
                             val consumed = listState.dispatchRawDelta(stepPx)
