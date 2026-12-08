@@ -462,43 +462,14 @@ internal class MangaAppViewModel(
     private var readerTargetSize: ImageTargetSize? = null
 
     private val historyWriteMutex = Mutex()
-    private var historyClearGeneration: Long = 0L
-
-    private class PendingCheckpoint(
-        val sourceId: String,
-        val mangaId: String,
-        val chapterId: String,
-        val mangaTitle: String,
-        val coverUrl: String,
-        val chapterTitle: String,
-        val chapterNumber: Double,
-        val chapterTotal: Int?,
-        val chaptersSyncedAtMs: Long,
-        val pageIndex: Int,
-        val pageCount: Int,
-        val offsetFraction: Float,
-        val completed: Boolean,
-        val scrollPx: Float,
-        val clearGeneration: Long,
-    )
-
-    private var pendingCheckpoint: PendingCheckpoint? = null
+    private val checkpoints = CheckpointTracker()
 
     /** Drops the unflushed checkpoint. Callers flush it first when it still has to reach the store. */
     private fun clearPendingCheckpointState(resetPosition: Boolean = false) {
-        pendingCheckpoint = null
-        lastPersistedSignature = null
+        checkpoints.clear(resetPosition)
         settleFlushEvents.tryEmit(null)
-        if (resetPosition) {
-            lastPersistedPageIndex = -1
-            lastPersistedScrollPx = 0f
-        }
     }
 
-    private var lastPersistedSignature: String? = null
-    private var lastPersistedAtMs: Long = 0L
-    private var lastPersistedScrollPx: Float = 0f
-    private var lastPersistedPageIndex: Int = -1
     private var detailsHistoryDirty: Boolean = false
     private var latestHistoryDirty: Boolean = false
     private val settleFlushEvents = MutableSharedFlow<PendingCheckpoint?>(
@@ -534,8 +505,9 @@ internal class MangaAppViewModel(
             settleFlushEvents
                 .debounce(750L)
                 .collect { emitted ->
-                    if (emitted != null && pendingCheckpoint != null) {
-                        pendingCheckpoint?.let { flushSpecificCheckpoint(it) }
+                    val pending = checkpoints.pendingCheckpoint
+                    if (emitted != null && pending != null) {
+                        flushSpecificCheckpoint(pending)
                     }
                 }
         }
@@ -576,11 +548,11 @@ internal class MangaAppViewModel(
 
         val readerKey = _reader.value.mangaKey
         if (readerKey != null && topRoute is AppRoute.Reader) {
-            val pending = pendingCheckpoint
+            val pending = checkpoints.pendingCheckpoint
             if (pending != null &&
                 pending.sourceId == readerKey.sourceId &&
                 pending.mangaId == readerKey.mangaId &&
-                pending.clearGeneration == historyClearGeneration
+                pending.clearGeneration == checkpoints.clearGeneration
             ) {
                 // Reader writes only the current chapter, so patch that row instead of re-querying.
                 _reader.update { st ->
@@ -1042,7 +1014,7 @@ internal class MangaAppViewModel(
         latestHistoryDirty = true
         viewModelScope.launch {
             historyWriteMutex.withLock {
-                historyClearGeneration += 1L
+                checkpoints.nextClearGeneration()
                 clearPendingCheckpointState()
                 runCatching { services.history.clearAll() }
             }
@@ -1067,7 +1039,7 @@ internal class MangaAppViewModel(
         latestHistoryDirty = true
         viewModelScope.launch {
             historyWriteMutex.withLock {
-                val pending = pendingCheckpoint
+                val pending = checkpoints.pendingCheckpoint
                 if (pending != null &&
                     pending.sourceId == entry.sourceId &&
                     pending.mangaId == entry.mangaId
@@ -1178,7 +1150,7 @@ internal class MangaAppViewModel(
             flushPendingCheckpoint()
             historyWriteMutex.withLock {
                 if (!read) {
-                    val pending = pendingCheckpoint
+                    val pending = checkpoints.pendingCheckpoint
                     if (pending != null &&
                         pending.sourceId == key.sourceId &&
                         pending.mangaId == key.mangaId &&
@@ -1643,7 +1615,7 @@ internal class MangaAppViewModel(
     ) {
         autoNextJob?.cancel()
         webtoonSegmentJob?.cancel()
-        val oldSnapshot = pendingCheckpoint
+        val oldSnapshot = checkpoints.pendingCheckpoint
         if (oldSnapshot != null) {
             viewModelScope.launch {
                 flushSpecificCheckpoint(oldSnapshot)
@@ -2130,13 +2102,13 @@ internal class MangaAppViewModel(
                         pageCount = st.pages.size,
                         offsetFraction = 0.9999f,
                         completed = true,
-                        scrollPx = pendingCheckpoint?.scrollPx ?: lastPersistedScrollPx,
-                        clearGeneration = historyClearGeneration,
+                        scrollPx = checkpoints.pendingCheckpoint?.scrollPx ?: checkpoints.lastPersistedScrollPx,
+                        clearGeneration = checkpoints.clearGeneration,
                     )
                     viewModelScope.launch { flushSpecificCheckpoint(completedOld) }
                 }
             } else {
-                val snap = pendingCheckpoint
+                val snap = checkpoints.pendingCheckpoint
                 if (snap != null) {
                     viewModelScope.launch { flushSpecificCheckpoint(snap) }
                 }
@@ -2395,14 +2367,9 @@ internal class MangaAppViewModel(
             offsetFraction = if (st.mode == ReaderMode.WEBTOON) offsetFraction else 0f,
             completed = completed,
             scrollPx = scrollPx,
-            clearGeneration = historyClearGeneration,
+            clearGeneration = checkpoints.clearGeneration,
         )
-        pendingCheckpoint = candidate
-        val isFirstForVisit = lastPersistedSignature == null
-        val movedEnoughForPeriodic = (now - lastPersistedAtMs >= 2000L) &&
-            (pageIndex != lastPersistedPageIndex || abs(scrollPx - lastPersistedScrollPx) >= threshold24DpPx)
-
-        if (isFirstForVisit || movedEnoughForPeriodic) {
+        if (checkpoints.record(candidate, now, threshold24DpPx)) {
             viewModelScope.launch {
                 flushSpecificCheckpoint(candidate)
             }
@@ -2433,10 +2400,10 @@ internal class MangaAppViewModel(
             pageCount = st.pages.size,
             offsetFraction = if (st.mode == ReaderMode.WEBTOON) 0.9999f else 0f,
             completed = true,
-            scrollPx = pendingCheckpoint?.scrollPx ?: lastPersistedScrollPx,
-            clearGeneration = historyClearGeneration,
+            scrollPx = checkpoints.pendingCheckpoint?.scrollPx ?: checkpoints.lastPersistedScrollPx,
+            clearGeneration = checkpoints.clearGeneration,
         )
-        pendingCheckpoint = completedCheckpoint
+        checkpoints.setPending(completedCheckpoint)
         viewModelScope.launch {
             flushSpecificCheckpoint(completedCheckpoint)
         }
@@ -2700,9 +2667,7 @@ internal class MangaAppViewModel(
         modeObserveJob?.cancel()
         webtoonSegmentJob?.cancel()
         settleFlushEvents.tryEmit(null)
-        val snapshot = pendingCheckpoint
-        pendingCheckpoint = null
-        lastPersistedSignature = null
+        val snapshot = checkpoints.takePending()
         webtoonFlatSlotMeta = emptyList()
         webtoonChapterPageCounts = emptyMap()
         cachedWebtoonSegmentsRef = null
@@ -2729,48 +2694,24 @@ internal class MangaAppViewModel(
     }
 
     suspend fun flushPendingCheckpoint(): Boolean {
-        val snap = pendingCheckpoint ?: return true
+        val snap = checkpoints.pendingCheckpoint ?: return true
         return flushSpecificCheckpoint(snap)
     }
-
-    private fun PendingCheckpoint.toHistoryCheckpoint(
-        updatedAtMs: Long,
-        coverFallback: String = "",
-    ): HistoryCheckpoint = HistoryCheckpoint(
-        sourceId = sourceId,
-        mangaId = mangaId,
-        chapterId = chapterId,
-        mangaTitle = mangaTitle,
-        chapterTitle = chapterTitle,
-        pageIndex = pageIndex,
-        pageCount = pageCount,
-        offsetFraction = offsetFraction,
-        completed = completed,
-        updatedAtMs = updatedAtMs,
-        coverUrl = coverUrl.ifEmpty { coverFallback },
-        chapterNumber = chapterNumber,
-        chapterTotal = chapterTotal,
-        chaptersSyncedAtMs = chaptersSyncedAtMs,
-    )
 
     private suspend fun flushSpecificCheckpoint(cp: PendingCheckpoint): Boolean {
         latestHistoryDirty = true
         return historyWriteMutex.withLock {
-            if (cp.clearGeneration != historyClearGeneration) {
+            if (cp.clearGeneration != checkpoints.clearGeneration) {
                 return@withLock true
             }
-            val sig = "${cp.sourceId}|${cp.mangaId}|${cp.chapterId}|${cp.pageIndex}|${cp.pageCount}|${(cp.offsetFraction * 1000).toInt()}|${cp.completed}|${cp.chapterTotal}|${cp.chaptersSyncedAtMs}"
-            if (sig == lastPersistedSignature) {
+            if (checkpoints.isDuplicate(cp)) {
                 return@withLock true
             }
             val now = clockMs()
             val entry = cp.toHistoryCheckpoint(now)
             try {
                 services.history.upsertCheckpoint(entry)
-                lastPersistedSignature = sig
-                lastPersistedAtMs = now
-                lastPersistedPageIndex = cp.pageIndex
-                lastPersistedScrollPx = cp.scrollPx
+                checkpoints.markPersisted(cp, now)
                 true
             } catch (e: CancellationException) {
                 throw e
