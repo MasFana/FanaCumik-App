@@ -166,6 +166,7 @@ internal fun ReaderScreen(
     notices: Flow<String>,
     settings: ReaderSettings,
     isAndroid: Boolean,
+    isDesktop: Boolean,
     imageController: ReaderImageController,
     settingsOpen: Boolean,
     sharedTransitionScope: SharedTransitionScope,
@@ -191,7 +192,7 @@ internal fun ReaderScreen(
     onOpenSettings: () -> Unit,
     onCycleReaderMode: () -> Unit,
     onToggleFullscreenShortcut: () -> Unit,
-    onAppBackgrounded: () -> Unit,
+    onAppBackgrounded: (pauseAutoScroll: Boolean) -> Unit,
     onUpdateWebtoonImagePlan: (flatPages: List<String>, visibleFlatPageIndices: List<Int>, viewportCenterFlatPageIndex: Float, targetSize: ImageTargetSize) -> Unit,
     onWebtoonActivePositionChanged: (chapterIndex: Int, pageIndex: Int, offsetFraction: Float, scrollPx: Float, threshold24DpPx: Float, isLeadingReady: Boolean) -> Unit,
     onLoadNextWebtoonSegment: () -> Unit,
@@ -219,10 +220,10 @@ internal fun ReaderScreen(
         keepScreenOn = isAndroid && settings.keepScreenOn,
     )
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, isDesktop) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
-                onAppBackgrounded()
+                onAppBackgrounded(!isDesktop || event == Lifecycle.Event.ON_STOP)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -292,7 +293,21 @@ internal fun ReaderScreen(
                     }
                     else -> false
                 }
-            },
+            }
+            .then(
+                if (isDesktop && state.autoScrollPlaying) {
+                    Modifier.pointerInput(onAutoScrollPlayingChange) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                // Let the play/pause button handle the click before stopping.
+                                if (awaitPointerEvent(PointerEventPass.Final).type == PointerEventType.Release) {
+                                    onAutoScrollPlayingChange(false)
+                                }
+                            }
+                        }
+                    }
+                } else Modifier,
+            ),
     ) {
         val wideDockCapable = maxWidth >= 960.dp
         LaunchedEffect(wideDockCapable) {

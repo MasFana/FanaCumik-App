@@ -43,6 +43,7 @@ import okio.Path.Companion.toPath
 
 private class JvmAppPlatform : AppPlatform {
     override val isAndroid: Boolean = false
+    override val isDesktop: Boolean = true
     private val baseDir = File(System.getProperty("user.home"), ".fana-cumik")
     override val dataDirPath: String = File(baseDir, "data").absolutePath
     override val cacheDirPath: String = File(baseDir, "cache").absolutePath

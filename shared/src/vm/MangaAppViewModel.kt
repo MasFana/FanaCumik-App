@@ -2568,10 +2568,10 @@ internal class MangaAppViewModel(
         }
     }
 
-    fun onReaderAppBackgrounded() {
+    fun onReaderAppBackgrounded(pauseAutoScroll: Boolean) {
         val st = _reader.value
         if (st.mangaKey != null) {
-            _reader.update { it.copy(autoScrollPlaying = false) }
+            if (pauseAutoScroll) _reader.update { it.copy(autoScrollPlaying = false) }
             viewModelScope.launch {
                 imageController.cancelSpeculation()
                 flushPendingCheckpoint()

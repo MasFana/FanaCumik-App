@@ -6,6 +6,9 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 
 ## [1.2.3] - 2026-12-10
 
+### Reader
+- Desktop auto-scroll pauses on pointer release or when the reader window stops. Losing focus alone no longer pauses it.
+
 ### Network
 - Android and desktop drop idle connections after a socket timeout so a stalled chapter request can recover without restarting the app or toggling Wi-Fi. The chapter request retries once within the existing 20-second budget. Image download timeouts are unchanged.
 

@@ -53,6 +53,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 internal interface AppPlatform {
     val isAndroid: Boolean
+    val isDesktop: Boolean get() = false
     val dataDirPath: String
     val cacheDirPath: String
     val defaultFullscreen: Boolean

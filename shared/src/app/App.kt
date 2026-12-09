@@ -346,6 +346,7 @@ fun App() {
                             notices = vm.readerNotices.messages,
                             settings = settings,
                             isAndroid = services.platform.isAndroid,
+                            isDesktop = services.platform.isDesktop,
                             imageController = vm.imageController,
                             settingsOpen = settingsOpen,
                             sharedTransitionScope = this@SharedTransitionLayout,

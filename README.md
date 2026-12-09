@@ -103,8 +103,9 @@ fana-cumik-windows-x64.exe
 - **Cache Manager Screen**: storage summary for saved chapters, auto-cached pages, covers, and API data; filterable per-series tree with page thumbnails and sizes; prune unused entries, delete one series' storage, clear auto-cache, clear saved chapters, or clear everything (history and settings survive).
 - **DNS-over-HTTPS (Desktop & Android)**: on by default, bypassing ISP DNS hijacking with Cloudflare (`1.1.1.1` / `1.0.0.1`), Google, AdGuard, or custom `https://` endpoints; the browser build keeps the platform resolver.
 
-### New in 1.2.3: Recovery When the Next Chapter Stalls
+### New in 1.2.3: Auto-Scroll and Chapter Recovery
 
+- Desktop auto-scroll pauses on pointer release or when the reader window stops, not when it only loses focus.
 - Android and desktop retry stalled chapter requests after dropping idle connections. No app restart or Wi-Fi toggle is needed for this type of stall.
 
 ### New in 1.2.2: Connections That Survive a Long Read
