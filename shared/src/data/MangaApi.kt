@@ -3,8 +3,8 @@ package com.masfana.fanacumik.data
 import androidx.compose.runtime.Immutable
 import io.ktor.client.HttpClient
 import io.ktor.client.network.sockets.ConnectTimeoutException
-import io.ktor.client.network.sockets.SocketTimeoutException
 import io.ktor.client.plugins.HttpRequestTimeoutException
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsBytes
@@ -128,6 +128,7 @@ private const val RETRY_BACKOFF_MS = 300L
 
 /** Whole budget for one logical GET: the first attempt and its single retry share it. */
 private const val REQUEST_BUDGET_MS = 20_000L
+private const val REQUEST_SOCKET_TIMEOUT_MS = 10_000L
 
 /** Below this, a retry is not worth starting; the first failure is reported instead. */
 private const val RETRY_MIN_REMAINING_MS = 2_000L
@@ -136,6 +137,7 @@ internal class MangaApi(
     private val client: HttpClient,
     private val origin: Url = Url("https://api.fmo.qzz.io/"),
     private val requestBudgetMs: Long = REQUEST_BUDGET_MS,
+    private val requestSocketTimeoutMs: Long = REQUEST_SOCKET_TIMEOUT_MS,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -223,21 +225,19 @@ internal class MangaApi(
     private fun remainingBudgetMs(start: TimeMark): Long =
         (requestBudgetMs - start.elapsedNow().inWholeMilliseconds).coerceAtLeast(1L)
 
-    // Retry once for transient transport/5xx faults of an idempotent GET. A timeout has already
-    // burned the full request budget, so re-issuing it would only double a dead source's wait.
+    // A socket read can time out while enough of the GET budget remains for a retry.
     private fun isRetryableFailure(e: ApiException): Boolean = when (e) {
         is ApiException.TemporarySourceFailure -> true
-        is ApiException.ConnectionError -> !isTimeoutFailure(e.cause)
+        is ApiException.ConnectionError -> !isNonRetryableTimeout(e.cause)
         else -> false
     }
 
-    private fun isTimeoutFailure(cause: Throwable?): Boolean {
+    private fun isNonRetryableTimeout(cause: Throwable?): Boolean {
         var current = cause
         var depth = 0
         while (current != null && depth < 8) {
             if (
                 current is HttpRequestTimeoutException ||
-                current is SocketTimeoutException ||
                 current is ConnectTimeoutException ||
                 current is TimeoutCancellationException
             ) {
@@ -255,6 +255,7 @@ internal class MangaApi(
     ): ApiResponse<T> {
         val response = try {
             client.get(call.url) {
+                timeout { socketTimeoutMillis = requestSocketTimeoutMs }
                 if (forceRefresh) {
                     header(HttpHeaders.CacheControl, "no-cache")
                 }

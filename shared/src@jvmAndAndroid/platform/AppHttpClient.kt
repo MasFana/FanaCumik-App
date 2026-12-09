@@ -4,18 +4,31 @@ import com.masfana.fanacumik.data.CustomDns
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
+import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
+import okhttp3.Call
 import okhttp3.ConnectionPool
+import okhttp3.EventListener
 import okhttp3.OkHttpClient
 
 /** One shared OkHttp client: Ktor derives a client per timeout config, and without a preconfigured
  *  client each derived client would own a fresh dispatcher and connection pool that eviction never closes. */
-internal fun buildAppOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
-    .dns(CustomDns)
+internal fun buildAppOkHttpClient(): OkHttpClient {
     // Default pool is 5 idle connections: a reader page opens two dozen image sockets at once
     // against one CDN host, so the surplus is discarded and re-handshakes on scroll.
-    .connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES))
-    .build()
+    val pool = ConnectionPool(24, 5, TimeUnit.MINUTES)
+    return OkHttpClient.Builder()
+        .dns(CustomDns)
+        .connectionPool(pool)
+        .eventListener(object : EventListener() {
+            override fun callFailed(call: Call, ioe: IOException) {
+                // OkHttp releases the failed call's connection before this callback.
+                if (ioe is SocketTimeoutException) pool.evictAll()
+            }
+        })
+        .build()
+}
 
 internal fun createAppHttpClient(okHttpClient: OkHttpClient = buildAppOkHttpClient()): HttpClient = HttpClient(OkHttp) {
     engine { preconfigured = okHttpClient }

@@ -4,6 +4,11 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-12-10
+
+### Network
+- Android and desktop drop idle connections after a socket timeout so a stalled chapter request can recover without restarting the app or toggling Wi-Fi. The chapter request retries once within the existing 20-second budget. Image download timeouts are unchanged.
+
 ## [1.2.2] - 2026-12-09
 ### Reader
 - **A page cancelled by a cache clear loads again**: the image planner used to leave visible pages on an endless spinner after the cache-clear hook cancelled their jobs, recoverable only by scrolling or restarting the app; it now re-arms the plan for the pages still on screen.

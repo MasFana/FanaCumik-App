@@ -1,6 +1,8 @@
 package com.masfana.fanacumik.data
 
 import coil3.disk.DiskCache
+import com.masfana.fanacumik.platform.buildAppOkHttpClient
+import com.masfana.fanacumik.platform.createAppHttpClient
 import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
@@ -16,11 +18,18 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import okhttp3.Protocol
 import okio.Path.Companion.toPath
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -29,6 +38,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -430,6 +441,41 @@ class MangaApiTest {
             tempDir.toFile().deleteRecursively()
         }
     }
+    @Test
+    fun `chapter retry replaces a stalled pooled HTTP2 connection`() = runBlocking<Unit> {
+        val protocols = listOf(Protocol.H2_PRIOR_KNOWLEDGE)
+        val page = "https://images.example/page.jpg"
+        val healthy = MockResponse.Builder().body("""{"id":"chapter","pages":["$page"]}""").build()
+        val stalled = MockResponse.Builder().headersDelay(3, TimeUnit.SECONDS).build()
+        MockWebServer().use { server ->
+            server.protocols = protocols
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    if (request.connectionIndex == 0 && request.exchangeIndex > 0) stalled else healthy
+            }
+            server.start(InetAddress.getByName("127.0.0.1"), 0)
+            val okHttp = buildAppOkHttpClient().newBuilder().protocols(protocols).build()
+            createAppHttpClient(okHttp).use { client ->
+                val api = MangaApi(
+                    client,
+                    Url("http://127.0.0.1:${server.port}/"),
+                    requestBudgetMs = 5_000L,
+                    requestSocketTimeoutMs = 1_000L,
+                )
+                val call = api.pages("test", "chapter")
+                api.fetch(call, false)
+                assertEquals(listOf(page), api.fetch(call, false).value.pages)
+
+                assertEquals(3, server.requestCount)
+                val (warm, timedOut, retry) = List(3) {
+                    assertNotNull(server.takeRequest(0, TimeUnit.SECONDS))
+                }
+                assertEquals(warm.connectionIndex, timedOut.connectionIndex)
+                assertNotEquals(timedOut.connectionIndex, retry.connectionIndex)
+            }
+        }
+    }
+
     @Test
     fun `request budget cuts a stalled response and maps to ConnectionError`() = runBlocking<Unit> {
         val release = CountDownLatch(1)

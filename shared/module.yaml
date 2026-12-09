@@ -40,6 +40,9 @@ dependencies@wasmJs:
   - $libs.ktor.client.js
   - $libs.kotlinx.browser
 
+test-dependencies@jvm:
+  - $libs.okhttp.mockwebserver
+
 settings:
   compose:
     enabled: true
