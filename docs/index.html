@@ -50,7 +50,7 @@
           "name": "Fana Cumik",
           "applicationCategory": "UtilitiesApplication",
           "operatingSystem": "Android, Linux, Windows, macOS, Web",
-          "softwareVersion": "1.2.1",
+          "softwareVersion": "1.2.2",
           "datePublished": "2026-12-03",
           "description": "Open-source Kotlin Multiplatform manga and webtoon reader for Android, Desktop, and WebAssembly with HD 2048px strip tiling, Paged RTL/LTR modes, 2x zoom, and SQLite or localStorage reading checkpoints.",
           "url": "https://masfana.github.io/FanaCumik-App/",
@@ -978,6 +978,14 @@
         </aside>
       </div>
       <div class="feature-block">
+        <h3>New in 1.2.2: connections that survive a long read</h3>
+        <ul class="mode-specs">
+          <li>Long sessions keep reusing connections instead of rebuilding an HTTP client for every API call</li>
+          <li>Switching between wifi and mobile drops dead pooled sockets instead of waiting on timeouts</li>
+          <li>A page cancelled by a cache clear reloads itself instead of spinning until you scroll or restart</li>
+        </ul>
+      </div>
+      <div class="feature-block">
         <h3>New in 1.2.1: reliable resume, no auto-scroll stalls</h3>
         <ul class="mode-specs">
           <li>Resume restores the exact page and in-page offset instead of reopening at page 1</li>
@@ -1179,7 +1187,7 @@
       <div class="sec-head">
         <div>
           <span class="chapter-tag">Chapter 04</span>
-          <h2>Downloads &amp; Checksums (<span data-release-version>1.2.1</span>)</h2>
+          <h2>Downloads &amp; Checksums (<span data-release-version>1.2.2</span>)</h2>
           <p class="sec-sub">Signed GitHub Release packages, portable Windows and Linux builds, and live Cloudflare Pages build.</p>
         </div>
       </div>
@@ -1229,7 +1237,7 @@
               <tr>
                 <td>Verification</td>
                 <td>SHA256SUMS.txt &amp; Release Notes</td>
-                <td><a class="dl-link" href="https://github.com/MasFana/FanaCumik-App/releases/latest" target="_blank" rel="noopener noreferrer" data-release-link>View <span data-release-version>1.2.1</span></a></td>
+                <td><a class="dl-link" href="https://github.com/MasFana/FanaCumik-App/releases/latest" target="_blank" rel="noopener noreferrer" data-release-link>View <span data-release-version>1.2.2</span></a></td>
               </tr>
             </tbody>
           </table>
@@ -1263,7 +1271,7 @@ java -jar fana-cumik-desktop.jar</pre>
             <ul class="repo-links">
               <li><a href="https://github.com/MasFana/FanaCumik-App" target="_blank" rel="noopener noreferrer">MasFana/FanaCumik-App (MIT Source)</a></li>
               <li><a href="https://github.com/MasFana/FanaCumik-API" target="_blank" rel="noopener noreferrer">MasFana/FanaCumik-API (Catalog Backend)</a></li>
-              <li><a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer" data-asset-link="SHA256SUMS.txt">SHA256SUMS.txt (<span data-release-version>1.2.1</span> Checksums)</a></li>
+              <li><a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer" data-asset-link="SHA256SUMS.txt">SHA256SUMS.txt (<span data-release-version>1.2.2</span> Checksums)</a></li>
             </ul>
           </div>
         </div>
@@ -1273,7 +1281,7 @@ java -jar fana-cumik-desktop.jar</pre>
     <footer>
       <div class="colophon-brand">
         <img src="mascot.png" width="24" height="24" loading="lazy" decoding="async" alt="" />
-        <span>Fana Cumik <span data-release-version>1.2.1</span> · MIT License, 2026 MasFana</span>
+        <span>Fana Cumik <span data-release-version>1.2.2</span> · MIT License, 2026 MasFana</span>
       </div>
       <nav class="foot-links" aria-label="Footer links">
         <a href="https://app.fmo.qzz.io" target="_blank" rel="noopener noreferrer">Web App</a>

@@ -6,17 +6,21 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.http.Url
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okio.Path.Companion.toPath
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -424,6 +428,65 @@ class MangaApiTest {
             client.close()
             diskCache.shutdown()
             tempDir.toFile().deleteRecursively()
+        }
+    }
+    @Test
+    fun `request budget cuts a stalled response and maps to ConnectionError`() = runBlocking<Unit> {
+        val release = CountDownLatch(1)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/sources/stall/latest") { ex ->
+            release.await()
+            ex.sendResponseHeaders(200, -1)
+            ex.close()
+        }
+        server.start()
+        val client = createClient()
+        try {
+            val api = MangaApi(client, Url("http://127.0.0.1:${server.address.port}/"), requestBudgetMs = 300L)
+            val startedNs = System.nanoTime()
+            assertFailsWith<ApiException.ConnectionError> { api.fetch(api.latest("stall", 1), false) }
+            val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L
+            assertTrue(elapsedMs < 2_000L, "budget should cut the stalled request, took ${elapsedMs}ms")
+        } finally {
+            release.countDown()
+            client.close()
+            server.stop(0)
+        }
+    }
+    @Test
+    fun `caller cancellation propagates as CancellationException`() = runBlocking<Unit> {
+        val release = CountDownLatch(1)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/sources/stall/latest") { ex ->
+            release.await()
+            ex.sendResponseHeaders(200, -1)
+            ex.close()
+        }
+        server.start()
+        val client = createClient()
+        val failure = CompletableDeferred<Throwable?>()
+        val started = CompletableDeferred<Unit>()
+        try {
+            val api = MangaApi(client, Url("http://127.0.0.1:${server.address.port}/"), requestBudgetMs = 2_000L)
+            val job = launch(Dispatchers.Default) {
+                started.complete(Unit)
+                try {
+                    api.fetch(api.latest("stall", 1), false)
+                    failure.complete(null)
+                } catch (e: Throwable) {
+                    failure.complete(e)
+                }
+            }
+            started.await()
+            delay(100L)
+            job.cancel()
+            job.join()
+            val thrown = failure.await()
+            assertTrue(thrown is CancellationException, "caller cancellation should propagate, got $thrown")
+        } finally {
+            release.countDown()
+            client.close()
+            server.stop(0)
         }
     }
 }

@@ -564,6 +564,8 @@ internal class ReaderImageController(
         for (job in jobsToCancel) {
             job.cancelAndJoin()
         }
+        // A cancelled page leaves no job behind; re-arm the plan or visible keys stay stranded at Idle.
+        scheduleNextLockedCycle()
     }
 
     suspend fun cancelAllAndClearState() {

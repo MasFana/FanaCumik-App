@@ -5,7 +5,6 @@ import io.ktor.client.HttpClient
 import io.ktor.client.network.sockets.ConnectTimeoutException
 import io.ktor.client.network.sockets.SocketTimeoutException
 import io.ktor.client.plugins.HttpRequestTimeoutException
-import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsBytes
@@ -17,7 +16,9 @@ import io.ktor.http.encodeURLPathPart
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -134,6 +135,7 @@ private const val RETRY_MIN_REMAINING_MS = 2_000L
 internal class MangaApi(
     private val client: HttpClient,
     private val origin: Url = Url("https://api.fmo.qzz.io/"),
+    private val requestBudgetMs: Long = REQUEST_BUDGET_MS,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -195,18 +197,31 @@ internal class MangaApi(
     suspend fun <T> fetch(call: ApiCall<T>, forceRefresh: Boolean): ApiResponse<T> {
         val start = TimeSource.Monotonic.markNow()
         return try {
-            fetchOnce(call, forceRefresh, remainingBudgetMs(start))
+            fetchBudgeted(call, forceRefresh, start)
         } catch (e: ApiException) {
             if (!isRetryableFailure(e)) throw e
             if (remainingBudgetMs(start) <= RETRY_MIN_REMAINING_MS) throw e
             delay(RETRY_BACKOFF_MS)
-            fetchOnce(call, forceRefresh, remainingBudgetMs(start))
+            fetchBudgeted(call, forceRefresh, start)
         }
     }
 
-    /** Time left of the shared budget, never zero: Ktor reads a non-positive timeout as unbounded. */
+    /** Budget as a coroutine cap, not a per-request engine timeout: Ktor keys its cached
+     *  OkHttpClient on the timeout config, so a varying value abandons a client (pool+dispatcher) per call. */
+    private suspend fun <T> fetchBudgeted(
+        call: ApiCall<T>,
+        forceRefresh: Boolean,
+        start: TimeMark,
+    ): ApiResponse<T> =
+        try {
+            withTimeout(remainingBudgetMs(start)) { fetchOnce(call, forceRefresh) }
+        } catch (e: TimeoutCancellationException) {
+            throw ApiException.ConnectionError(e)
+        }
+
+    /** Time left of the shared budget, floored at 1 ms so the last attempt still gets a deadline. */
     private fun remainingBudgetMs(start: TimeMark): Long =
-        (REQUEST_BUDGET_MS - start.elapsedNow().inWholeMilliseconds).coerceAtLeast(1L)
+        (requestBudgetMs - start.elapsedNow().inWholeMilliseconds).coerceAtLeast(1L)
 
     // Retry once for transient transport/5xx faults of an idempotent GET. A timeout has already
     // burned the full request budget, so re-issuing it would only double a dead source's wait.
@@ -223,7 +238,8 @@ internal class MangaApi(
             if (
                 current is HttpRequestTimeoutException ||
                 current is SocketTimeoutException ||
-                current is ConnectTimeoutException
+                current is ConnectTimeoutException ||
+                current is TimeoutCancellationException
             ) {
                 return true
             }
@@ -236,13 +252,9 @@ internal class MangaApi(
     private suspend fun <T> fetchOnce(
         call: ApiCall<T>,
         forceRefresh: Boolean,
-        requestTimeoutMs: Long,
     ): ApiResponse<T> {
         val response = try {
             client.get(call.url) {
-                timeout {
-                    requestTimeoutMillis = requestTimeoutMs
-                }
                 if (forceRefresh) {
                     header(HttpHeaders.CacheControl, "no-cache")
                 }

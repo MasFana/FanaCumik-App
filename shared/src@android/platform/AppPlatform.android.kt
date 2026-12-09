@@ -26,19 +26,15 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.LocalPlatformContext
 import coil3.disk.DiskCache
-import com.masfana.fanacumik.data.CustomDns
 import com.masfana.fanacumik.data.HistoryStore
 import com.masfana.fanacumik.data.ReadingHistory
 import com.masfana.fanacumik.data.SettingsStore
 import com.masfana.fanacumik.data.createFileSettingsStore
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
-import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.utils.io.readAvailable
 import java.io.File
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,7 +47,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
 import okio.Path.Companion.toPath
 
 private class AndroidAppPlatform(
@@ -69,21 +65,9 @@ private class AndroidAppPlatform(
         File(cacheDirPath).mkdirs()
     }
 
-    override fun createHttpClient(): HttpClient = HttpClient(OkHttp) {
-        engine {
-            dns = CustomDns
-            // Default pool holds 5 idle connections; one reader page opens ~24 image sockets
-            // against the same CDN host, so the surplus is torn down and re-handshakes on scroll.
-            config { connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES)) }
-        }
-        install(HttpTimeout) {
-            // Byte-gap stays short; the whole-request budget is the image path's (long webtoon
-            // strips on slow links). API calls set their own 20s per request.
-            connectTimeoutMillis = 10_000L
-            socketTimeoutMillis = 30_000L
-            requestTimeoutMillis = 120_000L
-        }
-    }
+    private val okHttpClient: OkHttpClient = buildAppOkHttpClient()
+
+    override fun createHttpClient(): HttpClient = createAppHttpClient(okHttpClient)
 
     override fun observeUnmeteredNetwork(): Flow<Boolean> = callbackFlow {
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -103,10 +87,13 @@ private class AndroidAppPlatform(
 
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                // A network switch leaves pooled sockets dead and OkHttp does not observe Android network changes.
+                okHttpClient.connectionPool.evictAll()
                 trySend(checkCurrent())
             }
 
             override fun onLost(network: Network) {
+                okHttpClient.connectionPool.evictAll()
                 trySend(checkCurrent())
             }
 

@@ -22,18 +22,14 @@ import coil3.PlatformContext
 import coil3.compose.LocalPlatformContext
 import coil3.disk.DiskCache
 import com.masfana.fanacumik.app.App
-import com.masfana.fanacumik.data.CustomDns
 import com.masfana.fanacumik.data.HistoryStore
 import com.masfana.fanacumik.data.ReadingHistory
 import com.masfana.fanacumik.data.SettingsStore
 import com.masfana.fanacumik.data.createFileSettingsStore
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
-import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsBytes
 import java.io.File
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,7 +39,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.ConnectionPool
 import okio.Path.Companion.toPath
 
 private class JvmAppPlatform : AppPlatform {
@@ -60,21 +55,7 @@ private class JvmAppPlatform : AppPlatform {
         File(cacheDirPath).mkdirs()
     }
 
-    override fun createHttpClient(): HttpClient = HttpClient(OkHttp) {
-        engine {
-            dns = CustomDns
-            // Default pool is 5 idle connections: a reader page opens two dozen image sockets at
-            // once against one CDN host, so the surplus is discarded and re-handshakes on scroll.
-            config { connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES)) }
-        }
-        install(HttpTimeout) {
-            // Byte-gap stays short; the whole-request budget is the image path's (long webtoon
-            // strips on slow links). API calls set their own 20s per request.
-            connectTimeoutMillis = 10_000L
-            socketTimeoutMillis = 30_000L
-            requestTimeoutMillis = 120_000L
-        }
-    }
+    override fun createHttpClient(): HttpClient = createAppHttpClient()
 
     override fun observeUnmeteredNetwork(): Flow<Boolean> = flowOf(true)
 

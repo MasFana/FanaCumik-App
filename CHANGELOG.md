@@ -4,6 +4,13 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-09
+### Reader
+- **A page cancelled by a cache clear loads again**: the image planner used to leave visible pages on an endless spinner after the cache-clear hook cancelled their jobs, recoverable only by scrolling or restarting the app; it now re-arms the plan for the pages still on screen.
+### Network
+- **Long reading sessions keep reusing connections**: the 20 s API budget was applied as a per-request engine timeout, and every distinct value made Ktor build — then abandon on cache eviction — a fresh HTTP client with its own dispatcher and connection pool. The budget now caps each attempt as a coroutine, so one client, one pool and keep-alive survive the whole session.
+- **Switching networks recovers immediately**: Android drops the idle connection pool when a network appears or disappears, so a wifi ↔ mobile switch no longer leaves dead pooled sockets to time out first.
+
 ## [1.2.1] - 2026-12-09
 
 ### Reader

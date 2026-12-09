@@ -103,6 +103,10 @@ fana-cumik-windows-x64.exe
 - **Cache Manager Screen**: storage summary for saved chapters, auto-cached pages, covers, and API data; filterable per-series tree with page thumbnails and sizes; prune unused entries, delete one series' storage, clear auto-cache, clear saved chapters, or clear everything (history and settings survive).
 - **DNS-over-HTTPS (Desktop & Android)**: on by default, bypassing ISP DNS hijacking with Cloudflare (`1.1.1.1` / `1.0.0.1`), Google, AdGuard, or custom `https://` endpoints; the browser build keeps the platform resolver.
 
+### New in 1.2.2: Connections That Survive a Long Read
+- **Long sessions keep their connections**: the 20 s API budget is a coroutine cap, so Ktor no longer builds and abandons a fresh HTTP client (own pool + dispatcher) for every call; keep-alive survives and sockets stop piling up.
+- **Switching networks recovers immediately**: Android clears idle connections when the network appears or disappears, so a wifi ↔ mobile handover no longer waits on dead sockets.
+- **Cancelled pages come back**: a page whose load was cancelled by a cache clear re-arms automatically instead of spinning until you scroll or restart.
 ### New in 1.2.1: Reliable Resume, No Auto-Scroll Stalls
 
 - **Resume lands where you left off**: the exact page *and* the in-page scroll offset come back, instead of the chapter reopening at page 1 and overwriting its own checkpoint.
