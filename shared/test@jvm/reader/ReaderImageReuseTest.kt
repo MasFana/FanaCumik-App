@@ -1132,6 +1132,47 @@ class ReaderImageReuseTest {
     }
 
     @Test
+    fun `the queue takes the next chapter from its second page when the window runs out`() = runBlocking<Unit> {
+        val png = makePngBytes(720, 1200)
+        val hits = java.util.concurrent.ConcurrentHashMap<Int, AtomicInteger>()
+        withReaderImageDiskEnv(
+            tempPrefix = "fana-img-disk-ahead-boundary",
+            configureServer = { server ->
+                server.executor = Executors.newFixedThreadPool(6) { r -> Thread(r).apply { isDaemon = true } }
+                for (i in 0 until 8) {
+                    server.createContext("/b$i.png") { ex ->
+                        hits.computeIfAbsent(i) { AtomicInteger() }.incrementAndGet()
+                        ex.responseHeaders.add("Content-Type", "image/png")
+                        ex.sendResponseHeaders(200, png.size.toLong())
+                        ex.responseBody.use { it.write(png) }
+                        ex.close()
+                    }
+                }
+            },
+        ) { port, controller, diskCache ->
+            val current = (0 until 3).map { "http://127.0.0.1:$port/b$it.png" }
+            val next = (3 until 7).map { "http://127.0.0.1:$port/b$it.png" }
+            val size = computeBucketedImageSize(720, 1280, ReaderMode.WEBTOON)
+            controller.updatePlan(
+                chapterId = "ch1",
+                sequence = 1,
+                pages = current,
+                visibleIndices = listOf(2),
+                viewportCenterIndex = 2f,
+                targetSize = size,
+                prefetchEnabled = true,
+                nextChapterId = "ch2",
+                nextChapterPages = next,
+            )
+            awaitCondition("every page of the next chapter reaches the disk") {
+                next.drop(1).all { diskCache.openSnapshot(it)?.use { true } == true }
+            }
+            // Page one is the plan's own speculative decode, so the queue must leave it alone.
+            assertEquals(1, hits[3]?.get() ?: 0, "next chapter page one was fetched twice")
+        }
+    }
+
+    @Test
     fun `disk ahead carries on into the next chapter's pages`() = runBlocking<Unit> {
         val png = makePngBytes(720, 1200)
         val hits = java.util.concurrent.ConcurrentHashMap<Int, AtomicInteger>()

@@ -650,7 +650,9 @@ internal class ReaderImageController(
             stopDiskAheadLocked()
             return
         }
-        val start = diskAheadStartIndex(total)
+        // At a chapter boundary the window has no pages left to cover, so the queue starts at the next
+        // chapter's first page; desiredKeys already owns page one there, so it is fetched only once.
+        val start = minOf(diskAheadStartIndex(total), pages.size)
         if (diskAheadChapterId != chapterId) {
             stopDiskAheadLocked()
             diskAheadChapterId = chapterId

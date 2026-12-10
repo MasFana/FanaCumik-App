@@ -32,10 +32,8 @@ import com.masfana.fanacumik.platform.AppServices
 import com.masfana.fanacumik.platform.currentTimeMillis
 import com.masfana.fanacumik.reader.ImageScaleType
 import com.masfana.fanacumik.reader.ImageTargetSize
-import com.masfana.fanacumik.reader.PageImageState
 import com.masfana.fanacumik.reader.ReaderChapterSegment
 import com.masfana.fanacumik.reader.ReaderImageController
-import com.masfana.fanacumik.reader.ReaderImageKey
 import com.masfana.fanacumik.reader.ReaderMode
 import com.masfana.fanacumik.reader.ReaderPageSlot
 import com.masfana.fanacumik.reader.ReaderSettings
@@ -1866,11 +1864,6 @@ internal class MangaAppViewModel(
 
         val prefetchAllowed = _settings.value.prefetch && isUnmeteredNetwork.value
         val nearEnd = visibleIndices.isNotEmpty() && visibleIndices.max() >= (pages.lastIndex - 2)
-        val curStates = imageController.pageStates.value
-        val allVisibleReady = visibleIndices.isNotEmpty() && visibleIndices.all { idx ->
-            val url = pages.getOrNull(idx) ?: return@all false
-            curStates[ReaderImageKey(url, targetSize.width, targetSize.height)] is PageImageState.Ready
-        }
         val strictNext = st.strictNewerIncompleteNext
         val isWebtoonMode = st.mode == ReaderMode.WEBTOON
 
@@ -1878,7 +1871,9 @@ internal class MangaAppViewModel(
         viewModelScope.launch {
             var nextChapterId: String? = null
             var nextChapterPages: List<String>? = null
-            if (prefetchAllowed && nearEnd && allVisibleReady && strictNext != null) {
+            // Not gated on the visible page being ready: opening or resuming at the last page would
+            // otherwise never arm the next chapter, and the disk queue yields to visible loads anyway.
+            if (prefetchAllowed && nearEnd && strictNext != null) {
                 nextChapterId = strictNext.id
                 val nextRes = runCatching {
                     services.repository.pages(key.sourceId, key.mangaId, strictNext.id, forceRefresh = false)
