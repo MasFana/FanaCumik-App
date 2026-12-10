@@ -26,6 +26,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -119,7 +121,12 @@ internal class ReaderImageController(
         const val MAX_ACTIVE_JOBS = 3
         const val MAX_SPECULATIVE_JOBS = 2
         const val MAX_HD_JOBS = 2
+        const val MAX_DISK_AHEAD_JOBS = 2
         private const val MAX_ASPECT_RATIO_ENTRIES = 256
+
+        /** Index range the decode window already covers below the viewport. */
+        private const val DISK_AHEAD_WINDOW = 3
+        private const val DISK_AHEAD_YIELD_MS = 25L
     }
 
     private data class PlannedTask(
@@ -159,6 +166,11 @@ internal class ReaderImageController(
     private var lastPrefetchEnabled: Boolean = false
     private var lastNextChapterId: String? = null
     private var lastNextChapterFirstPageUrl: String? = null
+    private var diskAheadJob: Job? = null
+    private var diskAheadToken: Int = 0
+    private var diskAheadChapterId: String? = null
+    private var diskAheadCursor: Int = 0
+    private val failedDiskAheadUrls = HashSet<String>()
     private val aspectRatiosByUrl = LinkedHashMap<String, Float>()
     @Volatile
     private var aspectRatios: Map<String, Float> = emptyMap()
@@ -334,6 +346,7 @@ internal class ReaderImageController(
             ) {
                 lastViewportCenterIndex = viewportCenterIndex
                 lastHdTilesEnabled = hdTilesEnabled
+                armDiskAheadLocked(chapterId, lastPlanPages ?: pages, generation)
                 return
             }
             if (currentChapterId != chapterId) {
@@ -422,6 +435,7 @@ internal class ReaderImageController(
             }
 
             publishStatesLocked()
+            armDiskAheadLocked(chapterId, pages, generation)
         }
 
         for (job in jobsToCancel) {
@@ -573,6 +587,7 @@ internal class ReaderImageController(
         mutex.withLock {
             generation += 1L
             lastPlanPages = null
+            stopDiskAheadLocked()
             lastPlan = emptyList()
             desiredKeys = emptySet()
             lastViewportCenterIndex = Float.NaN
@@ -592,6 +607,127 @@ internal class ReaderImageController(
         for (job in jobsToCancel) {
             job.cancelAndJoin()
         }
+    }
+
+    private suspend fun diskAheadShouldYield(): Boolean = mutex.withLock {
+        activeJobs.size >= MAX_ACTIVE_JOBS - 1
+    }
+
+    private fun diskAheadStartIndex(pages: List<String>): Int {
+        if (pages.isEmpty()) return 0
+        val maxVisible = lastVisibleIndices.maxOrNull() ?: return pages.size
+        return (maxVisible + DISK_AHEAD_WINDOW + 1).coerceIn(0, pages.size)
+    }
+
+    /** Stops the worker; the stale token makes its in-flight write-back a no-op. */
+    private fun stopDiskAheadLocked() {
+        diskAheadJob?.cancel()
+        diskAheadJob = null
+        diskAheadToken += 1
+    }
+
+    /**
+     * Arms the worker that fills the disk cache below the decode window. Bytes go to disk and nothing
+     * is decoded, so RAM stays at the window size while the pages reached next are already local.
+     */
+    private fun armDiskAheadLocked(chapterId: String, pages: List<String>, gen: Long) {
+        if (!lastPrefetchEnabled || !cacheEnabled || pages.isEmpty()) {
+            stopDiskAheadLocked()
+            return
+        }
+        val start = diskAheadStartIndex(pages)
+        if (diskAheadChapterId != chapterId) {
+            stopDiskAheadLocked()
+            diskAheadChapterId = chapterId
+            diskAheadCursor = start
+            failedDiskAheadUrls.clear()
+        } else if (start > diskAheadCursor) {
+            // The viewer jumped past the queued region; those pages are no longer worth fetching.
+            stopDiskAheadLocked()
+            diskAheadCursor = start
+        }
+        if (diskAheadJob == null && diskAheadCursor < pages.size) {
+            val token = ++diskAheadToken
+            val from = diskAheadCursor
+            diskAheadJob = scope.launch { runDiskAhead(token, gen, chapterId, pages, from) }
+        }
+    }
+
+    private suspend fun runDiskAhead(
+        token: Int,
+        gen: Long,
+        chapterId: String,
+        pages: List<String>,
+        fromIndex: Int,
+    ) {
+        var cursor = fromIndex
+        var chunkSize = 1
+        try {
+            while (cursor < pages.size) {
+                if (generation != gen) return
+                if (diskAheadShouldYield()) {
+                    delay(DISK_AHEAD_YIELD_MS)
+                    continue
+                }
+                // Chunks grow 1, 2, 2… so the first page gets the connection to itself.
+                val end = minOf(cursor + chunkSize - 1, pages.size - 1)
+                coroutineScope {
+                    for (i in cursor..end) {
+                        launch { fetchDiskAheadPage(token, gen, chapterId, pages[i]) }
+                    }
+                }
+                cursor = end + 1
+                chunkSize = (chunkSize + 1).coerceAtMost(MAX_DISK_AHEAD_JOBS)
+                mutex.withLock { if (diskAheadToken == token) diskAheadCursor = cursor }
+            }
+        } finally {
+            mutex.withLock {
+                if (diskAheadToken == token) {
+                    diskAheadJob = null
+                    diskAheadCursor = maxOf(diskAheadCursor, cursor)
+                }
+            }
+        }
+    }
+
+    private suspend fun fetchDiskAheadPage(token: Int, gen: Long, chapterId: String, rawUrl: String) {
+        val resolvedUrl = ImageUrls.resolve(rawUrl)
+        val skip = mutex.withLock {
+            generation != gen ||
+                diskAheadToken != token ||
+                currentChapterId != chapterId ||
+                desiredKeys.any { it.url == rawUrl } ||
+                states.keys.any { it.url == rawUrl } ||
+                resolvedUrl in failedDiskAheadUrls
+        }
+        if (skip) return
+        if (diskAheadNearLimit()) return
+        val cached = kotlinx.coroutines.withContext(ioDispatcher) {
+            runCatching { imageLoader.diskCache?.openSnapshot(resolvedUrl)?.use { true } ?: false }
+                .getOrDefault(false)
+        }
+        if (cached) return
+        val request = ImageRequest.Builder(platformContext)
+            .data(resolvedUrl)
+            .size(1, 1)
+            .memoryCachePolicy(CachePolicy.DISABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .apply { extras.set(READER_PAGE_IMAGE_EXTRA, true) }
+            .build()
+        try {
+            // The body lands in the disk cache; the tiny bitmap it decodes to is dropped here.
+            imageLoader.execute(request)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            mutex.withLock { failedDiskAheadUrls.add(resolvedUrl) }
+        }
+    }
+
+    private suspend fun diskAheadNearLimit(): Boolean = kotlinx.coroutines.withContext(ioDispatcher) {
+        val cache = imageLoader.diskCache ?: return@withContext false
+        val max = cache.maxSize
+        max > 0L && cache.size >= max - (max / 10L)
     }
 
     private fun shouldScheduleLocked(key: ReaderImageKey, isSpeculative: Boolean): Boolean {

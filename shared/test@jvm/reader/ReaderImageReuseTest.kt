@@ -350,6 +350,14 @@ class ReaderImageReuseTest {
         tempPrefix: String,
         configureServer: (HttpServer) -> Unit,
         block: suspend (port: Int, controller: ReaderImageController) -> Unit,
+    ) = withReaderImageDiskEnv(tempPrefix, configureServer) { port, controller, _ ->
+        block(port, controller)
+    }
+
+    private suspend fun withReaderImageDiskEnv(
+        tempPrefix: String,
+        configureServer: (HttpServer) -> Unit,
+        block: suspend (port: Int, controller: ReaderImageController, diskCache: DiskCache) -> Unit,
     ) {
         val tempDir = Files.createTempDirectory(tempPrefix)
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -375,7 +383,7 @@ class ReaderImageReuseTest {
             httpClient = client,
         )
         try {
-            block(server.address.port, controller)
+            block(server.address.port, controller, diskCache)
         } finally {
             server.stop(0)
             scope.cancel()
@@ -812,6 +820,206 @@ class ReaderImageReuseTest {
             awaitCondition("three pages past the viewport are prefetched") {
                 listOf(2, 3, 4).all { (hits[it]?.get() ?: 0) >= 1 }
             }
+        }
+    }
+
+    @Test
+    fun `disk ahead fills the rest of the chapter without decoding`() = runBlocking<Unit> {
+        val png = makePngBytes(720, 1200)
+        val hits = java.util.concurrent.ConcurrentHashMap<Int, AtomicInteger>()
+        withReaderImageDiskEnv(
+            tempPrefix = "fana-img-disk-ahead",
+            configureServer = { server ->
+                server.executor = Executors.newFixedThreadPool(6) { r -> Thread(r).apply { isDaemon = true } }
+                for (i in 0 until 6) {
+                    server.createContext("/d$i.png") { ex ->
+                        hits.computeIfAbsent(i) { AtomicInteger() }.incrementAndGet()
+                        ex.responseHeaders.add("Content-Type", "image/png")
+                        ex.sendResponseHeaders(200, png.size.toLong())
+                        ex.responseBody.use { it.write(png) }
+                        ex.close()
+                    }
+                }
+            },
+        ) { port, controller, diskCache ->
+            val urls = (0 until 6).map { "http://127.0.0.1:$port/d$it.png" }
+            val size = computeBucketedImageSize(720, 1280, ReaderMode.WEBTOON)
+            controller.updatePlan(
+                chapterId = "ch1",
+                sequence = 1,
+                pages = urls,
+                visibleIndices = listOf(0),
+                viewportCenterIndex = 0f,
+                targetSize = size,
+                prefetchEnabled = true,
+                nextChapterId = null,
+                nextChapterFirstPageUrl = null,
+            )
+            awaitCondition("pages past the decode window reach the disk cache") {
+                urls.drop(4).all { diskCache.openSnapshot(it)?.use { true } == true }
+            }
+            val decodedUrls = controller.pageStates.value.keys.map { it.url }.toSet()
+            assertTrue(
+                urls.drop(4).none { it in decodedUrls },
+                "disk-ahead pages must not be decoded into page states",
+            )
+        }
+    }
+
+    @Test
+    fun `a page downloaded ahead is served from disk when it enters the window`() = runBlocking<Unit> {
+        val png = makePngBytes(720, 1200)
+        val hits = java.util.concurrent.ConcurrentHashMap<Int, AtomicInteger>()
+        withReaderImageDiskEnv(
+            tempPrefix = "fana-img-disk-ahead-reuse",
+            configureServer = { server ->
+                server.executor = Executors.newFixedThreadPool(6) { r -> Thread(r).apply { isDaemon = true } }
+                for (i in 0 until 6) {
+                    server.createContext("/r$i.png") { ex ->
+                        hits.computeIfAbsent(i) { AtomicInteger() }.incrementAndGet()
+                        ex.responseHeaders.add("Content-Type", "image/png")
+                        ex.sendResponseHeaders(200, png.size.toLong())
+                        ex.responseBody.use { it.write(png) }
+                        ex.close()
+                    }
+                }
+            },
+        ) { port, controller, diskCache ->
+            val urls = (0 until 6).map { "http://127.0.0.1:$port/r$it.png" }
+            val size = computeBucketedImageSize(720, 1280, ReaderMode.WEBTOON)
+            controller.updatePlan(
+                chapterId = "ch1",
+                sequence = 1,
+                pages = urls,
+                visibleIndices = listOf(0),
+                viewportCenterIndex = 0f,
+                targetSize = size,
+                prefetchEnabled = true,
+                nextChapterId = null,
+                nextChapterFirstPageUrl = null,
+            )
+            awaitCondition("last page is on disk before it is reached") {
+                diskCache.openSnapshot(urls[5])?.use { true } == true
+            }
+            val fetchesBefore = hits[5]!!.get()
+            controller.updatePlan(
+                chapterId = "ch1",
+                sequence = 2,
+                pages = urls,
+                visibleIndices = listOf(5),
+                viewportCenterIndex = 5f,
+                targetSize = size,
+                prefetchEnabled = true,
+                nextChapterId = null,
+                nextChapterFirstPageUrl = null,
+            )
+            awaitCondition("page downloaded ahead becomes Ready") {
+                controller.pageStates.value[ReaderImageKey(urls[5], size.width, size.height)] is PageImageState.Ready
+            }
+            assertEquals(fetchesBefore, hits[5]!!.get(), "page downloaded ahead was fetched from the network again")
+        }
+    }
+
+    @Test
+    fun `disk ahead is off when caching is disabled`() = runBlocking<Unit> {
+        val png = makePngBytes(720, 1200)
+        val hits = java.util.concurrent.ConcurrentHashMap<Int, AtomicInteger>()
+        withReaderImageDiskEnv(
+            tempPrefix = "fana-img-disk-ahead-off",
+            configureServer = { server ->
+                server.executor = Executors.newFixedThreadPool(6) { r -> Thread(r).apply { isDaemon = true } }
+                for (i in 0 until 6) {
+                    server.createContext("/o$i.png") { ex ->
+                        hits.computeIfAbsent(i) { AtomicInteger() }.incrementAndGet()
+                        ex.responseHeaders.add("Content-Type", "image/png")
+                        ex.sendResponseHeaders(200, png.size.toLong())
+                        ex.responseBody.use { it.write(png) }
+                        ex.close()
+                    }
+                }
+            },
+        ) { port, controller, _ ->
+            val urls = (0 until 6).map { "http://127.0.0.1:$port/o$it.png" }
+            val size = computeBucketedImageSize(720, 1280, ReaderMode.WEBTOON)
+            controller.updatePlan(
+                chapterId = "ch1",
+                sequence = 1,
+                pages = urls,
+                visibleIndices = listOf(0),
+                viewportCenterIndex = 0f,
+                targetSize = size,
+                prefetchEnabled = true,
+                nextChapterId = null,
+                nextChapterFirstPageUrl = null,
+                cacheEnabled = false,
+            )
+            awaitCondition("the decode window still loads") {
+                controller.pageStates.value[ReaderImageKey(urls[0], size.width, size.height)] is PageImageState.Ready
+            }
+            delay(500)
+            assertTrue(
+                urls.indices.drop(4).all { (hits[it]?.get() ?: 0) == 0 },
+                "disk ahead ran while caching was disabled",
+            )
+        }
+    }
+
+    @Test
+    fun `a jump past the queued region re-targets the disk ahead queue`() = runBlocking<Unit> {
+        val png = makePngBytes(720, 1200)
+        val hits = java.util.concurrent.ConcurrentHashMap<Int, AtomicInteger>()
+        val gate = CountDownLatch(1)
+        withReaderImageDiskEnv(
+            tempPrefix = "fana-img-disk-ahead-jump",
+            configureServer = { server ->
+                server.executor = Executors.newFixedThreadPool(12) { r -> Thread(r).apply { isDaemon = true } }
+                for (i in 0 until 20) {
+                    server.createContext("/j$i.png") { ex ->
+                        hits.computeIfAbsent(i) { AtomicInteger() }.incrementAndGet()
+                        if (i in 4..7) runCatching { gate.await(10, TimeUnit.SECONDS) }
+                        runCatching {
+                            ex.responseHeaders.add("Content-Type", "image/png")
+                            ex.sendResponseHeaders(200, png.size.toLong())
+                            ex.responseBody.use { it.write(png) }
+                        }
+                        ex.close()
+                    }
+                }
+            },
+        ) { port, controller, _ ->
+            val urls = (0 until 20).map { "http://127.0.0.1:$port/j$it.png" }
+            val size = computeBucketedImageSize(720, 1280, ReaderMode.WEBTOON)
+            controller.updatePlan(
+                chapterId = "ch1",
+                sequence = 1,
+                pages = urls,
+                visibleIndices = listOf(0),
+                viewportCenterIndex = 0f,
+                targetSize = size,
+                prefetchEnabled = true,
+                nextChapterId = null,
+                nextChapterFirstPageUrl = null,
+            )
+            awaitCondition("disk ahead starts on the first page past the window") {
+                (hits[4]?.get() ?: 0) >= 1
+            }
+            controller.updatePlan(
+                chapterId = "ch1",
+                sequence = 2,
+                pages = urls,
+                visibleIndices = listOf(8),
+                viewportCenterIndex = 8f,
+                targetSize = size,
+                prefetchEnabled = true,
+                nextChapterId = null,
+                nextChapterFirstPageUrl = null,
+            )
+            awaitCondition("queue re-targets below the new position") {
+                (hits[12]?.get() ?: 0) >= 1 && (hits[19]?.get() ?: 0) >= 1
+            }
+            assertEquals(1, hits[4]!!.get(), "page from the abandoned queue was fetched again")
+            assertTrue((hits[5]?.get() ?: 0) == 0, "pages behind the jump kept downloading")
+            gate.countDown()
         }
     }
 }
