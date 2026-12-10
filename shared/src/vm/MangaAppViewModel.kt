@@ -1877,7 +1877,7 @@ internal class MangaAppViewModel(
         val planSequence = ++imagePlanSequence
         viewModelScope.launch {
             var nextChapterId: String? = null
-            var nextPage1Url: String? = null
+            var nextChapterPages: List<String>? = null
             if (prefetchAllowed && nearEnd && allVisibleReady && strictNext != null) {
                 nextChapterId = strictNext.id
                 val nextRes = runCatching {
@@ -1886,7 +1886,7 @@ internal class MangaAppViewModel(
                 if (nextRes != null) {
                     syncChapterManifestIfFresh(key, strictNext, nextRes, forceRefresh = false)
                 }
-                nextPage1Url = nextRes?.value?.pages?.firstOrNull()
+                nextChapterPages = nextRes?.value?.pages
             }
 
             imageController.setHdTilesEnabled(isWebtoonMode)
@@ -1899,7 +1899,7 @@ internal class MangaAppViewModel(
                 targetSize = targetSize,
                 prefetchEnabled = prefetchAllowed,
                 nextChapterId = nextChapterId,
-                nextChapterFirstPageUrl = nextPage1Url,
+                nextChapterPages = nextChapterPages,
                 cacheEnabled = services.isAutoDiskCachingAllowed(),
             )
         }
@@ -2079,7 +2079,7 @@ internal class MangaAppViewModel(
                 targetSize = targetSize,
                 prefetchEnabled = prefetchAllowed,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
                 cacheEnabled = services.isAutoDiskCachingAllowed(),
             )
         }

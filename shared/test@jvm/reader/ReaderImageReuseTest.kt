@@ -113,7 +113,7 @@ class ReaderImageReuseTest {
                 targetSize = targetSize,
                 prefetchEnabled = true,
                 nextChapterId = "ch2",
-                nextChapterFirstPageUrl = url1,
+                nextChapterPages = listOf(url1),
             )
             delay(60)
             // Promote ch2 page 1 to visible foreground before gate completes
@@ -126,7 +126,7 @@ class ReaderImageReuseTest {
                 targetSize = targetSize,
                 prefetchEnabled = true,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
             )
             gate.complete(Unit)
             awaitCondition("promoted foreground page becomes ready") {
@@ -147,7 +147,7 @@ class ReaderImageReuseTest {
                 targetSize = targetSize,
                 prefetchEnabled = true,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
             )
             delay(50)
             assertEquals(1, decodeStartsByUrl[url1]?.get())
@@ -230,7 +230,7 @@ class ReaderImageReuseTest {
                 targetSize = webtoonSize,
                 prefetchEnabled = true,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
             )
             awaitCondition("expired page reports an error") {
                 controller.pageStates.value[ReaderImageKey(expiredUrl, webtoonSize.width, webtoonSize.height)] is PageImageState.Error
@@ -297,7 +297,7 @@ class ReaderImageReuseTest {
                 targetSize = webtoonSize,
                 prefetchEnabled = false,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
             )
             val secondKey = ReaderImageKey(fresh2Url, webtoonSize.width, webtoonSize.height)
             awaitCondition("second page decodes while the first page's tiles stay cached") {
@@ -328,7 +328,7 @@ class ReaderImageReuseTest {
                 targetSize = webtoonSize,
                 prefetchEnabled = false,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
             )
             awaitCondition("insecure http page is rejected") {
                 prodController.pageStates.value[ReaderImageKey(freshUrl, webtoonSize.width, webtoonSize.height)] is PageImageState.Error
@@ -431,7 +431,7 @@ class ReaderImageReuseTest {
                 targetSize = targetSize,
                 prefetchEnabled = false,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
             )
 
             awaitCondition("per-key flow registered and Ready") {
@@ -473,7 +473,7 @@ class ReaderImageReuseTest {
                 targetSize = webtoonSize,
                 prefetchEnabled = false,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
             )
 
             awaitCondition("wide strip gets HD tiles") {
@@ -517,7 +517,7 @@ class ReaderImageReuseTest {
                 targetSize = webtoonSize,
                 prefetchEnabled = true,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
             )
 
             awaitCondition("center-first 3-panel HD window populated") {
@@ -563,7 +563,7 @@ class ReaderImageReuseTest {
                 targetSize = webtoonSize,
                 prefetchEnabled = false,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
             )
 
             awaitCondition("all 5 visible pages Ready and [1, 2, 3] have HD tiles") {
@@ -630,7 +630,7 @@ class ReaderImageReuseTest {
                 targetSize = webtoonSize,
                 prefetchEnabled = false,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
                 cacheEnabled = false,
             )
 
@@ -652,7 +652,7 @@ class ReaderImageReuseTest {
                 targetSize = webtoonSize,
                 prefetchEnabled = false,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
                 cacheEnabled = false,
             )
             awaitCondition("p1 ready") {
@@ -669,7 +669,7 @@ class ReaderImageReuseTest {
                 targetSize = webtoonSize,
                 prefetchEnabled = false,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
                 cacheEnabled = false,
             )
             awaitCondition("p0 reloads base Ready without failedKeys poisoning") {
@@ -708,7 +708,7 @@ class ReaderImageReuseTest {
                 targetSize = webtoonSize,
                 prefetchEnabled = false,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
             )
 
             awaitCondition("tall page becomes Ready without HD tiles") {
@@ -754,7 +754,7 @@ class ReaderImageReuseTest {
                 targetSize = size,
                 prefetchEnabled = false,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
             )
             awaitCondition("newer plan loads its page") {
                 controller.pageStates.value[ReaderImageKey(newer, size.width, size.height)] is PageImageState.Ready
@@ -768,7 +768,7 @@ class ReaderImageReuseTest {
                 targetSize = size,
                 prefetchEnabled = false,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
             )
             delay(80)
             assertTrue(
@@ -820,7 +820,7 @@ class ReaderImageReuseTest {
                 targetSize = size,
                 prefetchEnabled = true,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
             )
 
             awaitCondition("visible page and two prefetches run at the same time") { maxOpenRequests.get() >= 3 }
@@ -860,7 +860,7 @@ class ReaderImageReuseTest {
                 targetSize = size,
                 prefetchEnabled = true,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
             )
             awaitCondition("pages past the decode window reach the disk cache") {
                 urls.drop(4).all { diskCache.openSnapshot(it)?.use { true } == true }
@@ -904,7 +904,7 @@ class ReaderImageReuseTest {
                 targetSize = size,
                 prefetchEnabled = true,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
             )
             awaitCondition("last page is on disk before it is reached") {
                 diskCache.openSnapshot(urls[5])?.use { true } == true
@@ -919,7 +919,7 @@ class ReaderImageReuseTest {
                 targetSize = size,
                 prefetchEnabled = true,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
             )
             awaitCondition("page downloaded ahead becomes Ready") {
                 controller.pageStates.value[ReaderImageKey(urls[5], size.width, size.height)] is PageImageState.Ready
@@ -958,7 +958,7 @@ class ReaderImageReuseTest {
                 targetSize = size,
                 prefetchEnabled = true,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
                 cacheEnabled = false,
             )
             awaitCondition("the decode window still loads") {
@@ -1006,7 +1006,7 @@ class ReaderImageReuseTest {
                 targetSize = size,
                 prefetchEnabled = true,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
             )
             awaitCondition("disk ahead starts on the first page past the window") {
                 (hits[4]?.get() ?: 0) >= 1
@@ -1020,7 +1020,7 @@ class ReaderImageReuseTest {
                 targetSize = size,
                 prefetchEnabled = true,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
             )
             awaitCondition("queue re-targets below the new position") {
                 (hits[12]?.get() ?: 0) >= 1 && (hits[19]?.get() ?: 0) >= 1
@@ -1063,7 +1063,7 @@ class ReaderImageReuseTest {
                 targetSize = size,
                 prefetchEnabled = true,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
             )
             awaitCondition("a page downloaded ahead is booked with its byte size") {
                 (ledger[4] ?: 0L) > 0L && (ledger[5] ?: 0L) > 0L
@@ -1107,7 +1107,7 @@ class ReaderImageReuseTest {
                 targetSize = size,
                 prefetchEnabled = false,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
             )
             awaitCondition("the window page is cached") {
                 controller.pageStates.value[ReaderImageKey(urls[0], size.width, size.height)] is PageImageState.Ready
@@ -1121,13 +1121,63 @@ class ReaderImageReuseTest {
                 targetSize = size,
                 prefetchEnabled = true,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
             )
             delay(500)
             assertTrue(
                 urls.indices.drop(4).all { (hits[it]?.get() ?: 0) == 0 },
                 "disk ahead filled the cache past its budget",
             )
+        }
+    }
+
+    @Test
+    fun `disk ahead carries on into the next chapter's pages`() = runBlocking<Unit> {
+        val png = makePngBytes(720, 1200)
+        val hits = java.util.concurrent.ConcurrentHashMap<Int, AtomicInteger>()
+        val ledger = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        withReaderImageDiskEnv(
+            tempPrefix = "fana-img-disk-ahead-next-chapter",
+            configureServer = { server ->
+                server.executor = Executors.newFixedThreadPool(6) { r -> Thread(r).apply { isDaemon = true } }
+                for (i in 0 until 6) {
+                    server.createContext("/n$i.png") { ex ->
+                        hits.computeIfAbsent(i) { AtomicInteger() }.incrementAndGet()
+                        ex.responseHeaders.add("Content-Type", "image/png")
+                        ex.sendResponseHeaders(200, png.size.toLong())
+                        ex.responseBody.use { it.write(png) }
+                        ex.close()
+                    }
+                }
+            },
+            onPageImageCached = { chapterId, pageIndex, _, _, bytes, _, _ ->
+                ledger["$chapterId:$pageIndex"] = bytes
+            },
+        ) { port, controller, diskCache ->
+            val current = (0 until 3).map { "http://127.0.0.1:$port/n$it.png" }
+            val next = (3 until 6).map { "http://127.0.0.1:$port/n$it.png" }
+            val size = computeBucketedImageSize(720, 1280, ReaderMode.WEBTOON)
+            controller.updatePlan(
+                chapterId = "ch1",
+                sequence = 1,
+                pages = current,
+                visibleIndices = listOf(0),
+                viewportCenterIndex = 0f,
+                targetSize = size,
+                prefetchEnabled = true,
+                nextChapterId = "ch2",
+                nextChapterPages = next,
+            )
+            awaitCondition("the far page of the next chapter reaches the disk") {
+                diskCache.openSnapshot(next[2])?.use { true } == true
+            }
+            val decodedUrls = controller.pageStates.value.keys.map { it.url }.toSet()
+            assertTrue(
+                next[2] !in decodedUrls,
+                "a next chapter page was decoded rather than only downloaded",
+            )
+            // Booked under its own chapter and index, so the evictor can reclaim it.
+            assertTrue((ledger["ch2:2"] ?: 0L) > 0L, "next chapter page was not booked: $ledger")
         }
     }
 }

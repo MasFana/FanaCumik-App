@@ -167,7 +167,7 @@ internal class ReaderImageController(
     private var lastTargetSize: ImageTargetSize? = null
     private var lastPrefetchEnabled: Boolean = false
     private var lastNextChapterId: String? = null
-    private var lastNextChapterFirstPageUrl: String? = null
+    private var lastNextChapterPages: List<String>? = null
     private var diskAheadJob: Job? = null
     private var diskAheadToken: Int = 0
     private var diskAheadChapterId: String? = null
@@ -255,7 +255,7 @@ internal class ReaderImageController(
         targetSize: ImageTargetSize,
         prefetchEnabled: Boolean,
         nextChapterId: String?,
-        nextChapterFirstPageUrl: String?,
+        nextChapterPages: List<String>?,
         cacheEnabled: Boolean = true,
     ) {
         mutex.withLock {
@@ -268,7 +268,7 @@ internal class ReaderImageController(
                 lastTargetSize == targetSize &&
                 lastPrefetchEnabled == prefetchEnabled &&
                 lastNextChapterId == nextChapterId &&
-                lastNextChapterFirstPageUrl == nextChapterFirstPageUrl &&
+                lastNextChapterPages === nextChapterPages &&
                 this.cacheEnabled == cacheEnabled &&
                 lastHdTilesEnabled == hdTilesEnabled &&
                 lastPlan.none { shouldScheduleLocked(it.key, it.isSpeculative) }
@@ -332,8 +332,9 @@ internal class ReaderImageController(
             }
         }
 
-        if (prefetchEnabled && nextChapterId != null && nextChapterFirstPageUrl != null) {
-            val key = ReaderImageKey(nextChapterFirstPageUrl, targetSize.width, targetSize.height)
+        val nextPage1Url = nextChapterPages?.firstOrNull()
+        if (prefetchEnabled && nextChapterId != null && nextPage1Url != null) {
+            val key = ReaderImageKey(nextPage1Url, targetSize.width, targetSize.height)
             if (seenKeys.add(key)) {
                 slotAssignments[key] = ReaderPageSlot(nextChapterId, 0)
                 tasks.add(PlannedTask(key, isSpeculative = true, priority = 10_000))
@@ -352,7 +353,7 @@ internal class ReaderImageController(
             ) {
                 lastViewportCenterIndex = viewportCenterIndex
                 lastHdTilesEnabled = hdTilesEnabled
-                armDiskAheadLocked(chapterId, lastPlanPages ?: pages, generation)
+                armDiskAheadLocked(chapterId, lastPlanPages ?: pages, lastNextChapterId, lastNextChapterPages, generation)
                 return
             }
             if (currentChapterId != chapterId) {
@@ -368,7 +369,7 @@ internal class ReaderImageController(
             lastTargetSize = targetSize
             lastPrefetchEnabled = prefetchEnabled
             lastNextChapterId = nextChapterId
-            lastNextChapterFirstPageUrl = nextChapterFirstPageUrl
+            lastNextChapterPages = nextChapterPages
             lastHdTilesEnabled = hdTilesEnabled
             desiredKeys = seenKeys
             hdWindowKeys = nextHdWindowKeys
@@ -441,7 +442,7 @@ internal class ReaderImageController(
             }
 
             publishStatesLocked()
-            armDiskAheadLocked(chapterId, pages, generation)
+            armDiskAheadLocked(chapterId, pages, nextChapterId, nextChapterPages, generation)
         }
 
         for (job in jobsToCancel) {
@@ -619,10 +620,10 @@ internal class ReaderImageController(
         activeJobs.size >= MAX_ACTIVE_JOBS - 1
     }
 
-    private fun diskAheadStartIndex(pages: List<String>): Int {
-        if (pages.isEmpty()) return 0
-        val maxVisible = lastVisibleIndices.maxOrNull() ?: return pages.size
-        return (maxVisible + DISK_AHEAD_WINDOW + 1).coerceIn(0, pages.size)
+    private fun diskAheadStartIndex(total: Int): Int {
+        if (total <= 0) return 0
+        val maxVisible = lastVisibleIndices.maxOrNull() ?: return total
+        return (maxVisible + DISK_AHEAD_WINDOW + 1).coerceIn(0, total)
     }
 
     /** Stops the worker; the stale token makes its in-flight write-back a no-op. */
@@ -634,14 +635,22 @@ internal class ReaderImageController(
 
     /**
      * Arms the worker that fills the disk cache below the decode window. Bytes go to disk and nothing
-     * is decoded, so RAM stays at the window size while the pages reached next are already local.
+     * is decoded, so RAM stays at the window size while the pages reached next are already local. The
+     * queue runs on through the next chapter, so a boundary costs nothing.
      */
-    private fun armDiskAheadLocked(chapterId: String, pages: List<String>, gen: Long) {
-        if (!lastPrefetchEnabled || !cacheEnabled || pages.isEmpty()) {
+    private fun armDiskAheadLocked(
+        chapterId: String,
+        pages: List<String>,
+        nextChapterId: String?,
+        nextChapterPages: List<String>?,
+        gen: Long,
+    ) {
+        val total = pages.size + diskAheadExtraCount(nextChapterId, nextChapterPages)
+        if (!lastPrefetchEnabled || !cacheEnabled || total <= 0) {
             stopDiskAheadLocked()
             return
         }
-        val start = diskAheadStartIndex(pages)
+        val start = diskAheadStartIndex(total)
         if (diskAheadChapterId != chapterId) {
             stopDiskAheadLocked()
             diskAheadChapterId = chapterId
@@ -652,34 +661,49 @@ internal class ReaderImageController(
             stopDiskAheadLocked()
             diskAheadCursor = start
         }
-        if (diskAheadJob == null && diskAheadCursor < pages.size) {
+        if (diskAheadJob == null && diskAheadCursor < total) {
             val token = ++diskAheadToken
             val from = diskAheadCursor
-            diskAheadJob = scope.launch { runDiskAhead(token, gen, chapterId, pages, from) }
+            diskAheadJob = scope.launch {
+                runDiskAhead(token, gen, chapterId, pages, nextChapterId, nextChapterPages, from)
+            }
         }
     }
+
+    /** Pages the queue holds beyond the chapter on screen, so a boundary never starts cold. */
+    private fun diskAheadExtraCount(nextChapterId: String?, nextChapterPages: List<String>?): Int =
+        if (nextChapterId != null) nextChapterPages?.size ?: 0 else 0
 
     private suspend fun runDiskAhead(
         token: Int,
         gen: Long,
         chapterId: String,
         pages: List<String>,
+        nextChapterId: String?,
+        nextChapterPages: List<String>?,
         fromIndex: Int,
     ) {
+        val total = pages.size + diskAheadExtraCount(nextChapterId, nextChapterPages)
         var cursor = fromIndex
         var chunkSize = 1
         try {
-            while (cursor < pages.size) {
+            while (cursor < total) {
                 if (generation != gen) return
                 if (diskAheadShouldYield()) {
                     delay(DISK_AHEAD_YIELD_MS)
                     continue
                 }
                 // Chunks grow 1, 2, 2… so the first page gets the connection to itself.
-                val end = minOf(cursor + chunkSize - 1, pages.size - 1)
+                val end = minOf(cursor + chunkSize - 1, total - 1)
                 coroutineScope {
                     for (i in cursor..end) {
-                        launch { fetchDiskAheadPage(token, gen, chapterId, i, pages[i]) }
+                        val next = i - pages.size
+                        val nextUrl = if (next >= 0) nextChapterPages?.getOrNull(next) else null
+                        if (next < 0) {
+                            launch { fetchDiskAheadPage(token, gen, chapterId, i, pages[i]) }
+                        } else if (nextUrl != null && nextChapterId != null) {
+                            launch { fetchDiskAheadPage(token, gen, nextChapterId, next, nextUrl) }
+                        }
                     }
                 }
                 cursor = end + 1
@@ -707,7 +731,6 @@ internal class ReaderImageController(
         val skip = mutex.withLock {
             generation != gen ||
                 diskAheadToken != token ||
-                currentChapterId != chapterId ||
                 desiredKeys.any { it.url == rawUrl } ||
                 states.keys.any { it.url == rawUrl } ||
                 resolvedUrl in failedDiskAheadUrls

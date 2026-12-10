@@ -85,7 +85,7 @@ class ReaderImageRescheduleTest {
                 targetSize = targetSize,
                 prefetchEnabled = true,
                 nextChapterId = null,
-                nextChapterFirstPageUrl = null,
+                nextChapterPages = null,
             )
             awaitCondition("page enters Loading") {
                 controller.stateFor(key).value is PageImageState.Loading

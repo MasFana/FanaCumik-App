@@ -209,7 +209,7 @@ class ReaderBehaviorTest {
                 targetSize = targetSize,
                 prefetchEnabled = false,
                 nextChapterId = "ch2",
-                nextChapterFirstPageUrl = next,
+                nextChapterPages = listOf(next),
             )
 
             awaitCondition("visible page 1 becomes ready") {
@@ -232,7 +232,7 @@ class ReaderBehaviorTest {
                 targetSize = targetSize,
                 prefetchEnabled = true,
                 nextChapterId = "ch2",
-                nextChapterFirstPageUrl = next,
+                nextChapterPages = listOf(next),
             )
             awaitCondition("speculative page 2 and next-chapter page 1 requested") {
                 p2Hits.get() >= 1 && nextHits.get() >= 1
