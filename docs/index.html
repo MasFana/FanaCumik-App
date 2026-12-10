@@ -50,7 +50,7 @@
           "name": "Fana Cumik",
           "applicationCategory": "UtilitiesApplication",
           "operatingSystem": "Android, Linux, Windows, macOS, Web",
-          "softwareVersion": "1.2.3",
+          "softwareVersion": "1.2.4",
           "datePublished": "2026-12-03",
           "description": "Open-source Kotlin Multiplatform manga and webtoon reader for Android, Desktop, and WebAssembly with HD 2048px strip tiling, Paged RTL/LTR modes, 2x zoom, and SQLite or localStorage reading checkpoints.",
           "url": "https://masfana.github.io/FanaCumik-App/",
@@ -489,6 +489,31 @@
     .mode-shot.is-phone { aspect-ratio: 390 / 844; }
     .feature-block { margin-top: 26px; }
     .feature-block h3 { margin: 0 0 10px; font-size: 1.05rem; }
+    .release-stack { margin-top: 22px; display: grid; gap: 10px; }
+    .release-heading { margin: 30px 0 0; font-size: 1.05rem; }
+    .release-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin: 0 0 14px; }
+    .release-group h4 { margin: 0 0 8px; font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent); }
+    .release-item {
+      border: 1px solid var(--rule); border-radius: 4px; background: var(--surface);
+      padding: 0 16px; box-shadow: 4px 4px 0 var(--cel-shadow);
+    }
+    .release-item > summary {
+      display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px;
+      padding: 14px 0; list-style: none;
+    }
+    .release-item > summary::-webkit-details-marker { display: none; }
+    .release-item > summary::after { content: "+"; margin-left: 8px; color: var(--accent); }
+    .release-item[open] > summary::after { content: "\2212"; }
+    .release-item[open] > summary { border-bottom: 1px solid var(--rule); margin-bottom: 14px; }
+    .release-tag {
+      font-variant-numeric: tabular-nums; font-weight: 700; color: var(--accent);
+    }
+    .release-title { font-size: 1.02rem; }
+    .release-date { margin-left: auto; color: var(--muted); font-size: 0.85rem; }
+    .release-item .mode-specs { margin: 0 0 14px; }
+    .release-item .feature-strip { margin-bottom: 14px; }
+    .release-link { margin: 0 0 16px; font-size: 0.9rem; }
+    @media (max-width: 620px) { .release-date { display: none; } }
     .feature-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 
     /* Mascot Cut-in + Shortcuts Strip */
@@ -797,6 +822,7 @@
           <a href="#screens">Surfaces</a>
           <a href="#flow">Flow</a>
           <a href="#downloads">Downloads</a>
+          <a href="#release-notes">Release notes</a>
           <a href="https://github.com/MasFana/FanaCumik-App">GitHub</a>
         </nav>
         <button type="button" class="theme-btn" id="theme-toggle" aria-label="Switch color theme">
@@ -812,6 +838,7 @@
         <a href="#screens">02 Desktop &amp; Web Surfaces</a>
         <a href="#flow">03 Five-Screen Flow</a>
         <a href="#downloads">04 Releases &amp; Checksums</a>
+        <a href="#release-notes">Release notes (1.2.4)</a>
         <a href="https://github.com/MasFana/FanaCumik-App">GitHub Repository</a>
       </nav>
     </div>
@@ -977,35 +1004,67 @@
           </div>
         </aside>
       </div>
-      <div class="feature-block">
-        <h3>New in 1.2.3: auto-scroll and chapter recovery</h3>
-        <ul class="mode-specs">
+      <h3 class="release-heading">Release Notes (<span data-release-version>1.2.4</span>)</h3>
+      <div class="release-stack" id="release-notes">
+        <details class="release-item" open>
+          <summary><span class="release-tag">1.2.4</span><span class="release-title">Offline-first sources and history, saved chapters reachable</span><span class="release-date">2026-12-11</span></summary>
+          <div class="release-groups">
+            <div class="release-group">
+              <h4>Changes</h4>
+              <ul class="mode-specs">
+                <li><strong>Sources and listings open offline</strong>: the last browsed titles page is kept on the device, so a cold start with no connection shows the catalog instead of an error screen, and a refresh offline answers from that saved copy.</li>
+                <li><strong>A saved chapter reaches History before it is read</strong>: a chapter downloaded for a series with no reading history now lists that series at that chapter with a <em>Saved offline</em> marker; an existing checkpoint is never overwritten.</li>
+                <li><strong>History reaches downloads</strong>: the History menu opens the storage screen, where saved chapters can be read, expanded or deleted.</li>
+              </ul>
+            </div>
+            <div class="release-group">
+              <h4>Bug fixes</h4>
+              <ul class="mode-specs">
+                <li><strong>Resume opens the chapter you saved</strong>: a race between the checkpoint and a freshly fetched chapter list tagged the webtoon segment with the newest chapter's index, so resume — and the checkpoint it then wrote — jumped to the latest chapter.</li>
+                <li><strong>Deleting a history entry updates the list in place</strong>: no re-list, no refresh spinner, and no extra page fetched because the list got shorter.</li>
+                <li><strong>Saved chapters leave no dead history row</strong>: deleting a chapter or a whole saved series — or using <em>Clear saved</em> / <em>Clear all</em> — drops History rows that were never read; a chapter you have read keeps its row and progress.</li>
+              </ul>
+            </div>
+            <div class="release-group">
+              <h4>Performance &amp; optimizations</h4>
+              <ul class="mode-specs">
+                <li><strong>Chapter boundaries cost nothing</strong>: the next chapter is fetched while you read the current one, without drawing it; only a newer, unfinished chapter is fetched.</li>
+                <li><strong>The prefetch keeps out of the way</strong>: it waits while a visible page is loading or the cache budget is full, so it never competes with what is on screen.</li>
+                <li><strong>Pages reserve their space before they decode</strong>: placeholders take shape from the first bytes, so pages stop jumping as they appear, and prefetched pages count against the cache budget so eviction can reclaim them.</li>
+              </ul>
+            </div>
+          </div>
+          <p class="release-link"><a href="#downloads">Download 1.2.4 &rarr;</a></p>
+        </details>
+        <details class="release-item">
+          <summary><span class="release-tag">1.2.3</span><span class="release-title">auto-scroll and chapter recovery</span></summary>
+<ul class="mode-specs">
           <li>Desktop auto-scroll pauses on pointer release or when the reader window stops, not when it only loses focus.</li>
           <li>The reader keeps three pages loaded ahead of the viewport, so a page is usually decoded before you scroll to it.</li>
           <li>Android and desktop drop idle connections after a socket timeout and retry the chapter within the existing 20-second limit.</li>
         </ul>
-      </div>
-      <div class="feature-block">
-        <h3>New in 1.2.2: connections that survive a long read</h3>
-        <ul class="mode-specs">
+        </details>
+        <details class="release-item">
+          <summary><span class="release-tag">1.2.2</span><span class="release-title">connections that survive a long read</span></summary>
+<ul class="mode-specs">
           <li>Long sessions keep reusing connections instead of rebuilding an HTTP client for every API call</li>
           <li>Switching between wifi and mobile drops dead pooled sockets instead of waiting on timeouts</li>
           <li>A page cancelled by a cache clear reloads itself instead of spinning until you scroll or restart</li>
         </ul>
-      </div>
-      <div class="feature-block">
-        <h3>New in 1.2.1: reliable resume, no auto-scroll stalls</h3>
-        <ul class="mode-specs">
+        </details>
+        <details class="release-item">
+          <summary><span class="release-tag">1.2.1</span><span class="release-title">reliable resume, no auto-scroll stalls</span></summary>
+<ul class="mode-specs">
           <li>Resume restores the exact page and in-page offset instead of reopening at page 1</li>
           <li>Reaching the end of a chapter keeps its read state and resume point in history</li>
           <li>Auto-scroll holds only inside the last screen of loaded content, so it stops mid-chapter far less often</li>
           <li>Auto-next switches as soon as the next chapter's page list is known, and a failed load offers Retry while keeping playback</li>
           <li>Desktop runs a single instance, so two windows can no longer overwrite the same history</li>
         </ul>
-      </div>
-      <div class="feature-block">
-        <h3>New in 1.2.0: chapter selection, Ch. X/N history &amp; cache-first browsing</h3>
-        <div class="feature-strip">
+        </details>
+        <details class="release-item">
+          <summary><span class="release-tag">1.2.0</span><span class="release-title">chapter selection, Ch. X/N history &amp; cache-first browsing</span></summary>
+<div class="feature-strip">
           <figure class="flow-step">
             <button type="button" class="panel-shot" data-shot="details-selection" aria-label="Inspect chapter multi-selection">
               <img src="screenshots/mobile-details-selection.png" width="1080" height="2400" loading="lazy" decoding="async" alt="Chapter multi-selection with the All, Unread, Mark read, Mark unread, Download and Done contextual bar" />
@@ -1025,10 +1084,10 @@
             <figcaption class="panel-cap"><strong>Cache-first details</strong><span>Saved chapter list &amp; offline actions</span></figcaption>
           </figure>
         </div>
-      </div>
-      <div class="feature-block">
-        <h3>New in 1.1.0: offline reading, cache manager &amp; secure DNS</h3>
-        <div class="feature-strip">
+        </details>
+        <details class="release-item">
+          <summary><span class="release-tag">1.1.0</span><span class="release-title">offline reading, cache manager &amp; secure DNS</span></summary>
+<div class="feature-strip">
           <figure class="flow-step">
             <button type="button" class="panel-shot" data-shot="cache-manager" aria-label="Inspect Cache Manager">
               <img src="screenshots/android-cache-manager.png" width="1080" height="2400" loading="lazy" decoding="async" alt="Cache manager with saved chapter breakdown, series list, and cleanup actions" />
@@ -1048,6 +1107,7 @@
             <figcaption class="panel-cap"><strong>Offline downloads</strong><span>Save 4/62 · read with no signal</span></figcaption>
           </figure>
         </div>
+        </details>
       </div>
     </section>
 
@@ -1195,7 +1255,7 @@
       <div class="sec-head">
         <div>
           <span class="chapter-tag">Chapter 04</span>
-          <h2>Downloads &amp; Checksums (<span data-release-version>1.2.3</span>)</h2>
+          <h2>Downloads &amp; Checksums (<span data-release-version>1.2.4</span>)</h2>
           <p class="sec-sub">Signed GitHub Release packages, portable Windows and Linux builds, and live Cloudflare Pages build.</p>
         </div>
       </div>
@@ -1245,7 +1305,7 @@
               <tr>
                 <td>Verification</td>
                 <td>SHA256SUMS.txt &amp; Release Notes</td>
-                <td><a class="dl-link" href="https://github.com/MasFana/FanaCumik-App/releases/latest" target="_blank" rel="noopener noreferrer" data-release-link>View <span data-release-version>1.2.3</span></a></td>
+                <td><a class="dl-link" href="https://github.com/MasFana/FanaCumik-App/releases/latest" target="_blank" rel="noopener noreferrer" data-release-link>View <span data-release-version>1.2.4</span></a></td>
               </tr>
             </tbody>
           </table>
@@ -1279,7 +1339,7 @@ java -jar fana-cumik-desktop.jar</pre>
             <ul class="repo-links">
               <li><a href="https://github.com/MasFana/FanaCumik-App" target="_blank" rel="noopener noreferrer">MasFana/FanaCumik-App (MIT Source)</a></li>
               <li><a href="https://github.com/MasFana/FanaCumik-API" target="_blank" rel="noopener noreferrer">MasFana/FanaCumik-API (Catalog Backend)</a></li>
-              <li><a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer" data-asset-link="SHA256SUMS.txt">SHA256SUMS.txt (<span data-release-version>1.2.3</span> Checksums)</a></li>
+              <li><a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer" data-asset-link="SHA256SUMS.txt">SHA256SUMS.txt (<span data-release-version>1.2.4</span> Checksums)</a></li>
             </ul>
           </div>
         </div>
@@ -1289,14 +1349,14 @@ java -jar fana-cumik-desktop.jar</pre>
     <footer>
       <div class="colophon-brand">
         <img src="mascot.png" width="24" height="24" loading="lazy" decoding="async" alt="" />
-        <span>Fana Cumik <span data-release-version>1.2.3</span> · MIT License, 2026 MasFana</span>
+        <span>Fana Cumik <span data-release-version>1.2.4</span> · MIT License, 2026 MasFana</span>
       </div>
       <nav class="foot-links" aria-label="Footer links">
         <a href="https://app.fmo.qzz.io" target="_blank" rel="noopener noreferrer">Web App</a>
         <a href="https://fana-cumik-c7t.pages.dev" target="_blank" rel="noopener noreferrer">Pages Mirror</a>
         <a href="https://github.com/MasFana/FanaCumik-App" target="_blank" rel="noopener noreferrer">GitHub</a>
         <a href="https://github.com/MasFana/FanaCumik-API" target="_blank" rel="noopener noreferrer">API Repo</a>
-        <a href="https://github.com/MasFana/FanaCumik-App/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/MasFana/FanaCumik-App/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a> <a href="#release-notes">Release notes</a>
         <a href="#top">Back to top</a>
       </nav>
     </footer>

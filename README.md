@@ -103,17 +103,41 @@ fana-cumik-windows-x64.exe
 - **Cache Manager Screen**: storage summary for saved chapters, auto-cached pages, covers, and API data; filterable per-series tree with page thumbnails and sizes; prune unused entries, delete one series' storage, clear auto-cache, clear saved chapters, or clear everything (history and settings survive).
 - **DNS-over-HTTPS (Desktop & Android)**: on by default, bypassing ISP DNS hijacking with Cloudflare (`1.1.1.1` / `1.0.0.1`), Google, AdGuard, or custom `https://` endpoints; the browser build keeps the platform resolver.
 
-### New in 1.2.3: Auto-Scroll and Chapter Recovery
+### Release Notes
+
+<details open>
+<summary><strong>New in 1.2.4</strong> — offline-first sources and history, saved chapters reachable</summary>
+
+- **Sources and listings open offline**: the last browsed titles page is kept on the device, so a cold start with no connection shows the catalog instead of an error screen, and a pull-to-refresh offline answers from that copy.
+- **Resume opens the chapter you saved**: a race between the checkpoint and a freshly fetched chapter list tagged the webtoon segment with the newest chapter's index, so resume — and the checkpoint it then wrote — jumped to the latest chapter.
+- **Deleting a history entry updates the list in place**: no re-list, no refresh spinner, and no extra page fetched because the list got shorter.
+- **A saved chapter reaches History before it is read**: a chapter downloaded for a series with no reading history now lists that series in History (and the continue-reading card) at that chapter with a **Saved offline** marker, and an existing checkpoint is never overwritten.
+- **History reaches downloads**: the History menu opens the storage screen, where saved chapters can be read or deleted, and deleting a history entry keeps the saved chapter's metadata.
+- **Saved chapters leave no dead history row**: deleting a chapter or a whole saved series — or using **Clear saved** / **Clear all** — drops History rows that were never read; a chapter you have read always keeps its row and progress.
+- **Chapter boundaries cost nothing**: the next chapter is fetched while you read the current one, without drawing it; the prefetch waits behind visible pages, reserves each page's space before decoding, and still arms when a chapter is opened straight onto its last page.
+- Full notes: [1.2.4 release notes](https://masfana.github.io/FanaCumik-App/#release-notes)
+
+</details>
+
+<details>
+<summary><strong>New in 1.2.3</strong> — Auto-Scroll and Chapter Recovery</summary>
 
 - Desktop auto-scroll pauses on pointer release or when the reader window stops, not when it only loses focus.
 - The reader keeps three pages loaded ahead of the viewport, so a page is usually decoded before you scroll to it.
 - Android and desktop retry stalled chapter requests after dropping idle connections. No app restart or Wi-Fi toggle is needed for this type of stall.
 
-### New in 1.2.2: Connections That Survive a Long Read
+</details>
+
+<details>
+<summary><strong>New in 1.2.2</strong> — Connections That Survive a Long Read</summary>
 - **Long sessions keep their connections**: the 20 s API budget is a coroutine cap, so Ktor no longer builds and abandons a fresh HTTP client (own pool + dispatcher) for every call; keep-alive survives and sockets stop piling up.
 - **Switching networks recovers immediately**: Android clears idle connections when the network appears or disappears, so a wifi ↔ mobile handover no longer waits on dead sockets.
 - **Cancelled pages come back**: a page whose load was cancelled by a cache clear re-arms automatically instead of spinning until you scroll or restart.
-### New in 1.2.1: Reliable Resume, No Auto-Scroll Stalls
+
+</details>
+
+<details>
+<summary><strong>New in 1.2.1</strong> — Reliable Resume, No Auto-Scroll Stalls</summary>
 
 - **Resume lands where you left off**: the exact page *and* the in-page scroll offset come back, instead of the chapter reopening at page 1 and overwriting its own checkpoint.
 - **Finishing a chapter is remembered**: the completion written at the end is no longer undone by a position capture that was already in flight.
@@ -121,7 +145,10 @@ fana-cumik-windows-x64.exe
 - **Instant chapter advance**: auto-next switches as soon as the next chapter's page list is known, and a chapter that fails to load offers **Retry next chapter** — retrying keeps auto-scroll playing.
 - **One desktop window at a time**: a second launch exits instead of sharing `history.db`.
 
-### New in 1.2.0: Chapter Selection, Ch. X/N History & Cache-First Browsing
+</details>
+
+<details>
+<summary><strong>New in 1.2.0</strong> — Chapter Selection, Ch. X/N History & Cache-First Browsing</summary>
 
 - **Chapter multi-selection**: Select multiple chapters to bulk mark read/unread or download offline.
 - **Ch. X/N history & resume**: History rows and the continue card are labelled `Ch. X/N` and resume at the checkpoint you read last.
@@ -132,12 +159,17 @@ fana-cumik-windows-x64.exe
 |---|---|---|
 | <img src="docs/screenshots/mobile-details-selection.png" width="230" alt="Chapter multi-selection with All, Unread, Mark read, Mark unread, Download and Done"> | <img src="docs/screenshots/mobile-history.png" width="230" alt="Reading history rows labelled Ch. X/N"> | <img src="docs/screenshots/mobile-details.png" width="230" alt="Manga details with read state and Save offline"> |
 
-### New in 1.1.0: Offline, Cache & DNS
+</details>
+
+<details>
+<summary><strong>New in 1.1.0</strong> — Offline, Cache & DNS</summary>
 
 | Cache manager | DNS over HTTPS | Offline downloads |
 |---|---|---|
 | <img src="docs/screenshots/android-cache-manager.png" width="230" alt="Cache manager with per-series and per-chapter sizes, maintenance and clear actions"> | <img src="docs/screenshots/android-doh-settings.png" width="230" alt="Custom DNS over HTTPS settings with Cloudflare, Google, AdGuard and custom endpoints"> | <img src="docs/screenshots/android-offline-downloads.png" width="230" alt="Series screen saving chapters offline with saved badges"> |
 | Storage summary split into saved chapters, auto images, API cache and disk overhead; per-series and per-chapter sizes; **Clean unused**, **Clear auto-cache**, or clear everything while history and settings survive. | Toggle **Custom DNS (DoH)**, pick Cloudflare, Google, AdGuard, or paste up to four custom `https://` endpoints; falls back to the device resolver when unreachable. | Save a chapter or a whole series (**Saving 4/62 · Cancel** progress) and read it offline; saved chapters are marked in the chapter list and survive cache clears. |
+
+</details>
 
 ---
 
