@@ -340,6 +340,7 @@ internal class MangaAppViewModel(
         imageLoader = services.imageLoader,
         platformContext = platformContext,
         scope = viewModelScope,
+        diskBudgetBytes = { _settings.value.maxCacheSizeMb.toLong() * 1024L * 1024L },
         localPagePathResolver = { chapterId, pageIndex ->
             val readerState = _reader.value
             val mangaKey = readerState.mangaKey ?: return@ReaderImageController null

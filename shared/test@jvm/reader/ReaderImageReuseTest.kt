@@ -357,6 +357,8 @@ class ReaderImageReuseTest {
     private suspend fun withReaderImageDiskEnv(
         tempPrefix: String,
         configureServer: (HttpServer) -> Unit,
+        onPageImageCached: ((String, Int, String, String, Long, Int, Int) -> Unit)? = null,
+        diskBudgetBytes: (() -> Long?)? = null,
         block: suspend (port: Int, controller: ReaderImageController, diskCache: DiskCache) -> Unit,
     ) {
         val tempDir = Files.createTempDirectory(tempPrefix)
@@ -381,6 +383,11 @@ class ReaderImageReuseTest {
             scope = scope,
             allowInsecureHttp = true,
             httpClient = client,
+            onPageImageCached = onPageImageCached,
+            diskSizeLookup = { key ->
+                diskCache.openSnapshot(key)?.use { diskCache.fileSystem.metadataOrNull(it.data)?.size }
+            },
+            diskBudgetBytes = diskBudgetBytes,
         )
         try {
             block(server.address.port, controller, diskCache)
@@ -863,6 +870,7 @@ class ReaderImageReuseTest {
                 urls.drop(4).none { it in decodedUrls },
                 "disk-ahead pages must not be decoded into page states",
             )
+            assertEquals(720f / 1200f, controller.cachedAspectRatio(urls[4]))
         }
     }
 
@@ -1020,6 +1028,106 @@ class ReaderImageReuseTest {
             assertEquals(1, hits[4]!!.get(), "page from the abandoned queue was fetched again")
             assertTrue((hits[5]?.get() ?: 0) == 0, "pages behind the jump kept downloading")
             gate.countDown()
+        }
+    }
+
+    @Test
+    fun `disk ahead books its downloads in the auto cache ledger`() = runBlocking<Unit> {
+        val png = makePngBytes(720, 1200)
+        val hits = java.util.concurrent.ConcurrentHashMap<Int, AtomicInteger>()
+        val ledger = java.util.concurrent.ConcurrentHashMap<Int, Long>()
+        withReaderImageDiskEnv(
+            tempPrefix = "fana-img-disk-ahead-ledger",
+            configureServer = { server ->
+                server.executor = Executors.newFixedThreadPool(6) { r -> Thread(r).apply { isDaemon = true } }
+                for (i in 0 until 6) {
+                    server.createContext("/l$i.png") { ex ->
+                        hits.computeIfAbsent(i) { AtomicInteger() }.incrementAndGet()
+                        ex.responseHeaders.add("Content-Type", "image/png")
+                        ex.sendResponseHeaders(200, png.size.toLong())
+                        ex.responseBody.use { it.write(png) }
+                        ex.close()
+                    }
+                }
+            },
+            onPageImageCached = { _, pageIndex, _, _, bytes, _, _ -> ledger[pageIndex] = bytes },
+        ) { port, controller, _ ->
+            val urls = (0 until 6).map { "http://127.0.0.1:$port/l$it.png" }
+            val size = computeBucketedImageSize(720, 1280, ReaderMode.WEBTOON)
+            controller.updatePlan(
+                chapterId = "ch1",
+                sequence = 1,
+                pages = urls,
+                visibleIndices = listOf(0),
+                viewportCenterIndex = 0f,
+                targetSize = size,
+                prefetchEnabled = true,
+                nextChapterId = null,
+                nextChapterFirstPageUrl = null,
+            )
+            awaitCondition("a page downloaded ahead is booked with its byte size") {
+                (ledger[4] ?: 0L) > 0L && (ledger[5] ?: 0L) > 0L
+            }
+            assertTrue(
+                controller.pageStates.value.keys.none { it.url == urls[4] },
+                "the booked page must not have been decoded",
+            )
+        }
+    }
+
+    @Test
+    fun `disk ahead stops at the cache budget`() = runBlocking<Unit> {
+        val png = makePngBytes(720, 1200)
+        val hits = java.util.concurrent.ConcurrentHashMap<Int, AtomicInteger>()
+        withReaderImageDiskEnv(
+            tempPrefix = "fana-img-disk-ahead-budget",
+            configureServer = { server ->
+                server.executor = Executors.newFixedThreadPool(6) { r -> Thread(r).apply { isDaemon = true } }
+                for (i in 0 until 6) {
+                    server.createContext("/b$i.png") { ex ->
+                        hits.computeIfAbsent(i) { AtomicInteger() }.incrementAndGet()
+                        ex.responseHeaders.add("Content-Type", "image/png")
+                        ex.sendResponseHeaders(200, png.size.toLong())
+                        ex.responseBody.use { it.write(png) }
+                        ex.close()
+                    }
+                }
+            },
+            diskBudgetBytes = { 1024L },
+        ) { port, controller, _ ->
+            val urls = (0 until 6).map { "http://127.0.0.1:$port/b$it.png" }
+            val size = computeBucketedImageSize(720, 1280, ReaderMode.WEBTOON)
+            // Spend the budget on the window first, so the download ahead is armed over a full cache.
+            controller.updatePlan(
+                chapterId = "ch1",
+                sequence = 1,
+                pages = urls,
+                visibleIndices = listOf(0),
+                viewportCenterIndex = 0f,
+                targetSize = size,
+                prefetchEnabled = false,
+                nextChapterId = null,
+                nextChapterFirstPageUrl = null,
+            )
+            awaitCondition("the window page is cached") {
+                controller.pageStates.value[ReaderImageKey(urls[0], size.width, size.height)] is PageImageState.Ready
+            }
+            controller.updatePlan(
+                chapterId = "ch1",
+                sequence = 2,
+                pages = urls,
+                visibleIndices = listOf(0),
+                viewportCenterIndex = 0f,
+                targetSize = size,
+                prefetchEnabled = true,
+                nextChapterId = null,
+                nextChapterFirstPageUrl = null,
+            )
+            delay(500)
+            assertTrue(
+                urls.indices.drop(4).all { (hits[it]?.get() ?: 0) == 0 },
+                "disk ahead filled the cache past its budget",
+            )
         }
     }
 }

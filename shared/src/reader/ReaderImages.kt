@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import okio.Buffer
 
 internal val READER_PAGE_IMAGE_EXTRA = Extras.Key(default = false)
 
@@ -116,6 +117,7 @@ internal class ReaderImageController(
     private val onPageImageCached: ((chapterId: String, pageIndex: Int, url: String, diskKey: String, bytes: Long, widthPx: Int, heightPx: Int) -> Unit)? = null,
     private val diskSizeLookup: ((diskKey: String) -> Long?)? = null,
     private val httpClient: HttpClient? = null,
+    private val diskBudgetBytes: (() -> Long?)? = null,
 ) {
     companion object {
         const val MAX_ACTIVE_JOBS = 3
@@ -188,9 +190,13 @@ internal class ReaderImageController(
     @Volatile
     private var perKeyStates: Map<ReaderImageKey, MutableStateFlow<PageImageState>> = emptyMap()
     private val idlePageState = MutableStateFlow<PageImageState>(PageImageState.Idle)
+    private val _aspectRatioVersion = MutableStateFlow(0)
     private val _perKeyRegistryVersion = MutableStateFlow(0)
     val perKeyRegistryVersion: StateFlow<Int> = _perKeyRegistryVersion.asStateFlow()
     val pageStates: StateFlow<Map<ReaderImageKey, PageImageState>> = _pageStates.asStateFlow()
+
+    /** Bumped when a page's aspect ratio is learned, so a placeholder can size itself before its decode. */
+    val aspectRatioVersion: StateFlow<Int> = _aspectRatioVersion.asStateFlow()
 
     /** Full-resolution tiles alive in RAM now; counts displayed pages plus the LRU of cached ones. */
     val liveTiles: StateFlow<ReaderLiveTileStats> = _liveTiles.asStateFlow()
@@ -673,7 +679,7 @@ internal class ReaderImageController(
                 val end = minOf(cursor + chunkSize - 1, pages.size - 1)
                 coroutineScope {
                     for (i in cursor..end) {
-                        launch { fetchDiskAheadPage(token, gen, chapterId, pages[i]) }
+                        launch { fetchDiskAheadPage(token, gen, chapterId, i, pages[i]) }
                     }
                 }
                 cursor = end + 1
@@ -690,7 +696,13 @@ internal class ReaderImageController(
         }
     }
 
-    private suspend fun fetchDiskAheadPage(token: Int, gen: Long, chapterId: String, rawUrl: String) {
+    private suspend fun fetchDiskAheadPage(
+        token: Int,
+        gen: Long,
+        chapterId: String,
+        index: Int,
+        rawUrl: String,
+    ) {
         val resolvedUrl = ImageUrls.resolve(rawUrl)
         val skip = mutex.withLock {
             generation != gen ||
@@ -706,7 +718,10 @@ internal class ReaderImageController(
             runCatching { imageLoader.diskCache?.openSnapshot(resolvedUrl)?.use { true } ?: false }
                 .getOrDefault(false)
         }
-        if (cached) return
+        if (cached) {
+            recordDiskAheadMetadata(chapterId, index, rawUrl, resolvedUrl)
+            return
+        }
         val request = ImageRequest.Builder(platformContext)
             .data(resolvedUrl)
             .size(1, 1)
@@ -721,13 +736,56 @@ internal class ReaderImageController(
             throw e
         } catch (_: Throwable) {
             mutex.withLock { failedDiskAheadUrls.add(resolvedUrl) }
+            return
+        }
+        recordDiskAheadMetadata(chapterId, index, rawUrl, resolvedUrl)
+    }
+
+    /**
+     * Reads the size out of the file just downloaded, so the page's placeholder has the right height
+     * before it is ever decoded, and books the bytes so the cache budget can evict them like any other
+     * cached page — the evictor only knows what the ledger told it.
+     */
+    private suspend fun recordDiskAheadMetadata(
+        chapterId: String,
+        index: Int,
+        rawUrl: String,
+        resolvedUrl: String,
+    ) {
+        val header = readDiskHeaderSize(resolvedUrl) ?: return
+        mutex.withLock { recordAspectRatioLocked(rawUrl, header.aspectRatio) }
+        val bytes = diskSizeLookup?.let { lookup ->
+            kotlinx.coroutines.withContext(ioDispatcher) { lookup.invoke(resolvedUrl) }
+        }
+        if (bytes != null && bytes > 0L) {
+            onPageImageCached?.invoke(chapterId, index, rawUrl, resolvedUrl, bytes, header.width, header.height)
         }
     }
 
+    private suspend fun readDiskHeaderSize(key: String): ImageHeaderSize? =
+        kotlinx.coroutines.withContext(ioDispatcher) {
+            val cache = imageLoader.diskCache ?: return@withContext null
+            runCatching {
+                cache.openSnapshot(key)?.use { snap ->
+                    // okio Source is not closeable through use() on every target.
+                    val source = cache.fileSystem.source(snap.data)
+                    val probe = try {
+                        val buffer = Buffer()
+                        source.read(buffer, HEADER_PROBE_BYTES)
+                        buffer.readByteArray()
+                    } finally {
+                        source.close()
+                    }
+                    imageHeaderSize(probe)
+                }
+            }.getOrNull()
+        }
+
     private suspend fun diskAheadNearLimit(): Boolean = kotlinx.coroutines.withContext(ioDispatcher) {
         val cache = imageLoader.diskCache ?: return@withContext false
-        val max = cache.maxSize
-        max > 0L && cache.size >= max - (max / 10L)
+        // The Coil cap is 8 GiB; the limit the user set is what actually gets enforced.
+        val budget = diskBudgetBytes?.invoke()?.takeIf { it > 0L } ?: cache.maxSize
+        budget > 0L && cache.size >= budget - (budget / 10L)
     }
 
     private fun shouldScheduleLocked(key: ReaderImageKey, isSpeculative: Boolean): Boolean {
@@ -1136,8 +1194,9 @@ internal class ReaderImageController(
     }
 
     private fun recordAspectRatioLocked(url: String, ratio: Float) {
-        aspectRatiosByUrl.remove(url)
+        val previous = aspectRatiosByUrl.remove(url)
         aspectRatiosByUrl[url] = ratio
+        if (previous != ratio) _aspectRatioVersion.value += 1
         while (aspectRatiosByUrl.size > MAX_ASPECT_RATIO_ENTRIES) {
             val iter = aspectRatiosByUrl.entries.iterator()
             if (!iter.hasNext()) break
@@ -1200,3 +1259,67 @@ private class DecodedTileCache(private val budgetBytes: Long) {
         }
     }
 }
+
+/** Header probe budget: room for any single JPEG APPn segment that precedes the frame header. */
+private const val HEADER_PROBE_BYTES = 131_072L
+
+internal data class ImageHeaderSize(val width: Int, val height: Int) {
+    val aspectRatio: Float get() = width.toFloat() / height.toFloat()
+}
+
+/**
+ * Reads the pixel size out of a PNG or JPEG header only. EXIF rotation is not applied, so a rotated
+ * source keeps its unrotated ratio until its own decode records the real one. Other formats give null.
+ */
+internal fun imageHeaderSize(bytes: ByteArray): ImageHeaderSize? {
+    if (bytes.size >= 24 &&
+        bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
+        bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()
+    ) {
+        return sizeOrNull(readIntBe(bytes, 16), readIntBe(bytes, 20))
+    }
+    if (bytes.size >= 4 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()) {
+        var i = 2
+        while (i + 1 < bytes.size) {
+            if (bytes[i] != 0xFF.toByte()) {
+                i += 1
+                continue
+            }
+            val marker = bytes[i + 1].toInt() and 0xFF
+            // A fill byte is the prefix of the real marker that follows it.
+            if (marker == 0xFF) {
+                i += 1
+                continue
+            }
+            // Standalone markers carry no payload, so there is no length to skip.
+            if (marker == 0x00 || marker == 0x01 || marker in 0xD0..0xD8) {
+                i += 2
+                continue
+            }
+            if (marker == 0xD9 || marker == 0xDA) return null
+            if (i + 3 >= bytes.size) return null
+            // JPEG fields are 16 bit, unlike the 32 bit PNG fields.
+            val length = readShortBe(bytes, i + 2)
+            if (length < 2) return null
+            // Any SOFn frame header, except DHT (C4), JPG (C8) and DAC (CC).
+            if (marker in 0xC0..0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) {
+                if (i + 9 >= bytes.size) return null
+                return sizeOrNull(readShortBe(bytes, i + 7), readShortBe(bytes, i + 5))
+            }
+            i += 2 + length
+        }
+    }
+    return null
+}
+
+private fun readShortBe(bytes: ByteArray, offset: Int): Int =
+    ((bytes[offset].toInt() and 0xFF) shl 8) or (bytes[offset + 1].toInt() and 0xFF)
+
+private fun readIntBe(bytes: ByteArray, offset: Int): Int =
+    ((bytes[offset].toInt() and 0xFF) shl 24) or
+        ((bytes[offset + 1].toInt() and 0xFF) shl 16) or
+        ((bytes[offset + 2].toInt() and 0xFF) shl 8) or
+        (bytes[offset + 3].toInt() and 0xFF)
+
+private fun sizeOrNull(width: Int, height: Int): ImageHeaderSize? =
+    if (width > 0 && height > 0) ImageHeaderSize(width, height) else null

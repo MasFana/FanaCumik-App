@@ -1598,7 +1598,8 @@ private fun WebtoonReaderViewport(
                                 }
                             }
                         } else {
-                            val placeholderRatio = remember(item.url, imgState) {
+                            val aspectRatioVersion = imageController.aspectRatioVersion.collectAsState().value
+                            val placeholderRatio = remember(item.url, imgState, aspectRatioVersion) {
                                 imageController.cachedAspectRatio(item.url)?.takeIf { it.isFinite() && it > 0f } ?: (2f / 3f)
                             }
                             Box(
