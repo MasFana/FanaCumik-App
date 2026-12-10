@@ -17,6 +17,9 @@ import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import javax.imageio.ImageIO
 import kotlin.math.abs
@@ -760,6 +763,55 @@ class ReaderImageReuseTest {
             assertIs<PageImageState.Ready>(
                 controller.pageStates.value[ReaderImageKey(newer, size.width, size.height)],
             )
+        }
+    }
+
+    @Test
+    fun `prefetch keeps three pages ahead with two speculative fetches in flight`() = runBlocking<Unit> {
+        val png = makePngBytes(720, 1200)
+        val hits = java.util.concurrent.ConcurrentHashMap<Int, AtomicInteger>()
+        val openRequests = AtomicInteger(0)
+        val maxOpenRequests = AtomicInteger(0)
+        val gate = CountDownLatch(3)
+        withReaderImageEnv(
+            tempPrefix = "fana-img-prefetch-depth",
+            configureServer = { server ->
+                // Handler threads must be able to overlap, or the fetches cannot run concurrently.
+                server.executor = Executors.newFixedThreadPool(4) { runnable ->
+                    Thread(runnable).apply { isDaemon = true }
+                }
+                for (i in 0 until 6) {
+                    server.createContext("/p$i.png") { ex ->
+                        hits.computeIfAbsent(i) { AtomicInteger() }.incrementAndGet()
+                        maxOpenRequests.updateAndGet { max -> maxOf(max, openRequests.incrementAndGet()) }
+                        runCatching { gate.await(5, TimeUnit.SECONDS) }
+                        openRequests.decrementAndGet()
+                        ex.responseHeaders.add("Content-Type", "image/png")
+                        ex.sendResponseHeaders(200, png.size.toLong())
+                        ex.responseBody.use { it.write(png) }
+                        ex.close()
+                    }
+                }
+            },
+        ) { port, controller ->
+            val urls = (0 until 6).map { "http://127.0.0.1:$port/p$it.png" }
+            val size = computeBucketedImageSize(720, 1280, ReaderMode.WEBTOON)
+            controller.updatePlan(
+                chapterId = "ch1",
+                sequence = 1,
+                pages = urls,
+                visibleIndices = listOf(1),
+                viewportCenterIndex = 1f,
+                targetSize = size,
+                prefetchEnabled = true,
+                nextChapterId = null,
+                nextChapterFirstPageUrl = null,
+            )
+
+            awaitCondition("visible page and two prefetches run at the same time") { maxOpenRequests.get() >= 3 }
+            awaitCondition("three pages past the viewport are prefetched") {
+                listOf(2, 3, 4).all { (hits[it]?.get() ?: 0) >= 1 }
+            }
         }
     }
 }

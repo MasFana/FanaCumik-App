@@ -116,8 +116,8 @@ internal class ReaderImageController(
     private val httpClient: HttpClient? = null,
 ) {
     companion object {
-        const val MAX_ACTIVE_JOBS = 2
-        const val MAX_SPECULATIVE_JOBS = 1
+        const val MAX_ACTIVE_JOBS = 3
+        const val MAX_SPECULATIVE_JOBS = 2
         const val MAX_HD_JOBS = 2
         private const val MAX_ASPECT_RATIO_ENTRIES = 256
     }
@@ -297,7 +297,7 @@ internal class ReaderImageController(
                 val maxVisible = sortedVisible.max()
                 val minVisible = sortedVisible.min()
                 val speculativeIndices = buildList {
-                    for (offset in 1..2) {
+                    for (offset in 1..3) {
                         val f = maxVisible + offset
                         if (f in pages.indices) add(f)
                     }

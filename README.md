@@ -106,6 +106,7 @@ fana-cumik-windows-x64.exe
 ### New in 1.2.3: Auto-Scroll and Chapter Recovery
 
 - Desktop auto-scroll pauses on pointer release or when the reader window stops, not when it only loses focus.
+- The reader keeps three pages loaded ahead of the viewport, so a page is usually decoded before you scroll to it.
 - Android and desktop retry stalled chapter requests after dropping idle connections. No app restart or Wi-Fi toggle is needed for this type of stall.
 
 ### New in 1.2.2: Connections That Survive a Long Read
