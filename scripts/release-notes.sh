@@ -29,7 +29,7 @@ fi
 cat <<'EOF'
 ## Fana Cumik Release
 
-Kotlin Multiplatform manga and webtoon reader for **Android** and **Desktop**, backed by [`MasFana/FanaCumik-API`](https://github.com/MasFana/FanaCumik-API).
+Kotlin Multiplatform manga and webtoon reader for **Android**, **Desktop** and the browser.
 
 EOF
 
@@ -39,7 +39,7 @@ cat <<'EOF'
 ### Direct Latest Downloads
 - **Android APK (API 24+):** [`fana-cumik-android-release.apk`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-android-release.apk)
 - **Android App Bundle:** [`fana-cumik-android-release.aab`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-android-release.aab)
-- **Android obfuscation map (retrace crash traces):** [`fana-cumik-mapping.zip`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-mapping.zip) — `retrace -verbose fana-cumik-mapping.zip trace.txt`
+- **Android obfuscation map (retrace crash traces):** [`fana-cumik-mapping.zip`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-mapping.zip) for `retrace -verbose fana-cumik-mapping.zip trace.txt`
 - **Desktop JAR (Java 21+):** [`fana-cumik-desktop.jar`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-desktop.jar)
 - **Desktop Linux x64 AppImage:** [`fana-cumik-linux-x64.AppImage`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-linux-x64.AppImage)
 - **Desktop Linux x64 Bundle:** [`fana-cumik-linux-x64.tar.xz`](https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-linux-x64.tar.xz)

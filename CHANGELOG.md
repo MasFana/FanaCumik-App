@@ -10,7 +10,7 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 - **Sources and listings survive an offline start**: the source list and the last titles page are kept in the on-device cache, and a pull-to-refresh with no network answers from that copy instead of an error screen.
 ### Reading History
 - Deleting an entry updates the list in place: no re-list, no refresh spinner, and no extra page fetched because the list got shorter.
-- **Resume opens the chapter you saved**: a race between the saved chapter and the freshly fetched chapter list could tag the webtoon segment with the newest chapter's index, so a resume — and the checkpoint it then wrote — jumped to the latest release.
+- **Resume opens the chapter you saved**: a race between the saved chapter and the freshly fetched chapter list could tag the webtoon segment with the newest chapter's index, so a resume, and the checkpoint it then wrote, jumped to the latest release.
 - **A saved chapter reaches History before it is read**: downloading a chapter of a series with no reading history now lists that series in History (and the continue-reading card) at the saved chapter, with a "Saved offline" marker; an existing checkpoint is never overwritten.
 - **History reaches the downloads**: the History menu opens the storage screen, where saved chapters can be read or deleted, and deleting a history entry keeps the saved chapter and its metadata.
 - Deleting a saved chapter (or a whole saved series) from the storage screen also drops its History row when that entry was never read, so History no longer lists a chapter whose files are gone; the bulk **Clear saved** and **Clear all** actions do the same across the library, and a chapter you have read always keeps its row and progress.
@@ -33,7 +33,7 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 ### Reader
 - **A page cancelled by a cache clear loads again**: the image planner used to leave visible pages on an endless spinner after the cache-clear hook cancelled their jobs, recoverable only by scrolling or restarting the app; it now re-arms the plan for the pages still on screen.
 ### Network
-- **Long reading sessions keep reusing connections**: the 20 s API budget was applied as a per-request engine timeout, and every distinct value made Ktor build — then abandon on cache eviction — a fresh HTTP client with its own dispatcher and connection pool. The budget now caps each attempt as a coroutine, so one client, one pool and keep-alive survive the whole session.
+- **Long reading sessions keep reusing connections**: the 20 s API budget was applied as a per-request engine timeout, and every distinct value made Ktor build a fresh HTTP client with its own dispatcher and connection pool, then abandon it on cache eviction. The budget now caps each attempt as a coroutine, so one client, one pool and keep-alive survive the whole session.
 - **Switching networks recovers immediately**: Android drops the idle connection pool when a network appears or disappears, so a wifi ↔ mobile switch no longer leaves dead pooled sockets to time out first.
 
 ## [1.2.1] - 2026-12-09
