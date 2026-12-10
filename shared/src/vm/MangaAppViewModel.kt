@@ -531,10 +531,14 @@ internal class MangaAppViewModel(
 
         if (topRoute == AppRoute.Sources || topRoute == AppRoute.History) {
             latestHistoryDirty = false
-            val latest = runCatching { services.history.latestGlobal() }.getOrNull()
-            _browse.update { it.copy(latestHistory = latest) }
-            if (latest != null) {
-                syncHistoryChapters(listOf(latest), explicitPull = false)
+            // The History screen patches its own list on delete/clear/metadata writes; re-listing it
+            // here would show a refresh spinner and drop the pages the user already scrolled to.
+            if (topRoute == AppRoute.Sources) {
+                val latest = runCatching { services.history.latestGlobal() }.getOrNull()
+                _browse.update { it.copy(latestHistory = latest) }
+                if (latest != null) {
+                    syncHistoryChapters(listOf(latest), explicitPull = false)
+                }
             }
         } else {
             latestHistoryDirty = true
@@ -583,10 +587,6 @@ internal class MangaAppViewModel(
                     _reader.update { it.copy(historyByChapterId = map) }
                 }
             }
-        }
-
-        if (topRoute == AppRoute.History) {
-            loadHistory(refresh = true)
         }
     }
 
@@ -1682,8 +1682,11 @@ internal class MangaAppViewModel(
 
         manifestJob = viewModelScope.launch {
             _reader.update { cur ->
+                // The seed list can be replaced by the authoritative one while pages load; resolve
+                // the chapter's live index so a stale seed index cannot point at another chapter.
+                val liveIndex = cur.chapters.indexOfFirst { it.id == chapter.id }.takeIf { it >= 0 } ?: chapterIndex
                 cur.copy(
-                    currentChapterIndex = chapterIndex,
+                    currentChapterIndex = liveIndex,
                     content = ChapterContent.Loading(),
                     currentPageIndex = 0,
                     zoomActive = false,
@@ -1743,7 +1746,13 @@ internal class MangaAppViewModel(
                         currentPageIndex = restore.pageIndex,
                         restore = restore,
                         chromeVisible = if (preserveChromeHidden) cur.chromeVisible else true,
-                        webtoonSegments = listOf(ReaderChapterSegment(chapterIndex = chapterIndex, chapter = chapter, content = SegmentContent.Ready(pages))),
+                        webtoonSegments = listOf(
+                            ReaderChapterSegment(
+                                chapterIndex = cur.currentChapterIndex,
+                                chapter = cur.currentChapter ?: chapter,
+                                content = SegmentContent.Ready(pages),
+                            ),
+                        ),
                     )
                 }
             } catch (e: CancellationException) {
@@ -2907,6 +2916,37 @@ internal class MangaAppViewModel(
         val key = _details.value.mangaKey ?: return
         viewModelScope.launch {
             services.cacheManager.deleteLocalChapter(key, chapterId)
+            dropUnreadHistory(key.sourceId, key.mangaId, setOf(chapterId))
+        }
+    }
+
+    /**
+     * A download with no reading yet writes a History row so the chapter is reachable; deleting the
+     * saved files would leave it pointing at nothing, so drop the row while it is still unread.
+     * Passing null chapter ids drops every unread row of the series (used when the whole series is deleted).
+     */
+    private suspend fun dropUnreadHistory(
+        sourceId: String,
+        mangaId: String,
+        chapterIds: Set<String>?,
+    ) {
+        val entries = runCatching { services.history.entriesForManga(sourceId, mangaId) }.getOrNull().orEmpty()
+        for ((chapterId, row) in entries) {
+            if (chapterIds != null && chapterId !in chapterIds) continue
+            if (row.completed || row.pageIndex > 0 || row.offsetFraction > 0f) continue
+            runCatching { services.history.deleteEntry(sourceId, mangaId, chapterId) }
+        }
+    }
+
+    /**
+     * Bulk cleanup for a full saved-chapters wipe: only unread rows can describe a downloaded chapter.
+     * Newest first, which is where a download's row always sits (it is written when the file finishes).
+     */
+    private suspend fun dropAllUnreadHistory() {
+        val rows = runCatching { services.history.listRecent(limit = 500) }.getOrNull().orEmpty()
+        for (row in rows) {
+            if (row.completed || row.pageIndex > 0 || row.offsetFraction > 0f) continue
+            runCatching { services.history.deleteEntry(row.sourceId, row.mangaId, row.chapterId) }
         }
     }
 
@@ -2934,6 +2974,7 @@ internal class MangaAppViewModel(
         val key = _details.value.mangaKey ?: return
         viewModelScope.launch {
             services.cacheManager.deleteLocalSeries(key)
+            dropUnreadHistory(key.sourceId, key.mangaId, null)
         }
     }
 
@@ -2999,6 +3040,7 @@ internal class MangaAppViewModel(
             patchSnapshot = { snap -> patchSnapshotRemoveChapter(snap, sourceId, mangaId, chapterId) },
         ) {
             services.cacheManager.deleteCachedChapter(sourceId, mangaId, chapterId)
+            dropUnreadHistory(sourceId, mangaId, setOf(chapterId))
         }
     }
 
@@ -3013,6 +3055,7 @@ internal class MangaAppViewModel(
             patchSnapshot = { snap -> patchSnapshotRemoveSeries(snap, sourceId, mangaId) },
         ) {
             services.cacheManager.deleteCachedSeries(sourceId, mangaId)
+            dropUnreadHistory(sourceId, mangaId, null)
         }
     }
 
@@ -3060,6 +3103,7 @@ internal class MangaAppViewModel(
             feedbackOnError = "Could not delete saved chapters.",
         ) {
             services.clearLocalChapters().getOrThrow()
+            dropAllUnreadHistory()
         }
     }
 
@@ -3070,6 +3114,7 @@ internal class MangaAppViewModel(
             feedbackOnError = "Could not clear caches.",
         ) {
             services.clearAllCaches().getOrThrow()
+            dropAllUnreadHistory()
         }
     }
 

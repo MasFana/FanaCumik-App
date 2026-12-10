@@ -272,6 +272,8 @@ internal class CacheManager(
     private val repositoryProvider: () -> MangaRepository,
     private val httpClient: HttpClient,
     private val clockMs: () -> Long = { currentTimeMillis() },
+    /** Called after a chapter's pages are fully saved; lets history list a manga saved before it was read. */
+    private val onChapterDownloaded: suspend (LocalChapterManifest) -> Unit = {},
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -1595,6 +1597,7 @@ internal class CacheManager(
                                 chapterId = chapter.id,
                                 state = ChapterDownloadState.Completed(downloadedPages = existingManifest.pages.size, totalPages = existingManifest.totalPages.coerceAtLeast(existingManifest.pages.size)),                            ),
                         )
+                        runCatching { onChapterDownloaded(existingManifest) }
                         return
                     }
                 }
@@ -1776,6 +1779,7 @@ internal class CacheManager(
                 )
             }
             manifestStore.upsertCachedImages(imageRecords)
+            runCatching { onChapterDownloaded(finalManifest) }
         } catch (e: CancellationException) {
             clearNonCompletedProgress(mangaKey, chapter.id)
             throw e

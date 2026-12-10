@@ -3,6 +3,17 @@
 All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented in this file.
 
 ## [Unreleased]
+
+## [1.2.4] - 2026-12-11
+
+### Offline & Cache
+- **Sources and listings survive an offline start**: the source list and the last titles page are kept in the on-device cache, and a pull-to-refresh with no network answers from that copy instead of an error screen.
+### Reading History
+- Deleting an entry updates the list in place: no re-list, no refresh spinner, and no extra page fetched because the list got shorter.
+- **Resume opens the chapter you saved**: a race between the saved chapter and the freshly fetched chapter list could tag the webtoon segment with the newest chapter's index, so a resume — and the checkpoint it then wrote — jumped to the latest release.
+- **A saved chapter reaches History before it is read**: downloading a chapter of a series with no reading history now lists that series in History (and the continue-reading card) at the saved chapter, with a "Saved offline" marker; an existing checkpoint is never overwritten.
+- **History reaches the downloads**: the History menu opens the storage screen, where saved chapters can be read or deleted, and deleting a history entry keeps the saved chapter and its metadata.
+- Deleting a saved chapter (or a whole saved series) from the storage screen also drops its History row when that entry was never read, so History no longer lists a chapter whose files are gone; the bulk **Clear saved** and **Clear all** actions do the same across the library, and a chapter you have read always keeps its row and progress.
 ### Reader
 - **The next chapter is ready before you reach it**: reading near the end of a chapter fetches the rest of it and the whole next one into the on-device cache without drawing them, so a chapter boundary costs nothing to cross. Only a newer chapter you have not finished is fetched.
 - **The prefetch keeps out of the way**: it waits while a visible page is loading and stops when the cache budget is full, so it never competes with what is on screen.

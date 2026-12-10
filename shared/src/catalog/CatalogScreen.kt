@@ -1783,6 +1783,8 @@ internal fun HistoryScreen(
     onDeleteEntry: (HistoryCheckpoint) -> Unit,
     onClearHistory: () -> Unit,
     onRefresh: () -> Unit = onRetry,
+    onOpenDownloads: () -> Unit = {},
+    downloadedMangas: Set<MangaKey> = emptySet(),
 ) {
     var confirmClear by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
@@ -1805,7 +1807,8 @@ internal fun HistoryScreen(
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
             .distinctUntilChanged()
             .collect { last ->
-                if (last != null && last >= filteredItems.lastIndex - 5) {
+                // A delete shrinks the list and re-emits here; only a user scroll may fetch more.
+                if (last != null && listState.isScrollInProgress && last >= filteredItems.lastIndex - 5) {
                     onLoadMore()
                 }
             }
@@ -1854,6 +1857,13 @@ internal fun HistoryScreen(
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false },
                         ) {
+                            DropdownMenuItem(
+                                text = { Text("Saved chapters") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onOpenDownloads()
+                                },
+                            )
                             DropdownMenuItem(
                                 text = { Text("Clear history") },
                                 onClick = {
@@ -2050,6 +2060,14 @@ internal fun HistoryScreen(
                                                             style = MaterialTheme.typography.labelSmall,
                                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                         )
+                                                        if (MangaKey(entry.sourceId, entry.mangaId) in downloadedMangas) {
+                                                            Icon(
+                                                                imageVector = AppIcons.Download,
+                                                                contentDescription = "Saved offline",
+                                                                tint = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.size(14.dp),
+                                                            )
+                                                        }
                                                     }
                                                     val progress = if (entry.completed) {
                                                         1f

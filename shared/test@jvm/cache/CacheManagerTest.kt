@@ -591,6 +591,7 @@ class CacheManagerTest {
         port = server.address.port
 
         val historyStore = ReadingHistory(tempDir.resolve("test-history.db").toString())
+        val downloadedManifests = Collections.synchronizedList(mutableListOf<LocalChapterManifest>())
         try {
             lateinit var repository: MangaRepository
             val cacheManager = CacheManager(
@@ -603,6 +604,7 @@ class CacheManagerTest {
                 repositoryProvider = { repository },
                 httpClient = httpClient,
                 clockMs = { nowMs.get() },
+                onChapterDownloaded = { downloadedManifests += it },
             )
             val api = MangaApi(httpClient, Url("http://127.0.0.1:$port/"))
             repository = MangaRepository(
@@ -647,6 +649,10 @@ class CacheManagerTest {
             awaitCondition("ch1 local download completes") {
                 cacheManager.localCompletedChapters.value[mangaKey]?.get("ch1")?.isCompleted == true
             }
+            awaitCondition("ch1 download reported to history") { downloadedManifests.isNotEmpty() }
+            assertEquals("ch1", downloadedManifests.first().chapterId)
+            assertEquals("Offline Manga", downloadedManifests.first().mangaTitle)
+            assertEquals(2, downloadedManifests.first().totalPages)
             assertTrue(cacheManager.downloadProgress.value.isEmpty())
 
             assertTrue("/sources/src1/pages" in requestedPaths)

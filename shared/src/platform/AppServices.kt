@@ -22,6 +22,7 @@ import com.masfana.fanacumik.data.CachePolicy
 import com.masfana.fanacumik.data.DanglingPruneResult
 import com.masfana.fanacumik.data.DnsConfig
 import com.masfana.fanacumik.data.DnsSettings
+import com.masfana.fanacumik.data.HistoryCheckpoint
 import com.masfana.fanacumik.data.HistoryStore
 import com.masfana.fanacumik.data.ImageUrls
 import com.masfana.fanacumik.data.MangaApi
@@ -241,6 +242,28 @@ internal class AppServices(
         metadataDiskCacheProvider = { metadataDiskCache },
         repositoryProvider = { repository },
         httpClient = httpClient,
+        onChapterDownloaded = { chapter ->
+            // A saved chapter is worth resuming, so History lists it at that chapter until it is read;
+            // an existing checkpoint is the user's real position and stays untouched.
+            if (history.latestForManga(chapter.sourceId, chapter.mangaId) == null) {
+                history.upsertCheckpoint(
+                    HistoryCheckpoint(
+                        sourceId = chapter.sourceId,
+                        mangaId = chapter.mangaId,
+                        chapterId = chapter.chapterId,
+                        mangaTitle = chapter.mangaTitle,
+                        chapterTitle = chapter.chapterTitle,
+                        pageIndex = 0,
+                        pageCount = chapter.totalPages,
+                        offsetFraction = 0f,
+                        completed = false,
+                        updatedAtMs = chapter.updatedAtMs,
+                        coverUrl = chapter.coverUrl,
+                        chapterNumber = chapter.chapterNumber,
+                    ),
+                )
+            }
+        },
     )
 
     val preferences: ReaderPreferences = ReaderPreferences(

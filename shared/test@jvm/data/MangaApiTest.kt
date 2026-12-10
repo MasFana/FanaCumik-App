@@ -535,4 +535,62 @@ class MangaApiTest {
             server.stop(0)
         }
     }
+
+    @Test
+    fun `sources and listings fall back to the disk cache offline`() = runBlocking<Unit> {
+        val tempDir = Files.createTempDirectory("fana-listing-offline")
+        val nowMs = AtomicLong(1_000_000L)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { ex ->
+            val body = when (ex.requestURI.rawPath) {
+                "/sources" -> """{"sources":[{"id":"mangadex","name":"MangaDex"}]}"""
+                "/sources/mangadex/latest" ->
+                    """[{"id":"m1","title":"Rock","cover":"https://img.example/c.png","sourceId":"mangadex"}]"""
+                else -> null
+            }
+            if (body == null) {
+                ex.sendResponseHeaders(404, -1)
+            } else {
+                val bytes = body.toByteArray()
+                ex.responseHeaders.add("Cache-Control", "public, max-age=60")
+                ex.sendResponseHeaders(200, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+            ex.close()
+        }
+        server.start()
+        val client = createClient()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val diskCache = DiskCache.Builder()
+            .directory(tempDir.toString().toPath())
+            .maxSizeBytes(4L * 1024L * 1024L)
+            .build()
+        try {
+            val api = MangaApi(client, Url("http://127.0.0.1:${server.address.port}/"))
+            val repo = MangaRepository(api, diskCache, scope) { nowMs.get() }
+            assertEquals("MangaDex", repo.sources().value.single().name)
+            assertEquals("m1", repo.latest("mangadex", 1).value.single().id)
+            server.stop(0)
+            nowMs.addAndGet(120_000L)
+
+            val cachedSources = repo.sources()
+            assertTrue(cachedSources.isStaleSavedData)
+            assertEquals("MangaDex", cachedSources.value.single().name)
+            val forcedSources = repo.sources(forceRefresh = true)
+            assertTrue(forcedSources.isStaleSavedData)
+            assertEquals("MangaDex", forcedSources.value.single().name)
+
+            val cachedListing = repo.latest("mangadex", 1)
+            assertTrue(cachedListing.isStaleSavedData)
+            assertEquals("m1", cachedListing.value.single().id)
+            val forcedListing = repo.latest("mangadex", 1, forceRefresh = true)
+            assertTrue(forcedListing.isStaleSavedData)
+            assertEquals("m1", forcedListing.value.single().id)
+        } finally {
+            scope.cancel()
+            client.close()
+            diskCache.shutdown()
+            tempDir.toFile().deleteRecursively()
+        }
+    }
 }

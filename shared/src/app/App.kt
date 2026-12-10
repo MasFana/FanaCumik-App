@@ -239,6 +239,7 @@ fun App() {
                         val sources by remember(vm) {
                             vm.browse.map { it.sources }.distinctUntilChanged()
                         }.collectAsState(initial = vm.browse.value.sources)
+                        val localCompletedState = vm.localCompletedDownloads.collectAsState()
                         HistoryScreen(
                             state = historyState,
                             sources = sources,
@@ -255,6 +256,8 @@ fun App() {
                             onResumeEntry = vm::openFromHistory,
                             onClearHistory = vm::clearHistory,
                             onDeleteEntry = vm::deleteHistoryEntry,
+                            onOpenDownloads = vm::openCacheManager,
+                            downloadedMangas = localCompletedState.value.keys,
                         )
                     }
                     is AppRoute.Details -> {

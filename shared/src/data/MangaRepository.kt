@@ -26,8 +26,8 @@ internal enum class CachePolicy(
     val freshTtlMs: Long,
     val diskBacked: Boolean,
 ) {
-    SOURCES(freshTtlMs = 24L * 60 * 60 * 1000L, diskBacked = false),
-    LISTING(freshTtlMs = 5L * 60 * 1000L, diskBacked = false),
+    SOURCES(freshTtlMs = 24L * 60 * 60 * 1000L, diskBacked = true),
+    LISTING(freshTtlMs = 5L * 60 * 1000L, diskBacked = true),
     DETAILS(freshTtlMs = 60L * 60 * 1000L, diskBacked = true),
     PAGES(freshTtlMs = 10L * 60 * 1000L, diskBacked = true),
 }
@@ -328,10 +328,19 @@ internal class MangaRepository(
             }
             throw e
         } catch (e: ApiException) {
-            val canUseStale = staleFallback != null &&
-                (e is ApiException.ConnectionError || e is ApiException.TemporarySourceFailure)
-            if (canUseStale) {
-                RepoResult(staleFallback, isStaleSavedData = true)
+            val offline = e is ApiException.ConnectionError || e is ApiException.TemporarySourceFailure
+            // A forced refresh skips the disk read above, so a reload while offline still answers
+            // from the last saved copy instead of blanking the screen.
+            if (offline && staleFallback == null && policy.diskBacked) {
+                staleFallback = when (val diskRead = readDiskEntry(key, call.decode, isEmptyValue)) {
+                    is DiskRead.Fresh -> diskRead.value
+                    is DiskRead.Stale -> diskRead.value
+                    DiskRead.Miss -> null
+                }
+            }
+            val fallback = staleFallback
+            if (offline && fallback != null) {
+                RepoResult(fallback, isStaleSavedData = true)
             } else {
                 throw e
             }
