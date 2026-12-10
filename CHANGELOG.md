@@ -3,6 +3,11 @@
 All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented in this file.
 
 ## [Unreleased]
+### Reader
+- **The next chapter is ready before you reach it**: reading near the end of a chapter fetches the rest of it and the whole next one into the on-device cache without drawing them, so a chapter boundary costs nothing to cross. Only a newer chapter you have not finished is fetched.
+- **The prefetch keeps out of the way**: it waits while a visible page is loading and stops when the cache budget is full, so it never competes with what is on screen.
+- **A page reserves its space before it decodes**: the placeholder takes its shape from the first bytes of the downloaded file, so pages no longer jump as they appear, and prefetched pages are counted against the cache budget like pages you have read, so the eviction can reclaim them.
+- **Opening a chapter at its last page still fills the next one**: a resume straight onto the final page used to skip the download entirely; it now arms it at once, and the fetch starts from the next chapter's first page instead of leaving a gap.
 
 ## [1.2.3] - 2026-12-10
 
