@@ -21,7 +21,7 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 - **Opening a chapter at its last page still fills the next one**: a resume straight onto the final page used to skip the download entirely; it now arms it at once, and the fetch starts from the next chapter's first page instead of leaving a gap.
 - **Auto-scroll no longer freezes once it starts**: starting playback rebuilds the plan behind the images, so the page just past the viewport is requested and the hold playback waits on resolves. On a metered connection, where nothing is prefetched, it used to stop at the first hold with no way back but a touch of the screen.
 - **Auto-scroll starts on a page that is still decoding**: the button only refuses a page that already failed, so a slow page no longer makes the tap do nothing.
-- **A chapter sliced into single panels reads without jumping**: the reader reads each page's size out of its own header a few kilobytes at a time, just ahead of the viewport, so a panel that is only a sliver reserves its real height instead of the default placeholder. Webtoon mode only, forward only.
+- **A chapter sliced into single panels reads without jumping**: the reader reads each page's size out of its own header a few kilobytes at a time, just ahead of the viewport, so a panel that is only a sliver reserves its real height instead of the default placeholder. Webtoon mode only, forward only, and only where nothing is prefetched: with prefetch on, the queue that fills the cache records each size as the page lands, and probing beside it would only compete with those downloads.
 
 ## [1.2.3] - 2026-12-10
 

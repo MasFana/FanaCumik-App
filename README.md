@@ -229,7 +229,7 @@ See [`docs/RELEASE_PLAN.md`](docs/RELEASE_PLAN.md) for the GitHub Release publis
 - **Saved chapters leave no dead history row**: deleting a chapter or a whole saved series, or using **Clear saved** or **Clear all**, drops History rows for chapters that were never read. A chapter you have read keeps its row and progress.
 - **The next chapter downloads while you read**: pages past the viewport are fetched into the on-device cache without being drawn, the fetch waits while a visible page is loading, each page reserves its space before it decodes, and a chapter opened straight onto its last page still arms the next one.
 - **Auto-scroll keeps playing**: starting playback rebuilds the image plan, so the page it waits on is requested instead of leaving playback parked, and a page that is still decoding no longer makes the button do nothing.
-- **Panel-sized chapters stop jumping**: the reader reads each page's size from its own header just ahead of the viewport, so a slice that is only a sliver tall reserves its real height instead of the tall default placeholder.
+- **Panel-sized chapters stop jumping**: on mobile data, where nothing is prefetched, the reader reads each page's size from its own header just ahead of the viewport, so a slice that is only a sliver tall reserves its real height instead of the tall default placeholder.
 - [1.2.4 release notes](https://masfana.github.io/FanaCumik-App/#release-notes) and the [changelog](CHANGELOG.md)
 
 </details>

@@ -370,7 +370,7 @@ internal class ReaderImageController(
                 lastViewportCenterIndex = viewportCenterIndex
                 lastHdTilesEnabled = hdTilesEnabled
                 armDiskAheadLocked(chapterId, lastPlanPages ?: pages, lastNextChapterId, lastNextChapterPages, generation)
-                armAspectProbesLocked(chapterId, lastPlanPages ?: pages, visibleIndices, generation)
+                armAspectProbesLocked(chapterId, lastPlanPages ?: pages, visibleIndices, prefetchEnabled, generation)
                 return
             }
             if (currentChapterId != chapterId) {
@@ -460,7 +460,7 @@ internal class ReaderImageController(
 
             publishStatesLocked()
             armDiskAheadLocked(chapterId, pages, nextChapterId, nextChapterPages, generation)
-            armAspectProbesLocked(chapterId, pages, visibleIndices, generation)
+            armAspectProbesLocked(chapterId, pages, visibleIndices, prefetchEnabled, generation)
         }
 
         for (job in jobsToCancel) {
@@ -695,9 +695,18 @@ internal class ReaderImageController(
      * Reads the pixel size of the pages just past the viewport with a ranged request, so a webtoon
      * placeholder reserves the page's real height and the strip stops jumping when the page lands.
      * Webtoon only: the paged reader draws a whole page per screen and its placeholder is the viewport.
+     * Prefetch only: the queue that fills the cache records each page's size as it lands, so probing
+     * beside it would just add ranged requests competing with those downloads. With prefetch off
+     * (mobile data), nothing else fetches ahead and this is the only way the size is known in time.
      */
-    private fun armAspectProbesLocked(chapterId: String, pages: List<String>, visibleIndices: List<Int>, gen: Long) {
-        if (!hdTilesEnabled || httpClient == null) {
+    private fun armAspectProbesLocked(
+        chapterId: String,
+        pages: List<String>,
+        visibleIndices: List<Int>,
+        prefetchEnabled: Boolean,
+        gen: Long,
+    ) {
+        if (prefetchEnabled || !hdTilesEnabled || httpClient == null) {
             stopAspectProbesLocked()
             return
         }

@@ -67,7 +67,7 @@ class ReaderImageProbeTest {
         val pageBytes = makePngBytes(800, 1200)
         val sliverBytes = makePngBytes(800, 160)
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        for (index in 0 until 12) {
+        for (index in 0 until 60) {
             val bytes = if (index == 6) sliverBytes else pageBytes
             server.createContext("/p$index.png") { ex ->
                 servePng(
@@ -100,7 +100,7 @@ class ReaderImageProbeTest {
                 allowInsecureHttp = true,
                 httpClient = client,
             )
-            val urls = (0 until 12).map { "http://127.0.0.1:${server.address.port}/p$it.png" }
+            val urls = (0 until 60).map { "http://127.0.0.1:${server.address.port}/p$it.png" }
             val targetSize = computeBucketedImageSize(800, 1600, ReaderMode.WEBTOON)
             controller.setHdTilesEnabled(true)
 
@@ -109,7 +109,7 @@ class ReaderImageProbeTest {
             controller.updatePlan(
                 chapterId = "ch1",
                 sequence = 1,
-                pages = urls,
+                pages = urls.take(12),
                 visibleIndices = listOf(0),
                 viewportCenterIndex = 0f,
                 targetSize = targetSize,
@@ -135,6 +135,25 @@ class ReaderImageProbeTest {
             assertEquals(800f / 1200f, controller.cachedAspectRatio(urls[7]))
             assertEquals(0, fullHits["/p7.png"]?.get() ?: 0)
             assertEquals(0, fullHits["/p11.png"]?.get() ?: 0)
+
+            // With prefetch on, the download queue itself records each size as the page lands, so the
+            // probe must stay out of its way: the pages it would walk are fetched, never ranged.
+            val rangeHitsBeforePrefetch = rangeHits.values.sumOf { it.get() }
+            controller.updatePlan(
+                chapterId = "ch1",
+                sequence = 2,
+                pages = urls,
+                visibleIndices = listOf(0),
+                viewportCenterIndex = 0f,
+                targetSize = targetSize,
+                prefetchEnabled = true,
+                nextChapterId = null,
+                nextChapterPages = null,
+            )
+            awaitCondition("the queue fetches past the viewport") {
+                (fullHits["/p20.png"]?.get() ?: 0) > 0
+            }
+            assertEquals(0, rangeHits.values.sumOf { it.get() } - rangeHitsBeforePrefetch)
         } finally {
             server.stop(0)
             scope.cancel()

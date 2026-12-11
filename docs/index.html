@@ -1273,7 +1273,7 @@ java -jar fana-cumik-desktop.jar</pre>
                 <li><strong>Pages download ahead of the viewport</strong>: the rest of the current chapter and the next one are fetched into the on-device cache without being drawn.</li>
                 <li><strong>The fetch waits for visible pages</strong>: it holds back while a visible page is loading or the cache budget is full, so it does not compete with what is on screen.</li>
                 <li><strong>A page reserves its space before it decodes</strong>: placeholders take their shape from the first bytes, so pages stop jumping as they appear, and prefetched pages count against the cache budget so eviction can reclaim them.</li>
-                <li><strong>A chapter sliced into panels stops jumping</strong>: the reader reads each page's size from its own header just ahead of the viewport, so a slice that is only a sliver tall reserves its real height instead of the tall default placeholder.</li>
+                <li><strong>A chapter sliced into panels stops jumping</strong>: on mobile data, where nothing is prefetched, the reader reads each page's size from its own header just ahead of the viewport, so a slice that is only a sliver tall reserves its real height instead of the tall default placeholder.</li>
               </ul>
             </div>
           </div>
