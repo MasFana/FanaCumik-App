@@ -121,6 +121,11 @@ class ReaderImageProbeTest {
             awaitCondition("the sliver's size is probed from its header") {
                 controller.cachedAspectRatio(urls[6]) == 800f / 160f
             }
+            // The worker reads the window in batches, so a neighbour of a page it has already
+            // recorded is not necessarily done: wait for the end of the window it walks.
+            awaitCondition("the window ahead of the viewport is probed") {
+                controller.cachedAspectRatio(urls[11]) == 800f / 1200f
+            }
             // The very first page past the viewport matters most: with prefetch off nothing downloads
             // ahead of it, so an unsized placeholder there is the one the reader scrolls into next.
             assertEquals(800f / 1200f, controller.cachedAspectRatio(urls[1]))
