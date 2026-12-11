@@ -21,6 +21,11 @@ import com.masfana.fanacumik.platform.decodeHdWebtoonTiles
 import com.masfana.fanacumik.platform.decodedTileCacheBudgetBytes
 import com.masfana.fanacumik.platform.ioDispatcher
 import io.ktor.client.HttpClient
+import io.ktor.client.request.header
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.HttpHeaders
+import io.ktor.utils.io.readAvailable
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -129,6 +134,12 @@ internal class ReaderImageController(
         /** Index range the decode window already covers below the viewport. */
         private const val DISK_AHEAD_WINDOW = 3
         private const val DISK_AHEAD_YIELD_MS = 25L
+        /** Pages past the viewport whose pixel size is read from a ranged request, and how far ahead. */
+        private const val PROBE_START_OFFSET = 1
+        private const val PROBE_WINDOW = 40
+        private const val MAX_PROBE_JOBS = 2
+        private const val PROBE_BYTES = 8 * 1024
+        private const val MAX_PROBED_URLS = 1024
     }
 
     private data class PlannedTask(
@@ -170,6 +181,11 @@ internal class ReaderImageController(
     private var lastNextChapterPages: List<String>? = null
     private var diskAheadJob: Job? = null
     private var diskAheadToken: Int = 0
+    private var probeJob: Job? = null
+    private var probeToken: Int = 0
+    private var probeCursor: Int = 0
+    private var probeChapterId: String? = null
+    private val probedUrls = HashSet<String>()
     private var diskAheadChapterId: String? = null
     private var diskAheadCursor: Int = 0
     private val failedDiskAheadUrls = HashSet<String>()
@@ -354,6 +370,7 @@ internal class ReaderImageController(
                 lastViewportCenterIndex = viewportCenterIndex
                 lastHdTilesEnabled = hdTilesEnabled
                 armDiskAheadLocked(chapterId, lastPlanPages ?: pages, lastNextChapterId, lastNextChapterPages, generation)
+                armAspectProbesLocked(chapterId, lastPlanPages ?: pages, visibleIndices, generation)
                 return
             }
             if (currentChapterId != chapterId) {
@@ -443,6 +460,7 @@ internal class ReaderImageController(
 
             publishStatesLocked()
             armDiskAheadLocked(chapterId, pages, nextChapterId, nextChapterPages, generation)
+            armAspectProbesLocked(chapterId, pages, visibleIndices, generation)
         }
 
         for (job in jobsToCancel) {
@@ -595,6 +613,7 @@ internal class ReaderImageController(
             generation += 1L
             lastPlanPages = null
             stopDiskAheadLocked()
+            stopAspectProbesLocked()
             lastPlan = emptyList()
             desiredKeys = emptySet()
             lastViewportCenterIndex = Float.NaN
@@ -671,6 +690,104 @@ internal class ReaderImageController(
             }
         }
     }
+
+    /**
+     * Reads the pixel size of the pages just past the viewport with a ranged request, so a webtoon
+     * placeholder reserves the page's real height and the strip stops jumping when the page lands.
+     * Webtoon only: the paged reader draws a whole page per screen and its placeholder is the viewport.
+     */
+    private fun armAspectProbesLocked(chapterId: String, pages: List<String>, visibleIndices: List<Int>, gen: Long) {
+        if (!hdTilesEnabled || httpClient == null) {
+            stopAspectProbesLocked()
+            return
+        }
+        val start = (visibleIndices.maxOrNull() ?: return) + PROBE_START_OFFSET
+        if (probeChapterId != chapterId) {
+            stopAspectProbesLocked()
+            probeChapterId = chapterId
+            probeCursor = start
+        } else if (start > probeCursor) {
+            // Pages behind the viewport were already probed on the way down.
+            probeCursor = start
+        }
+        if (probeJob == null && probeCursor <= pages.lastIndex) {
+            val token = ++probeToken
+            val from = probeCursor
+            probeJob = scope.launch { runAspectProbes(token, gen, pages, from) }
+        }
+    }
+
+    private fun stopAspectProbesLocked() {
+        probeJob?.cancel()
+        probeJob = null
+        probeToken += 1
+    }
+
+    private suspend fun runAspectProbes(token: Int, gen: Long, pages: List<String>, from: Int) {
+        val limit = minOf(pages.size, from + PROBE_WINDOW)
+        var cursor = from
+        try {
+            while (cursor < limit) {
+                if (generation != gen) return
+                val end = minOf(cursor + MAX_PROBE_JOBS - 1, limit - 1)
+                coroutineScope {
+                    for (i in cursor..end) {
+                        val url = pages[i]
+                        val known = mutex.withLock {
+                            url in probedUrls || aspectRatiosByUrl.containsKey(url) || states.keys.any { it.url == url }
+                        }
+                        if (!known) launch { probeAspectRatio(token, gen, url) }
+                    }
+                }
+                cursor = end + 1
+                mutex.withLock { if (probeToken == token) probeCursor = cursor }
+            }
+        } finally {
+            mutex.withLock {
+                if (probeToken == token) {
+                    probeJob = null
+                    probeCursor = maxOf(probeCursor, cursor)
+                }
+            }
+        }
+    }
+
+    private suspend fun probeAspectRatio(token: Int, gen: Long, rawUrl: String) {
+        val client = httpClient ?: return
+        if (!allowInsecureHttp && !isValidHttpsImageUrl(rawUrl)) return
+        val header = runCatching { readRemoteHeaderSize(client, ImageUrls.resolve(rawUrl)) }.getOrNull()
+        mutex.withLock {
+            if (probeToken != token || generation != gen) return@withLock
+            if (probedUrls.size >= MAX_PROBED_URLS) probedUrls.clear()
+            probedUrls.add(rawUrl)
+            // A page already decoded recorded its own ratio; its placeholder is exact either way.
+            if (header != null && rawUrl !in aspectRatiosByUrl) {
+                recordAspectRatioLocked(rawUrl, pageAspectRatio(header.width, header.height))
+            }
+        }
+    }
+
+    /**
+     * `shortcut: one ranged read of [PROBE_BYTES]`; a JPEG whose metadata precedes the frame header by
+     * more than that keeps its unknown ratio and its default placeholder, as it had before probing.
+     * A server that ignores the range is abandoned after the same bytes, so the probe never pulls a
+     * whole page.
+     */
+    private suspend fun readRemoteHeaderSize(client: HttpClient, resolvedUrl: String): ImageHeaderSize? =
+        client.prepareGet(resolvedUrl) {
+            header(HttpHeaders.Range, "bytes=0-${PROBE_BYTES - 1}")
+        }.execute { response ->
+            if (response.status.value !in 200..299) return@execute null
+            val body = response.bodyAsChannel()
+            val bytes = ByteArray(PROBE_BYTES)
+            var read = 0
+            while (read < bytes.size) {
+                val n = body.readAvailable(bytes, read, bytes.size - read)
+                if (n <= 0) break
+                read += n
+            }
+            if (read <= 0) null else imageHeaderSize(if (read == bytes.size) bytes else bytes.copyOf(read))
+        }
 
     /** Pages the queue holds beyond the chapter on screen, so a boundary never starts cold. */
     private fun diskAheadExtraCount(nextChapterId: String?, nextChapterPages: List<String>?): Int =
@@ -778,7 +895,7 @@ internal class ReaderImageController(
         resolvedUrl: String,
     ) {
         val header = readDiskHeaderSize(resolvedUrl) ?: return
-        mutex.withLock { recordAspectRatioLocked(rawUrl, header.aspectRatio) }
+        mutex.withLock { recordAspectRatioLocked(rawUrl, pageAspectRatio(header.width, header.height)) }
         val bytes = diskSizeLookup?.let { lookup ->
             kotlinx.coroutines.withContext(ioDispatcher) { lookup.invoke(resolvedUrl) }
         }
@@ -1067,7 +1184,7 @@ internal class ReaderImageController(
                 is SuccessResult -> {
                     val img = result.image
                     if (img.width > 0 && img.height > 0) {
-                        readyAspectRatio = (img.width.toFloat() / img.height.toFloat()).coerceIn(0.05f, 5f)
+                        readyAspectRatio = pageAspectRatio(img.width, img.height)
                     }
                     if (localPath == null && cacheEnabled && slot != null &&
                         result.dataSource != DataSource.MEMORY &&
@@ -1291,6 +1408,14 @@ private const val HEADER_PROBE_BYTES = 131_072L
 internal data class ImageHeaderSize(val width: Int, val height: Int) {
     val aspectRatio: Float get() = width.toFloat() / height.toFloat()
 }
+
+/** A source can slice a page into a sliver a few pixels tall; an unbounded ratio would reserve
+ *  absurd space in the strip, so the placeholder and the recorded size share these bounds. */
+private const val MIN_PAGE_ASPECT_RATIO = 0.05f
+private const val MAX_PAGE_ASPECT_RATIO = 30f
+
+internal fun pageAspectRatio(widthPx: Int, heightPx: Int): Float =
+    (widthPx.toFloat() / heightPx.toFloat()).coerceIn(MIN_PAGE_ASPECT_RATIO, MAX_PAGE_ASPECT_RATIO)
 
 /**
  * Reads the pixel size out of a PNG or JPEG header only. EXIF rotation is not applied, so a rotated

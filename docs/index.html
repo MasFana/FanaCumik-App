@@ -1263,6 +1263,8 @@ java -jar fana-cumik-desktop.jar</pre>
                 <li><strong>Resume opens the chapter you saved</strong>: a race between the checkpoint and a freshly fetched chapter list tagged the webtoon segment with the newest chapter's index, so a resume, and the checkpoint it then wrote, jumped to the latest chapter.</li>
                 <li><strong>Deleting a history entry updates the list in place</strong>: no re-list, no refresh spinner, and no extra page fetched because the list got shorter.</li>
                 <li><strong>Saved chapters leave no dead history row</strong>: deleting a chapter or a whole saved series, or using <em>Clear saved</em> or <em>Clear all</em>, drops History rows for chapters that were never read. A chapter you have read keeps its row and progress.</li>
+                <li><strong>Auto-scroll no longer freezes once it starts</strong>: starting playback rebuilds the plan behind the images, so the page just past the viewport is requested and the hold playback waits on resolves. On a metered connection, where nothing is prefetched, it used to stop at the first hold.</li>
+                <li><strong>Auto-scroll starts on a page that is still decoding</strong>: the button only refuses a page that already failed, so a slow page no longer makes the tap do nothing.</li>
               </ul>
             </div>
             <div class="release-group">
@@ -1271,6 +1273,7 @@ java -jar fana-cumik-desktop.jar</pre>
                 <li><strong>Pages download ahead of the viewport</strong>: the rest of the current chapter and the next one are fetched into the on-device cache without being drawn.</li>
                 <li><strong>The fetch waits for visible pages</strong>: it holds back while a visible page is loading or the cache budget is full, so it does not compete with what is on screen.</li>
                 <li><strong>A page reserves its space before it decodes</strong>: placeholders take their shape from the first bytes, so pages stop jumping as they appear, and prefetched pages count against the cache budget so eviction can reclaim them.</li>
+                <li><strong>A chapter sliced into panels stops jumping</strong>: the reader reads each page's size from its own header just ahead of the viewport, so a slice that is only a sliver tall reserves its real height instead of the tall default placeholder.</li>
               </ul>
             </div>
           </div>

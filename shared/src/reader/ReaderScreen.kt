@@ -459,12 +459,14 @@ internal fun ReaderScreen(
                     onToggleAutoScroll = {
                         val cur = latestStateState.value
                         val currentUrl = cur.pages.getOrNull(cur.currentPageIndex)
-                        val ready = currentUrl != null && pageStatesState.value[
+                        val failed = currentUrl != null && pageStatesState.value[
                             ReaderImageKey(currentUrl, committedTargetSize.width, committedTargetSize.height),
-                        ] is PageImageState.Ready
+                        ] is PageImageState.Error
+                        // A page that is still decoding must not block playback: the loop holds until
+                        // the slot past the viewport is loaded instead of the tap doing nothing.
                         if (cur.autoScrollPlaying) {
                             onAutoScrollPlayingChange(false)
-                        } else if (ready) {
+                        } else if (!failed) {
                             onAutoScrollPlayingChange(true)
                         }
                     },
@@ -1137,6 +1139,7 @@ private fun WebtoonReaderViewport(
         var lastPlanLast = Int.MIN_VALUE
         var lastPlanPagesCount = -1
         var lastPlanCenterFlat = Int.MIN_VALUE
+        var lastPlanPlaying = false
         snapshotFlow {
             val items = latestFlatItems
             val imageKeys = latestFlatImageKeys
@@ -1175,6 +1178,7 @@ private fun WebtoonReaderViewport(
                 offsetBucket = (resolvedLeading?.offset ?: 0) / 128,
                 canScrollForward = listState.canScrollForward,
                 leadingReady = leadingReady,
+                autoScrollPlaying = stateState.value.autoScrollPlaying,
             )
         }
             .distinctUntilChanged()
@@ -1184,12 +1188,16 @@ private fun WebtoonReaderViewport(
                 if (key.firstVisibleFlatIndex != lastPlanFirst ||
                     key.lastVisibleFlatIndex != lastPlanLast ||
                     key.centerFlatIndex != lastPlanCenterFlat ||
-                    key.flatPagesCount != lastPlanPagesCount
+                    key.flatPagesCount != lastPlanPagesCount ||
+                    // Starting playback must re-plan: the slot past the viewport is what a hold waits on,
+                    // and a held scroll changes nothing else, so a stale plan would freeze the playback.
+                    key.autoScrollPlaying != lastPlanPlaying
                 ) {
                     lastPlanFirst = key.firstVisibleFlatIndex
                     lastPlanLast = key.lastVisibleFlatIndex
                     lastPlanCenterFlat = key.centerFlatIndex
                     lastPlanPagesCount = key.flatPagesCount
+                    lastPlanPlaying = key.autoScrollPlaying
                     val pagesNow = latestFlatPages
                     val indexMap = latestFlatIndexToPageIndex
                     val visiblePageIndices = ArrayList<Int>(visibleInfos.size)
@@ -2460,4 +2468,5 @@ private data class WebtoonViewportSnapshotKey(
     val offsetBucket: Int,
     val canScrollForward: Boolean,
     val leadingReady: Boolean,
+    val autoScrollPlaying: Boolean,
 )
