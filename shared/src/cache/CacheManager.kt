@@ -1469,12 +1469,11 @@ internal class CacheManager(
                 evictingMetadata = true
                 unseen
             }
-            candidates.forEach { seenKeys.add(it.diskKey) }
-
             val evictedKeys = ArrayList<String>(candidates.size)
             val processedCandidates = ArrayList<CachedImageRecord>(candidates.size)
             val diskKeysToRemove = ArrayList<String>(candidates.size)
             for (candidate in candidates) {
+                seenKeys.add(candidate.diskKey)
                 processedCandidates.add(candidate)
                 if (candidate.category == CachedImageCategory.METADATA) {
                     runCatching { repo.removeDiskEntryByKey(candidate.diskKey) }
@@ -1507,9 +1506,12 @@ internal class CacheManager(
             }
             actualRemaining = readCombinedAutoDiskSize(imageDisk, metaDisk)
             estimatedRemaining = actualRemaining
-            if (batch.size < FIFO_EVICT_BATCH_SIZE && evictingMetadata) break
         }
 
+        if (actualRemaining > budget && imageDisk != null) {
+            // shortcut: Clear temporary images until Coil can enumerate untracked keys.
+            withContext(ioDispatcher) { runCatching { imageDisk.clear() } }
+        }
         flushPendingRecords()
         manifestStore.pruneDanglingManifests()
     }

@@ -308,6 +308,12 @@ class ReaderImageReuseTest {
             assertEquals(2, live.pages)
             assertEquals(2 * ready.hdTiles.size, live.tiles)
 
+            val displayed = assertIs<PageImageState.Ready>(controller.pageStates.value[secondKey])
+            controller.trimDecodedCache()
+            assertEquals(displayed, controller.pageStates.value[secondKey])
+            assertEquals(1, controller.liveTiles.value.pages)
+            assertEquals(displayed.hdTiles.size, controller.liveTiles.value.tiles)
+
             // Leaving the reader drops every decoded tile
             controller.cancelAllAndClearState()
             assertEquals(ReaderLiveTileStats.EMPTY, controller.liveTiles.value)

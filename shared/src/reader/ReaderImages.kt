@@ -27,8 +27,10 @@ import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
 import io.ktor.utils.io.readAvailable
 import kotlin.concurrent.Volatile
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
@@ -39,6 +41,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import okio.Buffer
 
 internal val READER_PAGE_IMAGE_EXTRA = Extras.Key(default = false)
@@ -113,6 +116,11 @@ internal fun computeBucketedImageSize(
     return ImageTargetSize(width = bucketW, height = targetH)
 }
 
+internal const val WEBTOON_LOOK_AHEAD_SCREENS = 3
+internal const val WEBTOON_PLACEHOLDER_RATIO = 2f / 3f
+
+internal data class WebtoonImageWindow(val firstAheadIndex: Int, val widthPx: Int, val aheadPx: Int)
+
 internal class ReaderImageController(
     private val imageLoader: ImageLoader,
     private val platformContext: PlatformContext,
@@ -131,12 +139,11 @@ internal class ReaderImageController(
         const val MAX_DISK_AHEAD_JOBS = 2
         private const val MAX_ASPECT_RATIO_ENTRIES = 256
 
-        /** Index range the decode window already covers below the viewport. */
-        private const val DISK_AHEAD_WINDOW = 3
+        private const val PAGED_AHEAD_PAGES = 3
         private const val DISK_AHEAD_YIELD_MS = 25L
-        /** Pages past the viewport whose pixel size is read from a ranged request, and how far ahead. */
-        private const val PROBE_START_OFFSET = 1
-        private const val PROBE_WINDOW = 40
+        private const val MAX_WEBTOON_AHEAD_PAGES = 64
+        // About 32 MiB of RGBA previews, plus the last image that crosses the budget.
+        private const val MAX_WEBTOON_AHEAD_PIXELS = 8_388_608f
         private const val MAX_PROBE_JOBS = 2
         private const val PROBE_BYTES = 8 * 1024
         private const val MAX_PROBED_URLS = 1024
@@ -172,6 +179,7 @@ internal class ReaderImageController(
     private var generation: Long = 0L
     private var lastPlanPages: List<String>? = null
     private var lastVisibleIndices: List<Int> = emptyList()
+    private var lastDecodeAheadEnd: Int? = null
     private var lastViewportCenterIndex: Float = Float.NaN
     private var lastHdTilesEnabled: Boolean = false
     private var hdWindowKeys: LinkedHashSet<ReaderImageKey> = LinkedHashSet()
@@ -183,8 +191,7 @@ internal class ReaderImageController(
     private var diskAheadToken: Int = 0
     private var probeJob: Job? = null
     private var probeToken: Int = 0
-    private var probeCursor: Int = 0
-    private var probeChapterId: String? = null
+    private var probeWindow: Pair<List<String>, WebtoonImageWindow>? = null
     private val probedUrls = HashSet<String>()
     private var diskAheadChapterId: String? = null
     private var diskAheadCursor: Int = 0
@@ -273,11 +280,12 @@ internal class ReaderImageController(
         nextChapterId: String?,
         nextChapterPages: List<String>?,
         cacheEnabled: Boolean = true,
+        webtoonWindow: WebtoonImageWindow? = null,
     ) {
         mutex.withLock {
             // A plan older than the last applied one is dropped here, before it builds any task.
             if (sequence <= lastAppliedSequence) return
-            if (currentChapterId == chapterId &&
+            if (webtoonWindow == null && currentChapterId == chapterId &&
                 lastPlanPages === pages &&
                 lastVisibleIndices == visibleIndices &&
                 lastViewportCenterIndex == viewportCenterIndex &&
@@ -297,6 +305,7 @@ internal class ReaderImageController(
         val seenKeys = HashSet<ReaderImageKey>()
         val slotAssignments = HashMap<ReaderImageKey, ReaderPageSlot>()
         val nextHdWindowKeys = LinkedHashSet<ReaderImageKey>(3)
+        var decodeAheadEnd: Int? = null
 
         if (pages.isNotEmpty() && visibleIndices.isNotEmpty()) {
             val sortedVisible = visibleIndices
@@ -330,21 +339,24 @@ internal class ReaderImageController(
             if (prefetchEnabled && sortedVisible.isNotEmpty()) {
                 val maxVisible = sortedVisible.max()
                 val minVisible = sortedVisible.min()
-                val speculativeIndices = buildList {
-                    for (offset in 1..3) {
-                        val f = maxVisible + offset
-                        if (f in pages.indices) add(f)
+                val end = if (webtoonWindow != null) {
+                    withContext(Dispatchers.Default) {
+                        val maxHeightPx = MAX_WEBTOON_AHEAD_PIXELS / targetSize.width / targetSize.width * webtoonWindow.widthPx
+                        webtoonAheadEnd(pages, webtoonWindow, aspectRatios, maxHeightPx)
                     }
-                    val b = minVisible - 1
-                    if (b in pages.indices) add(b)
+                } else {
+                    (maxVisible + PAGED_AHEAD_PAGES + 1).coerceAtMost(pages.size)
                 }
-                for (idx in speculativeIndices) {
+                decodeAheadEnd = maxOf(end, maxVisible + 1)
+                fun addSpeculative(idx: Int) {
                     val key = ReaderImageKey(pages[idx], targetSize.width, targetSize.height)
                     if (seenKeys.add(key)) {
                         slotAssignments[key] = ReaderPageSlot(chapterId, idx)
                         tasks.add(PlannedTask(key, isSpeculative = true, priority = prio++))
                     }
                 }
+                for (idx in maxVisible + 1 until end) addSpeculative(idx)
+                if (minVisible > 0) addSpeculative(minVisible - 1)
             }
         }
 
@@ -361,7 +373,13 @@ internal class ReaderImageController(
         mutex.withLock {
             if (sequence <= lastAppliedSequence) return
             lastAppliedSequence = sequence
+            lastDecodeAheadEnd = decodeAheadEnd
             if (currentChapterId == chapterId &&
+                lastPlanPages === pages &&
+                lastPrefetchEnabled == prefetchEnabled &&
+                lastNextChapterId == nextChapterId &&
+                lastNextChapterPages === nextChapterPages &&
+                this.cacheEnabled == cacheEnabled &&
                 desiredKeys == seenKeys &&
                 lastPlan == tasks &&
                 hdWindowKeys == nextHdWindowKeys &&
@@ -369,12 +387,13 @@ internal class ReaderImageController(
             ) {
                 lastViewportCenterIndex = viewportCenterIndex
                 lastHdTilesEnabled = hdTilesEnabled
-                armDiskAheadLocked(chapterId, lastPlanPages ?: pages, lastNextChapterId, lastNextChapterPages, generation)
-                armAspectProbesLocked(chapterId, lastPlanPages ?: pages, visibleIndices, prefetchEnabled, generation)
+                armDiskAheadLocked(chapterId, pages, nextChapterId, nextChapterPages, generation)
+                armAspectProbesLocked(pages, webtoonWindow, prefetchEnabled)
                 return
             }
             if (currentChapterId != chapterId) {
                 currentChapterId = chapterId
+                stopAspectProbesLocked()
                 retryManifestRefreshedSlots.clear()
                 failedKeys.removeAll { it !in seenKeys }
                 failedHdKeys.removeAll { it !in seenKeys }
@@ -394,12 +413,9 @@ internal class ReaderImageController(
             slotByKey.putAll(slotAssignments)
             slotByKey.keys.retainAll(desiredKeys + activeJobs.keys + hdJobs.keys)
 
-            // Promote in-flight speculative jobs that became foreground
-            val fgKeys = tasks.filter { !it.isSpeculative }.map { it.key }.toSet()
+            val fgKeys = tasks.asSequence().filterNot { it.isSpeculative }.map { it.key }.toSet()
             for ((k, running) in activeJobs) {
-                if (k in fgKeys) {
-                    running.isSpeculative = false
-                }
+                running.isSpeculative = k !in fgKeys
             }
 
             // Remove entries outside desired slots; decoded tiles go to the LRU, not the bin
@@ -460,7 +476,7 @@ internal class ReaderImageController(
 
             publishStatesLocked()
             armDiskAheadLocked(chapterId, pages, nextChapterId, nextChapterPages, generation)
-            armAspectProbesLocked(chapterId, pages, visibleIndices, prefetchEnabled, generation)
+            armAspectProbesLocked(pages, webtoonWindow, prefetchEnabled)
         }
 
         for (job in jobsToCancel) {
@@ -474,6 +490,7 @@ internal class ReaderImageController(
         val jobsToCancel = ArrayList<Job>()
         mutex.withLock {
             lastPlanPages = null
+            stopAspectProbesLocked()
             lastPlan = lastPlan.filter { !it.isSpeculative }
             desiredKeys = lastPlan.map { it.key }.toSet()
             hdWindowKeys.retainAll(desiredKeys)
@@ -579,11 +596,20 @@ internal class ReaderImageController(
         }
         scheduleNextLockedCycle()
     }
+    suspend fun trimDecodedCache() {
+        mutex.withLock {
+            if (tileCache.keys.isEmpty()) return
+            tileCache.clear()
+            publishStatesLocked()
+        }
+    }
+
     suspend fun cancelInFlightKeepDisplayedReady() {
         val jobsToCancel: List<Job>
         mutex.withLock {
             generation += 1L
             lastPlanPages = null
+            stopAspectProbesLocked()
             jobsToCancel = activeJobs.values.map { it.job } + hdJobs.values
             activeJobs.clear()
             hdJobs.clear()
@@ -639,12 +665,6 @@ internal class ReaderImageController(
         activeJobs.size >= MAX_ACTIVE_JOBS - 1
     }
 
-    private fun diskAheadStartIndex(total: Int): Int {
-        if (total <= 0) return 0
-        val maxVisible = lastVisibleIndices.maxOrNull() ?: return total
-        return (maxVisible + DISK_AHEAD_WINDOW + 1).coerceIn(0, total)
-    }
-
     /** Stops the worker; the stale token makes its in-flight write-back a no-op. */
     private fun stopDiskAheadLocked() {
         diskAheadJob?.cancel()
@@ -671,7 +691,7 @@ internal class ReaderImageController(
         }
         // At a chapter boundary the window has no pages left to cover, so the queue starts at the next
         // chapter's first page; desiredKeys already owns page one there, so it is fetched only once.
-        val start = minOf(diskAheadStartIndex(total), pages.size)
+        val start = minOf(lastDecodeAheadEnd ?: pages.size, pages.size)
         if (diskAheadChapterId != chapterId) {
             stopDiskAheadLocked()
             diskAheadChapterId = chapterId
@@ -691,85 +711,81 @@ internal class ReaderImageController(
         }
     }
 
-    /**
-     * Reads the pixel size of the pages just past the viewport with a ranged request, so a webtoon
-     * placeholder reserves the page's real height and the strip stops jumping when the page lands.
-     * Webtoon only: the paged reader draws a whole page per screen and its placeholder is the viewport.
-     * Prefetch only: the queue that fills the cache records each page's size as it lands, so probing
-     * beside it would just add ranged requests competing with those downloads. With prefetch off
-     * (mobile data), nothing else fetches ahead and this is the only way the size is known in time.
-     */
-    private fun armAspectProbesLocked(
-        chapterId: String,
+    private fun webtoonAheadEnd(
         pages: List<String>,
-        visibleIndices: List<Int>,
-        prefetchEnabled: Boolean,
-        gen: Long,
-    ) {
-        if (prefetchEnabled || !hdTilesEnabled || httpClient == null) {
+        window: WebtoonImageWindow,
+        ratios: Map<String, Float>,
+        maxHeightPx: Float = window.aheadPx.toFloat(),
+    ): Int {
+        var end = window.firstAheadIndex
+        val limit = end + minOf(MAX_WEBTOON_AHEAD_PAGES, pages.size - end)
+        var remaining = minOf(window.aheadPx.toFloat(), maxHeightPx)
+        while (end < limit && remaining > 0f) {
+            val ratio = ratios[pages[end++]] ?: WEBTOON_PLACEHOLDER_RATIO
+            remaining -= (window.widthPx / ratio).coerceAtLeast(1f)
+        }
+        return end
+    }
+
+    private fun armAspectProbesLocked(pages: List<String>, window: WebtoonImageWindow?, prefetchEnabled: Boolean) {
+        // Full prefetch learns sizes as it goes; ranged reads would compete for the same connection.
+        if (prefetchEnabled || httpClient == null || window == null || window.aheadPx <= 0 || window.firstAheadIndex >= pages.size) {
             stopAspectProbesLocked()
             return
         }
-        val start = (visibleIndices.maxOrNull() ?: return) + PROBE_START_OFFSET
-        if (probeChapterId != chapterId) {
-            stopAspectProbesLocked()
-            probeChapterId = chapterId
-            probeCursor = start
-        } else if (start > probeCursor) {
-            // Pages behind the viewport were already probed on the way down.
-            probeCursor = start
-        }
-        if (probeJob == null && probeCursor <= pages.lastIndex) {
+        probeWindow = pages to window
+        if (probeJob == null) {
             val token = ++probeToken
-            val from = probeCursor
-            probeJob = scope.launch { runAspectProbes(token, gen, pages, from) }
+            probeJob = scope.launch(ioDispatcher) { runAspectProbes(token) }
         }
     }
 
     private fun stopAspectProbesLocked() {
         probeJob?.cancel()
         probeJob = null
+        probeWindow = null
         probeToken += 1
     }
 
-    private suspend fun runAspectProbes(token: Int, gen: Long, pages: List<String>, from: Int) {
-        val limit = minOf(pages.size, from + PROBE_WINDOW)
-        var cursor = from
-        try {
-            while (cursor < limit) {
-                if (generation != gen) return
-                val end = minOf(cursor + MAX_PROBE_JOBS - 1, limit - 1)
-                coroutineScope {
-                    for (i in cursor..end) {
-                        val url = pages[i]
-                        val known = mutex.withLock {
-                            url in probedUrls || aspectRatiosByUrl.containsKey(url) || states.keys.any { it.url == url }
-                        }
-                        if (!known) launch { probeAspectRatio(token, gen, url) }
-                    }
+    private suspend fun runAspectProbes(token: Int) {
+        while (true) {
+            val urls = mutex.withLock {
+                if (probeToken != token) return
+                val (pages, window) = probeWindow ?: return
+                // Resample after each batch so tiny panels extend the window even when scrolling is idle.
+                val end = webtoonAheadEnd(pages, window, aspectRatiosByUrl)
+                val batch = ArrayList<String>(MAX_PROBE_JOBS)
+                for (i in window.firstAheadIndex until end) {
+                    val url = pages[i]
+                    if (url in probedUrls || url in aspectRatiosByUrl || url in batch || desiredKeys.any { it.url == url }) continue
+                    batch.add(url)
+                    if (batch.size == MAX_PROBE_JOBS) break
                 }
-                cursor = end + 1
-                mutex.withLock { if (probeToken == token) probeCursor = cursor }
-            }
-        } finally {
-            mutex.withLock {
-                if (probeToken == token) {
+                if (batch.isEmpty()) {
                     probeJob = null
-                    probeCursor = maxOf(probeCursor, cursor)
+                    return
                 }
+                batch
+            }
+            coroutineScope {
+                for (url in urls) launch { probeAspectRatio(token, url) }
             }
         }
     }
 
-    private suspend fun probeAspectRatio(token: Int, gen: Long, rawUrl: String) {
+    private suspend fun probeAspectRatio(token: Int, rawUrl: String) {
         val client = httpClient ?: return
-        if (!allowInsecureHttp && !isValidHttpsImageUrl(rawUrl)) return
-        val header = runCatching { readRemoteHeaderSize(client, ImageUrls.resolve(rawUrl)) }.getOrNull()
+        val header = try {
+            if (allowInsecureHttp || isValidHttpsImageUrl(rawUrl)) readRemoteHeaderSize(client, ImageUrls.resolve(rawUrl)) else null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
         mutex.withLock {
-            if (probeToken != token || generation != gen) return@withLock
+            if (probeToken != token) return
             if (probedUrls.size >= MAX_PROBED_URLS) probedUrls.clear()
             probedUrls.add(rawUrl)
-            // A page already decoded recorded its own ratio; its placeholder is exact either way.
             if (header != null && rawUrl !in aspectRatiosByUrl) {
                 recordAspectRatioLocked(rawUrl, pageAspectRatio(header.width, header.height))
             }
@@ -1023,6 +1039,7 @@ internal class ReaderImageController(
                             heightPx = cachedImage.height,
                             hdTiles = emptyList(),
                         )
+                        recordAspectRatioLocked(task.key.url, pageAspectRatio(cachedImage.width, cachedImage.height))
                         if (hdTilesEnabled && isHdSizeEligible(task.key, cachedImage.width, cachedImage.height)) {
                             needsHdUpgrade.add(task.key)
                             if (task.key in hdWindowKeys && task.key !in failedHdKeys && canLaunchHdJob(task.key)) {
@@ -1347,7 +1364,7 @@ internal class ReaderImageController(
     private fun recordAspectRatioLocked(url: String, ratio: Float) {
         val previous = aspectRatiosByUrl.remove(url)
         aspectRatiosByUrl[url] = ratio
-        if (previous != ratio) _aspectRatioVersion.value += 1
+        if (previous == ratio) return
         while (aspectRatiosByUrl.size > MAX_ASPECT_RATIO_ENTRIES) {
             val iter = aspectRatiosByUrl.entries.iterator()
             if (!iter.hasNext()) break
@@ -1355,6 +1372,7 @@ internal class ReaderImageController(
             iter.remove()
         }
         aspectRatios = LinkedHashMap(aspectRatiosByUrl)
+        _aspectRatioVersion.value += 1
     }
 }
 
@@ -1418,25 +1436,27 @@ internal data class ImageHeaderSize(val width: Int, val height: Int) {
     val aspectRatio: Float get() = width.toFloat() / height.toFloat()
 }
 
-/** A source can slice a page into a sliver a few pixels tall; an unbounded ratio would reserve
- *  absurd space in the strip, so the placeholder and the recorded size share these bounds. */
+// Limit placeholder height for extremely tall originals without rounding up short slices.
 private const val MIN_PAGE_ASPECT_RATIO = 0.05f
-private const val MAX_PAGE_ASPECT_RATIO = 30f
 
 internal fun pageAspectRatio(widthPx: Int, heightPx: Int): Float =
-    (widthPx.toFloat() / heightPx.toFloat()).coerceIn(MIN_PAGE_ASPECT_RATIO, MAX_PAGE_ASPECT_RATIO)
+    (widthPx.toFloat() / heightPx.toFloat()).coerceAtLeast(MIN_PAGE_ASPECT_RATIO)
 
-/**
- * Reads the pixel size out of a PNG or JPEG header only. EXIF rotation is not applied, so a rotated
- * source keeps its unrotated ratio until its own decode records the real one. Other formats give null.
- */
-internal fun imageHeaderSize(bytes: ByteArray): ImageHeaderSize? {
-    if (bytes.size >= 24 &&
-        bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
-        bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()
-    ) {
-        return sizeOrNull(readIntBe(bytes, 16), readIntBe(bytes, 20))
-    }
+// shortcut: EXIF rotation and unsupported formats use the decoded size; add header support when needed before decode.
+internal fun imageHeaderSize(bytes: ByteArray): ImageHeaderSize? =
+    pngHeaderSize(bytes)
+        ?: jpegHeaderSize(bytes)
+        ?: webpHeaderSize(bytes)
+        ?: gifHeaderSize(bytes)
+        ?: bmpHeaderSize(bytes)
+
+private fun pngHeaderSize(bytes: ByteArray): ImageHeaderSize? {
+    if (bytes.size < 24 || readIntBe(bytes, 0) != 0x89504E47.toInt() || readIntBe(bytes, 4) != 0x0D0A1A0A) return null
+    if (readIntBe(bytes, 8) != 13 || !asciiAt(bytes, 12, "IHDR")) return null
+    return sizeOrNull(readIntBe(bytes, 16), readIntBe(bytes, 20))
+}
+
+private fun jpegHeaderSize(bytes: ByteArray): ImageHeaderSize? {
     if (bytes.size >= 4 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()) {
         var i = 2
         while (i + 1 < bytes.size) {
@@ -1462,7 +1482,7 @@ internal fun imageHeaderSize(bytes: ByteArray): ImageHeaderSize? {
             if (length < 2) return null
             // Any SOFn frame header, except DHT (C4), JPG (C8) and DAC (CC).
             if (marker in 0xC0..0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) {
-                if (i + 9 >= bytes.size) return null
+                if (length < 8 || i + 9 >= bytes.size) return null
                 return sizeOrNull(readShortBe(bytes, i + 7), readShortBe(bytes, i + 5))
             }
             i += 2 + length
@@ -1470,6 +1490,81 @@ internal fun imageHeaderSize(bytes: ByteArray): ImageHeaderSize? {
     }
     return null
 }
+
+private fun webpHeaderSize(bytes: ByteArray): ImageHeaderSize? {
+    if (bytes.size < 20 || !asciiAt(bytes, 0, "RIFF") || !asciiAt(bytes, 8, "WEBP")) return null
+    val riffEnd = (readIntLe(bytes, 4).toLong() and 0xFFFFFFFFL) + 8
+    val available = minOf(bytes.size.toLong(), riffEnd).toInt()
+    var offset = 12
+    while (offset <= available - 8) {
+        val payload = offset + 8
+        val size = readIntLe(bytes, offset + 4).toLong() and 0xFFFFFFFFL
+        val next = payload + size + (size and 1L)
+        if (next > riffEnd) return null
+        val prefixLength = minOf(size, (available - payload).toLong())
+        when {
+            asciiAt(bytes, offset, "VP8X") -> {
+                if (prefixLength < 10) return null
+                return sizeOrNull(readInt24Le(bytes, payload + 4) + 1, readInt24Le(bytes, payload + 7) + 1)
+            }
+            asciiAt(bytes, offset, "VP8 ") -> {
+                if (prefixLength < 10 || bytes[payload].toInt() and 1 != 0) return null
+                if (bytes[payload + 3] != 0x9D.toByte() || bytes[payload + 4] != 0x01.toByte() ||
+                    bytes[payload + 5] != 0x2A.toByte()
+                ) return null
+                return sizeOrNull(readShortLe(bytes, payload + 6) and 0x3FFF, readShortLe(bytes, payload + 8) and 0x3FFF)
+            }
+            asciiAt(bytes, offset, "VP8L") -> {
+                if (prefixLength < 5 || bytes[payload] != 0x2F.toByte()) return null
+                val bits = readIntLe(bytes, payload + 1)
+                if (bits ushr 29 != 0) return null
+                return sizeOrNull((bits and 0x3FFF) + 1, ((bits ushr 14) and 0x3FFF) + 1)
+            }
+        }
+        if (next > available) return null
+        offset = next.toInt()
+    }
+    return null
+}
+
+private fun gifHeaderSize(bytes: ByteArray): ImageHeaderSize? {
+    if (bytes.size < 10) return null
+    if (!asciiAt(bytes, 0, "GIF87a") && !asciiAt(bytes, 0, "GIF89a")) return null
+    return sizeOrNull(readShortLe(bytes, 6), readShortLe(bytes, 8))
+}
+
+private fun bmpHeaderSize(bytes: ByteArray): ImageHeaderSize? {
+    if (bytes.size < 22 || !asciiAt(bytes, 0, "BM")) return null
+    val dibSize = readIntLe(bytes, 14)
+    return when {
+        dibSize == 12 -> sizeOrNull(readShortLe(bytes, 18), readShortLe(bytes, 20))
+        // A top-down bitmap stores a negative height, but its width must still be positive.
+        dibSize >= 40 && bytes.size >= 26 -> sizeOrNull(readIntLe(bytes, 18), abs(readIntLe(bytes, 22)))
+        else -> null
+    }
+}
+
+private fun asciiAt(bytes: ByteArray, offset: Int, text: String): Boolean {
+    if (offset > bytes.size - text.length) return false
+    for (i in text.indices) {
+        if (bytes[offset + i] != text[i].code.toByte()) return false
+    }
+    return true
+}
+
+private fun readShortLe(bytes: ByteArray, offset: Int): Int =
+    (bytes[offset].toInt() and 0xFF) or ((bytes[offset + 1].toInt() and 0xFF) shl 8)
+
+private fun readIntLe(bytes: ByteArray, offset: Int): Int =
+    (bytes[offset].toInt() and 0xFF) or
+        ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
+        ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+        ((bytes[offset + 3].toInt() and 0xFF) shl 24)
+
+private fun readInt24Le(bytes: ByteArray, offset: Int): Int =
+    (bytes[offset].toInt() and 0xFF) or
+        ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
+        ((bytes[offset + 2].toInt() and 0xFF) shl 16)
 
 private fun readShortBe(bytes: ByteArray, offset: Int): Int =
     ((bytes[offset].toInt() and 0xFF) shl 8) or (bytes[offset + 1].toInt() and 0xFF)

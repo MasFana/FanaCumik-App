@@ -8,6 +8,7 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 
 ### Offline & Cache
 - **Sources and listings survive an offline start**: the source list and the last titles page are kept in the on-device cache, and a pull-to-refresh with no network answers from that copy instead of an error screen.
+- **The temporary image cache recovers when eviction falls short**: if normal eviction cannot bring disk use under its limit, the app clears temporary images. Saved chapters stay on disk.
 ### Reading History
 - Deleting an entry updates the list in place: no re-list, no refresh spinner, and no extra page fetched because the list got shorter.
 - **Resume opens the chapter you saved**: a race between the saved chapter and the freshly fetched chapter list could tag the webtoon segment with the newest chapter's index, so a resume, and the checkpoint it then wrote, jumped to the latest release.
@@ -21,7 +22,9 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 - **Opening a chapter at its last page still fills the next one**: a resume straight onto the final page used to skip the download entirely; it now arms it at once, and the fetch starts from the next chapter's first page instead of leaving a gap.
 - **Auto-scroll no longer freezes once it starts**: starting playback rebuilds the plan behind the images, so the page just past the viewport is requested and the hold playback waits on resolves. On a metered connection, where nothing is prefetched, it used to stop at the first hold with no way back but a touch of the screen.
 - **Auto-scroll starts on a page that is still decoding**: the button only refuses a page that already failed, so a slow page no longer makes the tap do nothing.
-- **A chapter sliced into single panels reads without jumping**: the reader reads each page's size out of its own header a few kilobytes at a time, just ahead of the viewport, so a panel that is only a sliver reserves its real height instead of the default placeholder. Webtoon mode only, forward only, and only where nothing is prefetched: with prefetch on, the queue that fills the cache records each size as the page lands, and probing beside it would only compete with those downloads.
+- **Webtoon prefetch follows screen height**: the reader prioritizes visible panels and prepares up to three screenfuls below them. Short strips fit more panels into that window than tall pages.
+- **Panel placeholders use image dimensions**: when full prefetch is off, the reader measures the same window from PNG, JPEG, WebP, GIF and BMP headers without downloading full images ahead.
+- **Android frees reusable images when the app is hidden or memory runs low**: the reader drops cached images and offscreen tiles without discarding the page on screen.
 
 ## [1.2.3] - 2026-12-10
 

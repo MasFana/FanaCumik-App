@@ -1273,7 +1273,9 @@ java -jar fana-cumik-desktop.jar</pre>
                 <li><strong>Pages download ahead of the viewport</strong>: the rest of the current chapter and the next one are fetched into the on-device cache without being drawn.</li>
                 <li><strong>The fetch waits for visible pages</strong>: it holds back while a visible page is loading or the cache budget is full, so it does not compete with what is on screen.</li>
                 <li><strong>A page reserves its space before it decodes</strong>: placeholders take their shape from the first bytes, so pages stop jumping as they appear, and prefetched pages count against the cache budget so eviction can reclaim them.</li>
-                <li><strong>A chapter sliced into panels stops jumping</strong>: on mobile data, where nothing is prefetched, the reader reads each page's size from its own header just ahead of the viewport, so a slice that is only a sliver tall reserves its real height instead of the tall default placeholder.</li>
+                <li><strong>Webtoon prefetch follows screen height</strong>: the reader prioritizes visible panels and prepares up to three screenfuls below them. Short strips fit more panels into that window than tall pages.</li>
+                <li><strong>Panel placeholders use image dimensions</strong>: when full prefetch is off, the reader measures the same window from PNG, JPEG, WebP, GIF and BMP headers without downloading full images ahead.</li>
+                <li><strong>Cache cleanup leaves saved chapters alone</strong>: the app can clear temporary images when normal eviction falls short. Android can release reusable images and offscreen tiles without dropping the visible page.</li>
               </ul>
             </div>
           </div>

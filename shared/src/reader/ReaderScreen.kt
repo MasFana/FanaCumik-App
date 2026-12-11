@@ -153,6 +153,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -193,7 +194,7 @@ internal fun ReaderScreen(
     onCycleReaderMode: () -> Unit,
     onToggleFullscreenShortcut: () -> Unit,
     onAppBackgrounded: (pauseAutoScroll: Boolean) -> Unit,
-    onUpdateWebtoonImagePlan: (flatPages: List<String>, visibleFlatPageIndices: List<Int>, viewportCenterFlatPageIndex: Float, targetSize: ImageTargetSize) -> Unit,
+    onUpdateWebtoonImagePlan: (List<String>, List<Int>, Float, ImageTargetSize, WebtoonImageWindow) -> Unit,
     onWebtoonActivePositionChanged: (chapterIndex: Int, pageIndex: Int, offsetFraction: Float, scrollPx: Float, threshold24DpPx: Float, isLeadingReady: Boolean) -> Unit,
     onLoadNextWebtoonSegment: () -> Unit,
     onRetryWebtoonSegment: (chapterId: String) -> Unit,
@@ -331,7 +332,7 @@ internal fun ReaderScreen(
                     .focusRequester(viewportFocusRequester)
                     .focusable(),
             ) {
-                val rawWidthPx = with(density) { maxWidth.roundToPx() }.coerceAtLeast(128)
+                val rawWidthPx = with(density) { maxWidth.roundToPx() }.coerceAtLeast(1)
                 val rawHeightPx = with(density) { maxHeight.roundToPx() }.coerceAtLeast(128)
                 var committedTargetSize by remember {
                     mutableStateOf(computeBucketedImageSize(rawWidthPx, rawHeightPx, state.mode))
@@ -382,6 +383,7 @@ internal fun ReaderScreen(
                             imageController = imageController,
                             settings = settings,
                             targetSize = committedTargetSize,
+                            viewportWidthPx = rawWidthPx,
                             viewportHeightPx = rawHeightPx,
                             pageStatesState = pageStatesState,
                             suspendAutoHideBase = suspendAutoHideBase,
@@ -990,6 +992,7 @@ private fun WebtoonReaderViewport(
     stateState: State<ReaderUiState>,
     settings: ReaderSettings,
     targetSize: ImageTargetSize,
+    viewportWidthPx: Int,
     viewportHeightPx: Int,
     imageController: ReaderImageController,
     pageStatesState: State<Map<ReaderImageKey, PageImageState>>,
@@ -1003,7 +1006,7 @@ private fun WebtoonReaderViewport(
     onToggleChrome: () -> Unit,
     onZoomChange: (Boolean) -> Unit,
     onAutoScrollPlayingChange: (Boolean) -> Unit,
-    onUpdateWebtoonImagePlan: (flatPages: List<String>, visibleFlatPageIndices: List<Int>, viewportCenterFlatPageIndex: Float, targetSize: ImageTargetSize) -> Unit,
+    onUpdateWebtoonImagePlan: (List<String>, List<Int>, Float, ImageTargetSize, WebtoonImageWindow) -> Unit,
     onWebtoonActivePositionChanged: (chapterIndex: Int, pageIndex: Int, offsetFraction: Float, scrollPx: Float, threshold24DpPx: Float, isLeadingReady: Boolean) -> Unit,
     onLoadNextWebtoonSegment: () -> Unit,
     onRetryWebtoonSegment: (chapterId: String) -> Unit,
@@ -1134,19 +1137,27 @@ private fun WebtoonReaderViewport(
     }
 
     // Plan visible image targets, trigger next segment loading, and capture checkpoints on leading ready item
-    LaunchedEffect(listState, targetSize, settings.prefetch) {
+    LaunchedEffect(listState, targetSize, settings.prefetch, viewportWidthPx) {
         var lastPlanFirst = Int.MIN_VALUE
         var lastPlanLast = Int.MIN_VALUE
         var lastPlanPagesCount = -1
         var lastPlanCenterFlat = Int.MIN_VALUE
+        var lastPlanAheadPx = -1
+        var lastPlanAspectVersion = -1
         var lastPlanPlaying = false
         snapshotFlow {
             val items = latestFlatItems
             val imageKeys = latestFlatImageKeys
-            val visibleInfos = listState.layoutInfo.visibleItemsInfo
+            val layout = listState.layoutInfo
+            val visibleInfos = layout.visibleItemsInfo
+            val lastVisible = visibleInfos.lastOrNull()
             val firstVisibleFlatIdx = visibleInfos.firstOrNull()?.index ?: -1
-            val lastVisibleFlatIdx = visibleInfos.lastOrNull()?.index ?: -1
-            val viewportCenterPx = (listState.layoutInfo.viewportStartOffset + listState.layoutInfo.viewportEndOffset) / 2f
+            val lastVisibleFlatIdx = lastVisible?.index ?: -1
+            val viewportCenterPx = (layout.viewportStartOffset + layout.viewportEndOffset) / 2f
+            val coveredAhead = lastVisible?.let { (it.offset + it.size - layout.viewportEndOffset).coerceAtLeast(0) } ?: 0
+            val aheadPx = (WEBTOON_LOOK_AHEAD_SCREENS * layout.viewportSize.height - coveredAhead).coerceAtLeast(0)
+            // A tall panel can cover several screens by itself. Bucket changes to avoid a plan per frame.
+            val aheadStep = (layout.viewportSize.height / 8).coerceAtLeast(1)
             var leadingInfo: LazyListItemInfo? = null
             var firstPageInfo: LazyListItemInfo? = null
             var centerFlatIdx = -1
@@ -1174,21 +1185,23 @@ private fun WebtoonReaderViewport(
                 lastVisibleFlatIndex = lastVisibleFlatIdx,
                 centerFlatIndex = centerFlatIdx,
                 flatPagesCount = latestFlatPages.size,
+                aheadPx = aheadPx - aheadPx % aheadStep,
                 leadingIndex = leadingIndex,
                 offsetBucket = (resolvedLeading?.offset ?: 0) / 128,
                 canScrollForward = listState.canScrollForward,
                 leadingReady = leadingReady,
                 autoScrollPlaying = stateState.value.autoScrollPlaying,
             )
-        }
-            .distinctUntilChanged()
-            .collect { key ->
+        }.combine(imageController.aspectRatioVersion) { key, version -> key to version }
+            .collect { (key, version) ->
                 val items = latestFlatItems
                 val visibleInfos = listState.layoutInfo.visibleItemsInfo
                 if (key.firstVisibleFlatIndex != lastPlanFirst ||
                     key.lastVisibleFlatIndex != lastPlanLast ||
                     key.centerFlatIndex != lastPlanCenterFlat ||
                     key.flatPagesCount != lastPlanPagesCount ||
+                    key.aheadPx != lastPlanAheadPx ||
+                    version != lastPlanAspectVersion ||
                     // Starting playback must re-plan: the slot past the viewport is what a hold waits on,
                     // and a held scroll changes nothing else, so a stale plan would freeze the playback.
                     key.autoScrollPlaying != lastPlanPlaying
@@ -1197,6 +1210,8 @@ private fun WebtoonReaderViewport(
                     lastPlanLast = key.lastVisibleFlatIndex
                     lastPlanCenterFlat = key.centerFlatIndex
                     lastPlanPagesCount = key.flatPagesCount
+                    lastPlanAheadPx = key.aheadPx
+                    lastPlanAspectVersion = version
                     lastPlanPlaying = key.autoScrollPlaying
                     val pagesNow = latestFlatPages
                     val indexMap = latestFlatIndexToPageIndex
@@ -1224,7 +1239,8 @@ private fun WebtoonReaderViewport(
                         } else {
                             visiblePageIndices
                         }
-                        onUpdateWebtoonImagePlan(pagesNow, planPageIndices, center, targetSize)
+                        val window = WebtoonImageWindow(visiblePageIndices.last() + 1, viewportWidthPx, key.aheadPx)
+                        onUpdateWebtoonImagePlan(pagesNow, planPageIndices, center, targetSize, window)
                     }
                     val triggerMargin = if (latestSettings.prefetch) 3 else 1
                     if (key.lastVisibleFlatIndex >= 0 && items.isNotEmpty() && key.lastVisibleFlatIndex >= items.lastIndex - triggerMargin) {
@@ -1607,8 +1623,10 @@ private fun WebtoonReaderViewport(
                             }
                         } else {
                             val aspectRatioVersion = imageController.aspectRatioVersion.collectAsState().value
-                            val placeholderRatio = remember(item.url, imgState, aspectRatioVersion) {
-                                imageController.cachedAspectRatio(item.url)?.takeIf { it.isFinite() && it > 0f } ?: (2f / 3f)
+                            val placeholderRatio = remember(item.url, imgState, aspectRatioVersion, viewportWidthPx) {
+                                val ratio = imageController.cachedAspectRatio(item.url) ?: WEBTOON_PLACEHOLDER_RATIO
+                                val maxRatio = if (imgState is PageImageState.Error) WEBTOON_PLACEHOLDER_RATIO else viewportWidthPx.toFloat()
+                                minOf(ratio, maxRatio)
                             }
                             Box(
                                 modifier = Modifier
@@ -2464,6 +2482,7 @@ private data class WebtoonViewportSnapshotKey(
     val lastVisibleFlatIndex: Int,
     val centerFlatIndex: Int,
     val flatPagesCount: Int,
+    val aheadPx: Int,
     val leadingIndex: Int,
     val offsetBucket: Int,
     val canScrollForward: Boolean,

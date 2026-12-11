@@ -34,6 +34,7 @@ import com.masfana.fanacumik.reader.ImageScaleType
 import com.masfana.fanacumik.reader.ImageTargetSize
 import com.masfana.fanacumik.reader.ReaderChapterSegment
 import com.masfana.fanacumik.reader.ReaderImageController
+import com.masfana.fanacumik.reader.WebtoonImageWindow
 import com.masfana.fanacumik.reader.ReaderMode
 import com.masfana.fanacumik.reader.ReaderPageSlot
 import com.masfana.fanacumik.reader.ReaderSettings
@@ -487,6 +488,12 @@ internal class MangaAppViewModel(
         }
         services.activeFlushCheckpoint = {
             flushPendingCheckpoint()
+        }
+        viewModelScope.launch {
+            services.platform.observeMemoryTrim().collect {
+                services.imageLoader.memoryCache?.clear()
+                imageController.trimDecodedCache()
+            }
         }
 
         viewModelScope.launch {
@@ -2025,6 +2032,7 @@ internal class MangaAppViewModel(
         visibleFlatPageIndices: List<Int>,
         viewportCenterFlatPageIndex: Float,
         targetSize: ImageTargetSize,
+        webtoonWindow: WebtoonImageWindow,
     ) {
         readerTargetSize = targetSize
         if (flatPages.isEmpty()) return
@@ -2085,6 +2093,7 @@ internal class MangaAppViewModel(
                 nextChapterId = null,
                 nextChapterPages = null,
                 cacheEnabled = services.isAutoDiskCachingAllowed(),
+                webtoonWindow = webtoonWindow,
             )
         }
         if (visibleFlatPageIndices.isNotEmpty() && visibleFlatPageIndices.max() >= (flatPages.lastIndex - 2)) {

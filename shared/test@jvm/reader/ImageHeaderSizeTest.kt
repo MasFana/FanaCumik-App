@@ -44,12 +44,74 @@ class ImageHeaderSizeTest {
     }
 
     @Test
+    fun `reads gif and bmp dimensions`() {
+        val gif = imageHeaderSize(encode("gif", 720, 1200))
+        assertEquals(720, gif?.width)
+        assertEquals(1200, gif?.height)
+
+        val bmp = imageHeaderSize(encode("bmp", 640, 480))
+        assertEquals(640, bmp?.width)
+        assertEquals(480, bmp?.height)
+    }
+
+    @Test
+    fun `reads webp dimensions in all three layouts`() {
+        val extended = imageHeaderSize(webp("VP8X", vp8xPayload(1024, 768)))
+        assertEquals(1024, extended?.width)
+        assertEquals(768, extended?.height)
+
+        val lossy = imageHeaderSize(webp("VP8 ", vp8Payload(800, 600) + ByteArray(32)).copyOf(30))
+        assertEquals(800, lossy?.width)
+        assertEquals(600, lossy?.height)
+
+        val lossless = imageHeaderSize(webp("VP8L", vp8lPayload(320, 240)))
+        assertEquals(320, lossless?.width)
+        assertEquals(240, lossless?.height)
+
+        // A chunk it does not know is skipped by its own length, so a later frame chunk is still read.
+        val afterJunk = imageHeaderSize(webp("VP8L", vp8lPayload(320, 240), junk = byteArrayOf(1, 2, 3)))
+        assertEquals(320, afterJunk?.width)
+        assertEquals(240, afterJunk?.height)
+    }
+
+    private fun webp(fourcc: String, payload: ByteArray, junk: ByteArray? = null): ByteArray {
+        fun chunk(type: String, data: ByteArray) = type.encodeToByteArray() + le32(data.size) +
+            data + ByteArray(data.size % 2)
+        val image = chunk(fourcc, payload)
+        val chunks = if (junk == null) image else chunk("JUNK", junk) + image
+        return "RIFF".encodeToByteArray() + le32(chunks.size + 4) + "WEBP".encodeToByteArray() + chunks
+    }
+
+    private fun vp8xPayload(width: Int, height: Int): ByteArray =
+        byteArrayOf(0, 0, 0, 0) + le24(width - 1) + le24(height - 1)
+
+    private fun vp8Payload(width: Int, height: Int): ByteArray =
+        byteArrayOf(0, 0, 0, 0x9D.toByte(), 0x01, 0x2A) + le16(width) + le16(height)
+
+    private fun vp8lPayload(width: Int, height: Int): ByteArray =
+        byteArrayOf(0x2F) + le32((width - 1) or ((height - 1) shl 14))
+
+    private fun le16(value: Int): ByteArray = byteArrayOf(value.toByte(), (value shr 8).toByte())
+
+    private fun le24(value: Int): ByteArray =
+        byteArrayOf(value.toByte(), (value shr 8).toByte(), (value shr 16).toByte())
+
+    private fun le32(value: Int): ByteArray =
+        byteArrayOf(value.toByte(), (value shr 8).toByte(), (value shr 16).toByte(), (value shr 24).toByte())
+
+
+    @Test
     fun `rejects headers it cannot read`() {
         assertNull(imageHeaderSize(ByteArray(0)))
         assertNull(imageHeaderSize("not an image at all".encodeToByteArray()))
         assertNull(imageHeaderSize(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())))
         assertNull(imageHeaderSize(encode("png", 720, 1200).copyOf(12)))
-        // A GIF has a readable size but no PNG or JPEG signature, so it falls back to the default ratio.
-        assertNull(imageHeaderSize(encode("gif", 720, 1200)))
+        // A RIFF container with no chunk inside it carries no size anywhere.
+        assertNull(imageHeaderSize("RIFF\u0000\u0000\u0000\u0000WEBP".encodeToByteArray()))
+        // A WebP lossy chunk without its start code is not a frame header either.
+        assertNull(imageHeaderSize(webp("VP8 ", byteArrayOf(0, 0, 0, 0x11, 0x22, 0x33, 0, 0, 0, 0))))
+        assertNull(imageHeaderSize(webp("VP8X", vp8xPayload(1024, 768)).copyOf(29)))
+        val oversizedChunk = webp("JUNK", byteArrayOf(0)).also { le32(Int.MAX_VALUE).copyInto(it, 16) }
+        assertNull(imageHeaderSize(oversizedChunk))
     }
 }

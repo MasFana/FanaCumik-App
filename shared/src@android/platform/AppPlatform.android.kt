@@ -1,8 +1,10 @@
 package com.masfana.fanacumik.platform
 
 import android.app.Activity
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
@@ -68,6 +70,23 @@ private class AndroidAppPlatform(
     private val okHttpClient: OkHttpClient = buildAppOkHttpClient()
 
     override fun createHttpClient(): HttpClient = createAppHttpClient(okHttpClient)
+
+    override fun observeMemoryTrim(): Flow<Unit> = callbackFlow {
+        val callback = object : ComponentCallbacks2 {
+            override fun onTrimMemory(level: Int) {
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) trySend(Unit)
+            }
+
+            @Suppress("OVERRIDE_DEPRECATION")
+            override fun onLowMemory() {
+                trySend(Unit)
+            }
+
+            override fun onConfigurationChanged(newConfig: Configuration) = Unit
+        }
+        appContext.registerComponentCallbacks(callback)
+        awaitClose { appContext.unregisterComponentCallbacks(callback) }
+    }
 
     override fun observeUnmeteredNetwork(): Flow<Boolean> = callbackFlow {
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager

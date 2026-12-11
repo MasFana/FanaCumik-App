@@ -45,6 +45,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -63,6 +64,7 @@ internal interface AppPlatform {
     fun ensureDirectories()
     fun createHttpClient(): HttpClient
     fun observeUnmeteredNetwork(): Flow<Boolean>
+    fun observeMemoryTrim(): Flow<Unit> = emptyFlow()
 
     /** Null when the platform has no filesystem (web/wasm) — caches stay memory-only there. */
     fun createDiskCache(name: String, maxSizeBytes: Long): DiskCache?

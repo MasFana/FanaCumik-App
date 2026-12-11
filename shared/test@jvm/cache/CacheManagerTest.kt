@@ -511,6 +511,12 @@ class CacheManagerTest {
             val afterEvict = cacheManager.inspectSnapshot(Long.MAX_VALUE)
             assertEquals(2L * pageSize, afterEvict.autoImageBytes)
 
+            val untrackedKey = "https://img.example/untracked.png"
+            writeImageDiskEntry(imageDiskCache, untrackedKey, ByteArray((3L * pageSize).toInt()))
+            cacheManager.enforceAutoCacheBudget(maxBytes = 2L * pageSize)
+            assertTrue(imageDiskCache.size <= 2L * pageSize)
+            assertFalse(hasDiskEntry(imageDiskCache, untrackedKey))
+
             val localPages = cacheManager.readLocalChapterPages("src1", "manga-local", "ch-local")
             assertNotNull(localPages)
             assertEquals(1, localPages.pages.size)
