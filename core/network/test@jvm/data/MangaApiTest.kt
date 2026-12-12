@@ -593,4 +593,49 @@ class MangaApiTest {
             tempDir.toFile().deleteRecursively()
         }
     }
+
+    @Test
+    fun `a saved source list opens the app without a request`() = runBlocking<Unit> {
+        val tempDir = Files.createTempDirectory("fana-sources-cache")
+        val nowMs = AtomicLong(1_000_000L)
+        val hits = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/sources") { ex ->
+            hits.incrementAndGet()
+            val body = """{"sources":[{"id":"mangadex","name":"MangaDex"}]}""".toByteArray()
+            ex.responseHeaders.add("Cache-Control", "public, max-age=60")
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+            ex.close()
+        }
+        server.start()
+        val client = createClient()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val diskCache = DiskCache.Builder()
+            .directory(tempDir.toString().toPath())
+            .maxSizeBytes(4L * 1024L * 1024L)
+            .build()
+        try {
+            val api = MangaApi(client, Url("http://127.0.0.1:${server.address.port}/"))
+            val repo = MangaRepository(api, diskCache, scope) { nowMs.get() }
+
+            assertEquals("MangaDex", repo.sources().value.single().name)
+            assertEquals(1, hits.get(), "the first open fills the cache")
+            // Past max-age and again past it: an open reads the saved list instead of asking.
+            nowMs.addAndGet(120_000L)
+            assertEquals("MangaDex", repo.sources().value.single().name)
+            nowMs.addAndGet(7L * 24 * 60 * 60 * 1000L)
+            assertEquals("MangaDex", repo.sources().value.single().name)
+            assertEquals(1, hits.get(), "only a refresh costs a request")
+
+            repo.sources(forceRefresh = true)
+            assertEquals(2, hits.get())
+        } finally {
+            scope.cancel()
+            client.close()
+            diskCache.shutdown()
+            server.stop(0)
+            tempDir.toFile().deleteRecursively()
+        }
+    }
 }

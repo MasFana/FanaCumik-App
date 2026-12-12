@@ -70,8 +70,27 @@ class MangaRepository(
 
     private val inFlight = HashMap<String, InFlightEntry>()
 
-    override suspend fun sources(forceRefresh: Boolean): RepoResult<List<Source>> =
-        load(api.sources(), CachePolicy.SOURCES, forceRefresh) { false }
+    /**
+     * The source list is static configuration, so a saved copy is what the app opens on: neither a
+     * fresh nor an expired one costs a request, and only [forceRefresh] asks the backend again.
+     */
+    override suspend fun sources(forceRefresh: Boolean): RepoResult<List<Source>> {
+        val call = api.sources()
+        if (!forceRefresh) {
+            val key = call.url.toString()
+            stateMutex.withLock { ramCache[key] }?.let { cached ->
+                @Suppress("UNCHECKED_CAST")
+                return RepoResult(cached.value as List<Source>, isStaleSavedData = true)
+            }
+            val saved = when (val diskRead = readDiskEntry(key, call.decode, { false }, ignoreExpiry = true)) {
+                is DiskRead.Fresh -> diskRead.value
+                is DiskRead.Stale -> diskRead.value
+                DiskRead.Miss -> null
+            }
+            if (saved != null) return RepoResult(saved, isStaleSavedData = true)
+        }
+        return load(call, CachePolicy.SOURCES, forceRefresh) { false }
+    }
 
     override suspend fun latest(source: String, page: Int, forceRefresh: Boolean): RepoResult<List<Manga>> =
         load(api.latest(source, page), CachePolicy.LISTING, forceRefresh) { false }
@@ -292,7 +311,9 @@ class MangaRepository(
                             }
                         }
                     }
-                    if (policy.diskBacked && shouldDiskCache()) {
+                    // The source list stays on disk even with auto-cache off: it is configuration the
+                    // app cannot start without, not content the reader chose to cache.
+                    if (policy.diskBacked && (shouldDiskCache() || policy == CachePolicy.SOURCES)) {
                         val staleUntilMs = if (directives.allowStaleFallback) {
                             now + STALE_FALLBACK_WINDOW_MS
                         } else {
@@ -353,6 +374,7 @@ class MangaRepository(
         key: String,
         decode: (ByteArray) -> T,
         isEmptyValue: (T) -> Boolean,
+        ignoreExpiry: Boolean = false,
     ): DiskRead<T> {
         val cache = metadataDiskCache ?: return DiskRead.Miss
         var readFailure = false
@@ -384,6 +406,7 @@ class MangaRepository(
             } else {
                 val now = clockMs()
                 when {
+                    ignoreExpiry -> DiskRead.Fresh(value, meta.freshUntilMs)
                     now < meta.freshUntilMs -> DiskRead.Fresh(value, meta.freshUntilMs)
                     meta.staleUntilMs > 0L && now < meta.staleUntilMs -> DiskRead.Stale(value)
                     else -> DiskRead.Miss

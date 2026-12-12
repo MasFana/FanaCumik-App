@@ -66,6 +66,9 @@ class HistoryViewModel(
 
     private var historyGeneration: Long = 0L
 
+    /** Whether this app run has a list on screen already; a visit reuses it and a pull re-reads it. */
+    private var historyListLoaded = false
+
     private var historyChapterSyncJob: Job? = null
 
     private var historySyncGeneration = 0L
@@ -77,7 +80,7 @@ class HistoryViewModel(
     fun openHistoryScreen() {
         _history.update { it.copy(searchExpanded = false, searchQuery = "") }
         pushRoutes { it + AppRoute.History }
-        loadHistory(refresh = true, userInitiated = false)
+        if (!historyListLoaded) loadHistory(refresh = true, userInitiated = false)
     }
 
     fun setHistorySearchExpanded(expanded: Boolean) {
@@ -94,15 +97,20 @@ class HistoryViewModel(
 
     fun loadHistory(refresh: Boolean, userInitiated: Boolean = false) {
         val gen = if (refresh) ++historyGeneration else historyGeneration
+        // A background re-read of a list already on screen would flash the bar for no reason.
+        val showSpinner = refresh && (userInitiated || _history.value.items.isEmpty())
         env.scope.launch {
             val startedAtMs = currentTimeMillis()
             if (refresh) {
                 _history.update { cur ->
-                    val hasItems = cur.items.isNotEmpty()
-                    cur.copy(
-                        phase = if (hasItems) LoadPhase.REFRESHING else LoadPhase.INITIAL,
-                        error = null,
-                    )
+                    if (showSpinner) {
+                        cur.copy(
+                            phase = if (cur.items.isNotEmpty()) LoadPhase.REFRESHING else LoadPhase.INITIAL,
+                            error = null,
+                        )
+                    } else {
+                        cur.copy(error = null)
+                    }
                 }
             } else {
                 val cur = _history.value
@@ -117,8 +125,9 @@ class HistoryViewModel(
                     return@launch
                 }
                 if (refresh) {
-                    awaitMinSpinnerFloor(startedAtMs)
+                    if (showSpinner) awaitMinSpinnerFloor(startedAtMs)
                     if (gen != historyGeneration) return@launch
+                    historyListLoaded = true
                 }
                 _history.update { st ->
                     val merged = if (refresh) page else st.items + page
