@@ -559,14 +559,14 @@ private fun DetailsChapterRow(
     val haptic = LocalHapticFeedback.current
     val label = remember(chapter) { formatChapterLabel(chapter) }
     val isRead = cp?.completed == true
-    val dismissState = rememberSwipeToDismissBoxState()
-    // A swipe left only flips the flag; the row springs back so the list stays put.
-    LaunchedEffect(dismissState.currentValue) {
-        if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) {
-            onToggleRead()
-            dismissState.reset()
-        }
-    }
+    val toggleRead = rememberUpdatedState(onToggleRead)
+    val dismissState = rememberSwipeToDismissBoxState(
+        // Refusing every dismissal IS the spring-back; the row reports the flip in its status line.
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart) toggleRead.value()
+            false
+        },
+    )
     val statusText = remember(cp) {
         when {
             cp == null -> null
