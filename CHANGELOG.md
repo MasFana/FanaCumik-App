@@ -4,10 +4,7 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 
 ## [Unreleased]
 
-### Catalog
-- **Chapter totals follow the latest chapter**: the details heading still counts every entry a source publishes (303 for a series whose chapters are re-uploaded under a second id), while the reader and the history rows count to the newest chapter number, so such a series reads `Ch. 290/291` instead of `Ch. 290/303`. A chapter 0 counts as the prologue it introduces, and a catalog of named chapters falls back to its chapter count.
-
-## [1.3.0] - 2026-12-12
+## [1.3.0] - 2026-12-13
 
 ### Interface
 - **The reader sheets use the canvas colour**: the chapters sheet and the settings sheet are painted `#101115`, and their sections are closed by hairline dividers instead of cards.
@@ -22,6 +19,7 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 
 ### Catalog & Details
 - **A chapter row toggles read state by swipe**: swipe the row leftwards (one direction only) to mark it read or unread, the row springs back, the hint names the action the row's current state implies ("Mark read" on an unread row, "Mark unread" on a read one), and the same toggle stays available to screen readers.
+- **Chapter totals count to the newest chapter**: the details heading still counts every entry a source publishes, so a series whose chapters are re-uploaded under a second id keeps its full list, while the reader and the history rows count to the newest chapter number, so that series reads `Ch. 290/291` instead of `Ch. 290/303`. A chapter 0 counts as the prologue it introduces, and a catalog of named chapters falls back to its chapter count.
 
 ### History
 - **Swipe left replaces the delete button**: the per-row delete button is gone, and a screen-reader action is kept in its place.

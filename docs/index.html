@@ -51,7 +51,7 @@
           "applicationCategory": "UtilitiesApplication",
           "operatingSystem": "Android, Linux, Windows, macOS, Web",
           "softwareVersion": "1.3.0",
-          "datePublished": "2026-12-03",
+          "datePublished": "2026-12-13",
           "description": "Open-source Kotlin Multiplatform manga and webtoon reader for Android, Desktop, and WebAssembly with HD 2048px strip tiling, Paged RTL/LTR modes, 2x zoom, and SQLite or localStorage reading checkpoints.",
           "url": "https://masfana.github.io/FanaCumik-App/",
           "installUrl": "https://app.fmo.qzz.io/",
@@ -1247,7 +1247,7 @@ java -jar fana-cumik-desktop.jar</pre>
       </div>
       <div class="release-stack" >
         <details class="release-item" open>
-          <summary><span class="release-tag">1.3.0</span><span class="release-title">One control per setting, load ahead at three levels</span><span class="release-date">2026-12-12</span></summary>
+          <summary><span class="release-tag">1.3.0</span><span class="release-title">One control per setting, load ahead at three levels</span><span class="release-date">2026-12-13</span></summary>
           <div class="release-groups">
             <div class="release-group">
               <h4>Changes</h4>
@@ -1257,6 +1257,7 @@ java -jar fana-cumik-desktop.jar</pre>
                 <li><strong>Auto-next chapter reaches past the chapter on screen</strong>: its page list is fetched when the chapter opens and a webtoon appends the next segment when the scroll reaches the bottom.</li>
                 <li><strong>Both sheets share the canvas colour</strong>: the reader's chapters sheet and the settings sheet are painted <em>#101115</em> and their sections are closed by hairline dividers instead of cards.</li>
                 <li><strong>Catalog chapter rows mark read or unread on a left swipe</strong>: the row springs back and the hint names the action its state implies, <em>Mark read</em> on an unread row and <em>Mark unread</em> on a read one, and the same toggle stays available to screen readers.</li>
+                <li><strong>Chapter totals count to the newest chapter</strong>: a chapter a source re-uploads under a second id no longer inflates the total, the details heading keeps every entry, and the reader and the history rows read <em>Ch. 290/291</em> instead of <em>Ch. 290/303</em>.</li>
                 <li><strong>History rows delete on a left swipe</strong>: the per-row delete button is gone and a screen-reader action keeps the removal in its place.</li>
               </ul>
             </div>

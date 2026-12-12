@@ -74,6 +74,8 @@ To guarantee `https://github.com/MasFana/FanaCumik-App/releases/latest/download/
 - `fana-cumik-android-release.apk`
 - `fana-cumik-android-release.aab`
 - `fana-cumik-desktop.jar`
+- `fana-cumik-linux-x64.AppImage`
+- `fana-cumik-windows-x64.exe`
 - `fana-cumik-linux-x64.tar.xz`
 - `fana-cumik-mapping.zip` (R8 map, for retracing crash traces)
 - `SHA256SUMS.txt`
@@ -110,6 +112,6 @@ gh release create v1.0.0 dist/release/* \
 
 ## 5. Post-Release Verification
 
-1. Open `https://github.com/MasFana/FanaCumik-App/releases/latest` and confirm all 5 assets + screenshots render properly.
+1. Open `https://github.com/MasFana/FanaCumik-App/releases/latest` and confirm all 8 assets + screenshots render properly.
 2. Test `curl -IL https://github.com/MasFana/FanaCumik-App/releases/latest/download/fana-cumik-android-release.apk` resolves with HTTP `302` → `200`.
 3. Confirm [`MasFana/FanaCumik-API`](https://github.com/MasFana/FanaCumik-API) README link to `MasFana/FanaCumik-App` resolves cleanly.
