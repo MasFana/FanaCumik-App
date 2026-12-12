@@ -97,7 +97,7 @@ fana-cumik-windows-x64.exe
   - History list compacts multiple chapters into one latest-read row per manga with side covers, source badges, and per-manga deletion, while Details keeps per-chapter progress and chapter-aware **`Resume Ch. X`** actions.
 - **Bounded Caching & Low Resource Footprint**:
   - Single shared Ktor `HttpClient`, Coil `ImageLoader` (`48 MiB` RAM, configurable `32 to 8192 MB` disk cache with `128 / 256 / 512 / 1024 MB` presets, custom entry, and enable/disable toggle), metadata disk cache (`16 MiB` `metadata-v1`) + `32`-entry RAM LRU, and `7`-day offline/stale fallback on connection/5xx errors.
-  - Up to `2` concurrent image jobs (`1` speculative max) with automatic metered-network prefetch suppression on Android.
+  - Up to `2` concurrent image jobs (`1` speculative max) on Android, with how far the reader reaches ahead set by **Load ahead** (**Off** for the visible pages only, **1 screen** for a screen above and below, **Full** for two screens below) and **Auto-next chapter** deciding whether it fetches past the chapter on screen.
 - **Offline Local Chapter Downloads**: save a whole series or individual chapters to device storage (`Save offline` on any chapter, series-wide button with `completed/total` progress, cancel and retry), delete series or chapter downloads from Details, and read saved pages from disk first so downloaded chapters open without a network.
 - **Cache Manager Screen**: storage summary for saved chapters, auto-cached pages, covers, and API data; filterable per-series tree with page thumbnails and sizes; prune unused entries, delete one series' storage, clear auto-cache, clear saved chapters, or clear everything (history and settings survive).
 - **DNS-over-HTTPS (Desktop & Android)**: on by default, bypassing ISP DNS hijacking with Cloudflare (`1.1.1.1` / `1.0.0.1`), Google, AdGuard, or custom `https://` endpoints; the browser build keeps the platform resolver.
@@ -226,6 +226,22 @@ See [`docs/RELEASE_PLAN.md`](docs/RELEASE_PLAN.md) for the GitHub Release publis
 ## Release Notes
 
 <details open>
+<summary><strong>New in 1.3.0</strong>: one control per setting, load ahead replaces Wi-Fi-only cache</summary>
+
+- **Settings give every value one control**: auto-scroll speed and max auto-cache size are preset chips (`1, 2, 3, 5, 8, 12, 20, 30, 60` seconds and `128 / 256 / 512 / 1024 MB`), and a **Custom** chip reveals one exact-value field beside a minus/slider/plus stepper that takes focus only when you tap the chip.
+- **Load ahead replaces "auto-cache on Wi-Fi only"**: the single control has three states, **Off** (only the visible pages), **1 screen** (a screen above and below) and **Full** (two screens below).
+- **Auto-next chapter decides the end of a chapter**: with it on, the reader fetches the next chapter's page list when the chapter opens and a webtoon appends the next segment when the scroll reaches the bottom; with it off, no level fetches past the chapter on screen.
+- **Reader sheets wear the canvas colour**: the chapters sheet and the settings sheet are painted `#101115`, hairline dividers close their sections instead of cards, and the settings sheet opens at full height.
+- **A chapter row marks read on a left swipe**: swiping a chapter row leftwards toggles it and the row springs back, the hint names the action the row's current state implies (**Mark read** on an unread row, **Mark unread** on a read one), and the same toggle stays available to screen readers.
+- **History deletes on a left swipe**: the per-row delete button is gone, a left swipe deletes the row, and a screen-reader action keeps the same control.
+- **History is read once per app run**: re-entering History no longer shows a fetching state, and only pull-to-refresh or the header refresh button reloads the list.
+- **Sources open from the copy on the device**: the source list costs no request on any app start, including after the cache ages out, only the header refresh button fetches, and the list is written to disk even when auto-cache is off.
+- **The shared module is split**: the code now lives under `core/` and `feature/`, so the suite runs with `./kotlin test` and a single area with `./kotlin test -m reader`.
+- [1.3.0 release notes](https://masfana.github.io/FanaCumik-App/#release-notes) and the [changelog](CHANGELOG.md)
+
+</details>
+
+<details>
 <summary><strong>New in 1.2.4</strong>: offline sources and history, saved chapters reachable</summary>
 
 - **Sources and listings open offline**: the source list and the last titles page are kept on the device, so a cold start with no connection shows the catalog instead of an error screen, and a pull-to-refresh offline answers from that copy.

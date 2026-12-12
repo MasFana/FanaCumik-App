@@ -11,8 +11,8 @@ settings:
   android:
     applicationId: com.masfana.fanacumik
     namespace: com.masfana.fanacumik
-    versionCode: 10204
-    versionName: "1.2.4"
+    versionCode: 10300
+    versionName: "1.3.0"
     signing:
       enabled: true
       propertiesFile: keystore.properties

@@ -50,7 +50,7 @@
           "name": "Fana Cumik",
           "applicationCategory": "UtilitiesApplication",
           "operatingSystem": "Android, Linux, Windows, macOS, Web",
-          "softwareVersion": "1.2.4",
+          "softwareVersion": "1.3.0",
           "datePublished": "2026-12-03",
           "description": "Open-source Kotlin Multiplatform manga and webtoon reader for Android, Desktop, and WebAssembly with HD 2048px strip tiling, Paged RTL/LTR modes, 2x zoom, and SQLite or localStorage reading checkpoints.",
           "url": "https://masfana.github.io/FanaCumik-App/",
@@ -1147,7 +1147,7 @@
       <div class="sec-head">
         <div>
           <span class="chapter-tag">Chapter 04</span>
-          <h2>Downloads &amp; Checksums (<span data-release-version>1.2.4</span>)</h2>
+          <h2>Downloads &amp; Checksums (<span data-release-version>1.3.0</span>)</h2>
           <p class="sec-sub">Signed GitHub Release packages, portable Windows and Linux builds, and live Cloudflare Pages build.</p>
         </div>
       </div>
@@ -1197,7 +1197,7 @@
               <tr>
                 <td>Verification</td>
                 <td>SHA256SUMS.txt &amp; Release Notes</td>
-                <td><a class="dl-link" href="https://github.com/MasFana/FanaCumik-App/releases/latest" target="_blank" rel="noopener noreferrer" data-release-link>View <span data-release-version>1.2.4</span></a></td>
+                <td><a class="dl-link" href="https://github.com/MasFana/FanaCumik-App/releases/latest" target="_blank" rel="noopener noreferrer" data-release-link>View <span data-release-version>1.3.0</span></a></td>
               </tr>
             </tbody>
           </table>
@@ -1230,7 +1230,7 @@ java -jar fana-cumik-desktop.jar</pre>
             </div>
             <ul class="repo-links">
               <li><a href="https://github.com/MasFana/FanaCumik-App" target="_blank" rel="noopener noreferrer">MasFana/FanaCumik-App (MIT Source)</a></li>
-              <li><a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer" data-asset-link="SHA256SUMS.txt">SHA256SUMS.txt (<span data-release-version>1.2.4</span> Checksums)</a></li>
+              <li><a href="https://github.com/MasFana/FanaCumik-App/releases/latest/download/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer" data-asset-link="SHA256SUMS.txt">SHA256SUMS.txt (<span data-release-version>1.3.0</span> Checksums)</a></li>
             </ul>
           </div>
         </div>
@@ -1242,11 +1242,42 @@ java -jar fana-cumik-desktop.jar</pre>
         <div>
           <span class="chapter-tag">Chapter 05</span>
           <h2>Release Notes</h2>
-          <p class="sec-sub">What each release in the 1.2 line changed, newest first. The published version is <span data-release-version>1.2.4</span>.</p>
+          <p class="sec-sub">What changed across recent releases, newest first. The published version is <span data-release-version>1.3.0</span>.</p>
         </div>
       </div>
       <div class="release-stack" >
         <details class="release-item" open>
+          <summary><span class="release-tag">1.3.0</span><span class="release-title">One control per setting, load ahead at three levels</span><span class="release-date">2026-12-12</span></summary>
+          <div class="release-groups">
+            <div class="release-group">
+              <h4>Changes</h4>
+              <ul class="mode-specs">
+                <li><strong>Settings take one control per setting</strong>: auto-scroll speed and max auto-cache size are preset chips (speed <em>1, 2, 3, 5, 8, 12, 20, 30, 60</em> seconds, cache <em>128, 256, 512, 1024 MB</em>) and a <em>Custom</em> chip reveals a single exact-value field beside a minus, slider and plus stepper.</li>
+                <li><strong>Load ahead replaces "auto-cache on Wi-Fi only"</strong>: one control with three states, <em>Off</em> (only the visible pages), <em>1 screen</em> (a screen above and below) and <em>Full</em> (two screens below, where it used to be three).</li>
+                <li><strong>Auto-next chapter reaches past the chapter on screen</strong>: its page list is fetched when the chapter opens and a webtoon appends the next segment when the scroll reaches the bottom.</li>
+                <li><strong>Both sheets share the canvas colour</strong>: the reader's chapters sheet and the settings sheet are painted <em>#101115</em> and their sections are closed by hairline dividers instead of cards.</li>
+                <li><strong>Catalog chapter rows mark read or unread on a left swipe</strong>: the row springs back and the hint names the action its state implies, <em>Mark read</em> on an unread row and <em>Mark unread</em> on a read one, and the same toggle stays available to screen readers.</li>
+                <li><strong>History rows delete on a left swipe</strong>: the per-row delete button is gone and a screen-reader action keeps the removal in its place.</li>
+              </ul>
+            </div>
+            <div class="release-group">
+              <h4>Bug fixes</h4>
+              <ul class="mode-specs">
+                <li><strong>Re-entering History no longer shows a fetching state</strong>: the list is read once per app run and reloaded only by pull-to-refresh or the header refresh button.</li>
+                <li><strong>Sources cost no request on an app start</strong>: the list opens from the copy saved on the device, including after the cache ages out, and it is written to disk even when auto-cache is off.</li>
+                <li><strong>With Auto-next off no level fetches the next chapter</strong>: the reader stops at the end of the chapter on screen instead of pulling the one after it.</li>
+              </ul>
+            </div>
+            <div class="release-group">
+              <h4>Performance &amp; optimizations</h4>
+              <ul class="mode-specs">
+                <li><strong>Auto-next fetches the next chapter once</strong>: its page list arrives when the chapter opens and a webtoon appends the next segment as the scroll reaches the bottom, instead of a fresh lookup mid-read.</li>
+              </ul>
+            </div>
+          </div>
+          <p class="release-link"><a href="#downloads">Download 1.3.0 &rarr;</a></p>
+        </details>
+        <details class="release-item">
           <summary><span class="release-tag">1.2.4</span><span class="release-title">Offline-first sources and history, saved chapters reachable</span><span class="release-date">2026-12-11</span></summary>
           <div class="release-groups">
             <div class="release-group">
@@ -1358,7 +1389,7 @@ java -jar fana-cumik-desktop.jar</pre>
     <footer>
       <div class="colophon-brand">
         <img src="mascot.png" width="24" height="24" loading="lazy" decoding="async" alt="" />
-        <span>Fana Cumik <span data-release-version>1.2.4</span> · MIT License, 2026 MasFana</span>
+        <span>Fana Cumik <span data-release-version>1.3.0</span> · MIT License, 2026 MasFana</span>
       </div>
       <nav class="foot-links" aria-label="Footer links">
         <a href="https://app.fmo.qzz.io" target="_blank" rel="noopener noreferrer">Web App</a>

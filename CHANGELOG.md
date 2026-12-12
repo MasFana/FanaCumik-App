@@ -3,12 +3,33 @@
 All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented in this file.
 
 ## [Unreleased]
-### Settings
-- **One control per setting**: auto-scroll speed and max cache size are preset chips with a **Custom** chip that reveals the single exact-value field; the slider, the stepper, and the always-visible field are gone, and the chosen preset is always the one shown as selected.
+
+## [1.3.0] - 2026-12-12
+
+### Interface
+- **The reader sheets use the canvas colour**: the chapters sheet and the settings sheet are painted `#101115`, and their sections are closed by hairline dividers instead of cards.
 - **The settings sheet opens full height** instead of half, so the sections are one scroll away rather than behind a drag.
+
+### Settings
+- **One control per setting**: auto-scroll speed and max auto-cache size are preset chips (speed `1, 2, 3, 5, 8, 12, 20, 30, 60` seconds, cache `128 / 256 / 512 / 1024 MB`), and a **Custom** chip reveals a single exact-value field next to a minus/slider/plus stepper. The field takes focus only when **Custom** is tapped.
 - **Each control explains its own state**: **Load ahead** describes only the option that is selected, **Page fit** is disabled and labelled "Paged modes only" while a webtoon is open, and the DNS section lists host names instead of raw endpoint URLs.
+
 ### Reader
-- **Load ahead replaces "auto-cache on Wi-Fi only"**: the old toggle only stopped the disk cache from being written — the pages were still downloaded — so it saved no data and cost the cache. One **Load ahead** control now sets how far the reader fetches: **Off** only the visible pages, **1 screen** a screen above and below, **Full** two screens below (it was three). The default is **1 screen**. **Auto-next chapter** is what reaches past the chapter on screen: its page list is fetched when the chapter opens instead of in its last three pages, so both levels download and pre-decode the start of the next one from the first page. With Auto-next off, no level fetches the next chapter, and a webtoon appends it when the scroll reaches the bottom instead of ahead of you.
+- **Load ahead replaces "auto-cache on Wi-Fi only"**: the old toggle only stopped the disk cache from being written, the pages were still downloaded, so it saved no data and cost the cache. One **Load ahead** control now sets how far the reader fetches: **Off** only the visible pages, **1 screen** a screen above and below, **Full** two screens below (it was three). The default is **1 screen**. **Auto-next chapter** is what reaches past the chapter on screen: its page list is fetched when the chapter opens instead of in its last three pages, so both levels download and pre-decode the start of the next one from the first page. With Auto-next off, no level fetches the next chapter, and a webtoon appends it when the scroll reaches the bottom instead of ahead of you.
+
+### Catalog & Details
+- **A chapter row toggles read state by swipe**: swipe the row leftwards (one direction only) to mark it read or unread, the row springs back, the hint names the action the row's current state implies ("Mark read" on an unread row, "Mark unread" on a read one), and the same toggle stays available to screen readers.
+
+### History
+- **Swipe left replaces the delete button**: the per-row delete button is gone, and a screen-reader action is kept in its place.
+- **The list is read once per app run**: re-entering History no longer shows a fetching state, and only pull-to-refresh and the header refresh button reload it.
+
+### Sources & Offline
+- **The source list opens from the copy saved on the device**: no request is made on any app start, including after the cache ages out, and only the header refresh button fetches.
+- **The list survives auto-cache being off**: it is written to disk regardless, because the app cannot start without it.
+
+### Release & Build
+- **The suite is one module per feature**: the old `shared` module is gone, replaced by `app-shell`, `core/{model,domain,designsystem,ui,network,database}`, `feature/{catalog,reader,history,settings}` and the `androidApp`, `desktopApp` and `webApp` hosts, so `./kotlin test` runs everything, `./kotlin test -m reader` runs one module, and `./kotlin check` runs every module's tests plus the Android device check.
 
 ## [1.2.4] - 2026-12-11
 
