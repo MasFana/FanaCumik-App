@@ -4,6 +4,9 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 
 ## [Unreleased]
 
+### Catalog
+- **Chapter totals follow the latest chapter**: the details heading still counts every entry a source publishes (303 for a series whose chapters are re-uploaded under a second id), while the reader and the history rows count to the newest chapter number, so such a series reads `Ch. 290/291` instead of `Ch. 290/303`. A chapter 0 counts as the prologue it introduces, and a catalog of named chapters falls back to its chapter count.
+
 ## [1.3.0] - 2026-12-12
 
 ### Interface

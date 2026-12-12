@@ -522,7 +522,7 @@ class CatalogViewModel(
         if (chapters.isEmpty()) return
         val title = st.details?.title ?: st.seedTitle
         val cover = st.details?.cover ?: st.seedCover
-        val total = st.chapters.size.takeIf { st.details != null && it > 0 }
+        val total = chapterTotalFor(st.chapters).takeIf { st.details != null && it > 0 }
         val syncedAt = if (st.details != null && !st.isStaleSavedData) clockMs() else 0L
         latestHistoryDirty = true
         env.scope.launch {

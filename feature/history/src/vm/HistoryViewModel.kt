@@ -276,7 +276,7 @@ class HistoryViewModel(
             chapterId = matched?.id,
             chapterTitle = matched?.title,
             chapterNumber = matched?.number,
-            chapterTotal = chapters.size,
+            chapterTotal = chapterTotalFor(chapters),
             syncedAtMs = if (isFresh) clockMs() else 0L,
             coverUrl = validCover,
         )
@@ -355,7 +355,7 @@ class HistoryViewModel(
                                     chapterId = matched?.id,
                                     chapterTitle = matched?.title,
                                     chapterNumber = matched?.number,
-                                    chapterTotal = deduped.size,
+                                    chapterTotal = chapterTotalFor(deduped),
                                     // Force-refresh results are authoritative; cache hits are at most
                                     // TTL-old, so both may stamp the sync time.
                                     syncedAtMs = clockMs(),
