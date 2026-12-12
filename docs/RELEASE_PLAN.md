@@ -90,14 +90,14 @@ To guarantee `https://github.com/MasFana/FanaCumik-App/releases/latest/download/
 git tag -a v1.0.0 -m "Fana Cumik v1.0.0"
 git push origin v1.0.0
 ```
-`.github/workflows/release.yml` runs `./kotlin test -m shared`, executes `./scripts/release.sh`, and creates the GitHub Release with screenshots and `CHANGELOG.md` highlights.
+`.github/workflows/release.yml` runs `./kotlin test`, executes `./scripts/release.sh`, and creates the GitHub Release with screenshots and `CHANGELOG.md` highlights.
 The tag is the version: `scripts/set-android-version.sh` writes `versionCode` (`major*10000 + minor*100 + patch`) and `versionName` into `androidApp/module.yaml` before the Android build, and refuses a version that is not newer than the latest tag.
 `./scripts/release-notes.sh v1.2.0` renders the release page notes from the `CHANGELOG.md` section for that tag.
 
 ### Option B — Manual Local Publish via `gh` CLI
 
 ```bash
-./kotlin test -m shared
+./kotlin test
 ./scripts/release.sh
 gh release create v1.0.0 dist/release/* \
   --repo MasFana/FanaCumik-App \

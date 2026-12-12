@@ -34,8 +34,8 @@ jobs:
           key: kotlin-toolchain-${{ runner.os }}-${{ hashFiles('kotlin', 'libs.versions.toml', '**/module.yaml') }}
           restore-keys: kotlin-toolchain-${{ runner.os }}-
 
-      - name: Run shared tests
-        run: ./kotlin test -m shared
+      - name: Run module tests
+        run: ./kotlin test
 
       - name: Build Android debug
         run: ./kotlin build -m androidApp -v debug
