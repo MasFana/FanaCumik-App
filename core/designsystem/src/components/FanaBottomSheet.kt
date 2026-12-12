@@ -8,6 +8,7 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 
 /**
  * Brand sheet chrome: the elevated container and the sheet corner token. Content is forwarded to
@@ -20,6 +21,7 @@ fun FanaBottomSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     expand: Boolean = false,
+    containerColor: Color = FanaTheme.colors.canvasBackground,
     content: @Composable ColumnScope.() -> Unit,
 ) = ModalBottomSheet(
     onDismissRequest = onDismiss,
@@ -36,6 +38,6 @@ fun FanaBottomSheet(
         topStart = FanaTheme.radii.sheet,
         topEnd = FanaTheme.radii.sheet,
     ),
-    containerColor = FanaTheme.colors.surfaceElevated,
+    containerColor = containerColor,
     content = content,
 )

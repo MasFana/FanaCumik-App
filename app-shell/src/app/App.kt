@@ -291,6 +291,7 @@ fun App() {
                             onBack = vm::navigateBack,
                             onRetryManifest = vm::retryChapterManifest,
                             onSelectChapter = vm::selectChapterInReader,
+                            onToggleChapterRead = vm::toggleReaderChapterRead,
                             onPreviousChapter = vm::goPreviousChapter,
                             onNextChapter = vm::goNextChapterManual,
                             onRetryAutoNext = vm::retryAutoNext,

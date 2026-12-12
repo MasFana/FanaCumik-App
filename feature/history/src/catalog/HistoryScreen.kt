@@ -47,7 +47,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -297,6 +299,15 @@ fun HistoryScreen(
                                                     .defaultMinSize(minHeight = 84.dp)
                                                     .clickable { onOpenEntry(entry) }
                                                     .focusable()
+                                                    // The delete button is gone; a screen reader still gets the action.
+                                                    .semantics {
+                                                        customActions = listOf(
+                                                            CustomAccessibilityAction("Delete history entry") {
+                                                                onDeleteEntry(entry)
+                                                                true
+                                                            },
+                                                        )
+                                                    }
                                                     .padding(horizontal = 16.dp, vertical = 10.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -351,17 +362,6 @@ fun HistoryScreen(
                                                     LinearProgressIndicator(
                                                         progress = { progress.coerceIn(0f, 1f) },
                                                         modifier = Modifier.fillMaxWidth().height(2.dp),
-                                                    )
-                                                }
-                                                IconButton(
-                                                    onClick = { onDeleteEntry(entry) },
-                                                    modifier = Modifier.size(40.dp),
-                                                ) {
-                                                    Icon(
-                                                        imageVector = AppIcons.Delete,
-                                                        contentDescription = "Delete history entry",
-                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.size(20.dp),
                                                     )
                                                 }
                                                 FilledTonalButton(
