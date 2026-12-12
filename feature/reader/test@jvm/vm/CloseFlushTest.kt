@@ -56,8 +56,6 @@ import kotlinx.coroutines.runBlocking
  * The case it exists for is a position that was recorded but never reached the store: the immediate
  * write failed (or the settle debounce had not fired) and the app is closing. Every write in this
  * test is made to fail first, so the store can only be filled by the close flush itself.
- *
- * The chapters-list read/unread toggle shares the same session harness, so it lives here too.
  */
 class CloseFlushTest {
 
@@ -133,45 +131,13 @@ class CloseFlushTest {
         }
     }
 
-    @Test
-    fun `toggling an unread chapter marks it read`() = runBlocking {
-        withReader(failWrites = false) { history, vm, _ ->
-            vm.toggleChapterRead("ch1")
-
-            awaitCondition("the chapter reaches the store as read") { history.markedRead == listOf("ch1") }
-            awaitCondition("the list shows the chapter as read") {
-                vm.reader.value.historyByChapterId["ch1"]?.completed == true
-            }
-        }
-    }
-
-    @Test
-    fun `toggling a stored completion clears it`() = runBlocking {
-        withReader(failWrites = false, seedRead = true) { history, vm, _ ->
-            awaitCondition("the session starts from the stored completion") {
-                vm.reader.value.historyByChapterId["ch1"]?.completed == true
-            }
-
-            vm.toggleChapterRead("ch1")
-
-            awaitCondition("the chapter is deleted from the store") { history.markedUnread == listOf("ch1") }
-            awaitCondition("the list drops the completion") {
-                vm.reader.value.historyByChapterId["ch1"]?.completed != true
-            }
-        }
-    }
-
     /** A started session on a 5-page chapter, with a scope whose jobs run on the default pool. */
     private suspend fun withReader(
         failWrites: Boolean,
-        seedRead: Boolean = false,
         block: suspend (FakeHistory, ReaderViewModel, AtomicLong) -> Unit,
     ) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val history = FakeHistory().apply {
-            this.failWrites = failWrites
-            if (seedRead) seedCompleted("ch1")
-        }
+        val history = FakeHistory().apply { this.failWrites = failWrites }
         val clock = AtomicLong(1_000L)
         val env = TestEnv(
             history = history,
@@ -259,25 +225,6 @@ private class FakeHistory : HistoryRepository {
     override suspend fun entriesForManga(sourceId: String, mangaId: String): Map<String, HistoryCheckpoint> =
         rows.values.filter { it.sourceId == sourceId && it.mangaId == mangaId }.associateBy { it.chapterId }
 
-    val markedRead = mutableListOf<String>()
-    val markedUnread = mutableListOf<String>()
-
-    /** A stored completion, as a previous session would have left it. */
-    fun seedCompleted(chapterId: String) {
-        rows["mangadex/m1/$chapterId"] = HistoryCheckpoint(
-            sourceId = "mangadex",
-            mangaId = "m1",
-            chapterId = chapterId,
-            mangaTitle = "Title",
-            chapterTitle = "Ch. 1",
-            pageIndex = 4,
-            pageCount = 5,
-            offsetFraction = 0f,
-            completed = true,
-            updatedAtMs = 1L,
-        )
-    }
-
     override suspend fun markChaptersRead(
         sourceId: String,
         mangaId: String,
@@ -286,35 +233,9 @@ private class FakeHistory : HistoryRepository {
         chapters: List<Chapter>,
         chapterTotal: Int?,
         chaptersSyncedAtMs: Long,
-    ) {
-        for (chapter in chapters) {
-            markedRead += chapter.id
-            rows["$sourceId/$mangaId/${chapter.id}"] = HistoryCheckpoint(
-                sourceId = sourceId,
-                mangaId = mangaId,
-                chapterId = chapter.id,
-                mangaTitle = mangaTitle,
-                chapterTitle = chapter.title,
-                pageIndex = 0,
-                pageCount = 0,
-                offsetFraction = 0f,
-                completed = true,
-                updatedAtMs = 1L,
-                coverUrl = coverUrl,
-                chapterTotal = chapterTotal,
-                chaptersSyncedAtMs = chaptersSyncedAtMs,
-            )
-        }
-        revisionState.value++
-    }
+    ): Unit = unused()
 
-    override suspend fun markChaptersUnread(sourceId: String, mangaId: String, chapterIds: List<String>) {
-        for (chapterId in chapterIds) {
-            markedUnread += chapterId
-            rows.remove("$sourceId/$mangaId/$chapterId")
-        }
-        revisionState.value++
-    }
+    override suspend fun markChaptersUnread(sourceId: String, mangaId: String, chapterIds: List<String>): Unit = unused()
 
     override suspend fun updateMangaMetadataBatch(updates: List<MangaChapterMetaUpdate>, notify: Boolean): Unit = unused()
 

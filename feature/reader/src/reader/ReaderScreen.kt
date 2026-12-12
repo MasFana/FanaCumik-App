@@ -70,11 +70,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -99,7 +96,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
@@ -176,7 +172,6 @@ fun ReaderScreen(
     onBack: () -> Unit,
     onRetryManifest: () -> Unit,
     onSelectChapter: (Chapter) -> Unit,
-    onToggleChapterRead: (String) -> Unit,
     onPreviousChapter: () -> Unit,
     onNextChapter: () -> Unit,
     onRetryAutoNext: () -> Unit,
@@ -500,8 +495,6 @@ fun ReaderScreen(
                         currentChapterId = currentChapter?.id,
                         historyByChapterId = state.historyByChapterId,
                         onSelectChapter = onSelectChapter,
-                        onToggleChapterRead = onToggleChapterRead,
-                        rowBackground = MaterialTheme.colorScheme.surface,
                         onClose = { dockOpen = false },
                     )
                 }
@@ -515,8 +508,6 @@ fun ReaderScreen(
                     currentChapterId = currentChapter?.id,
                     historyByChapterId = state.historyByChapterId,
                     onSelectChapter = onSelectChapter,
-                    onToggleChapterRead = onToggleChapterRead,
-                    rowBackground = FanaTheme.colors.canvasBackground,
                     onClose = { onChaptersOverlayChange(false) },
                 )
             }
@@ -2293,9 +2284,6 @@ private fun ReaderChapterListContent(
     currentChapterId: String?,
     historyByChapterId: Map<String, HistoryCheckpoint>,
     onSelectChapter: (Chapter) -> Unit,
-    onToggleChapterRead: (String) -> Unit,
-    /** The container colour behind the list: the row must cover the swipe hint drawn under it. */
-    rowBackground: Color,
     onClose: () -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -2334,81 +2322,38 @@ private fun ReaderChapterListContent(
                     cp != null -> "Page ${cp.pageIndex + 1} of ${cp.pageCount}"
                     else -> null
                 }
-                val dismissState = rememberSwipeToDismissBoxState()
-                // A swipe only flips the flag; the row itself springs back so the list stays put.
-                LaunchedEffect(dismissState.currentValue) {
-                    if (dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
-                        onToggleChapterRead(chapter.id)
-                        dismissState.reset()
-                    }
-                }
-                SwipeToDismissBox(
-                    state = dismissState,
-                    backgroundContent = {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(MaterialTheme.colorScheme.primaryContainer)
-                                .padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = if (isRead) AppIcons.MarkUnread else AppIcons.CheckCircle,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = if (isRead) "Mark unread" else "Mark read",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            )
-                        }
-                    },
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 52.dp)
+                        .clickable { onSelectChapter(chapter) }
+                        .semantics { selected = isCurrent }
+                        .padding(horizontal = 6.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 52.dp)
-                            .background(rowBackground)
-                            .clickable { onSelectChapter(chapter) }
-                            .semantics {
-                                selected = isCurrent
-                                customActions = listOf(
-                                    CustomAccessibilityAction(if (isRead) "Mark unread" else "Mark read") {
-                                        onToggleChapterRead(chapter.id)
-                                        true
-                                    },
-                                )
-                            }
-                            .padding(horizontal = 6.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = chapter.ago.ifBlank { chapter.date },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        if (status != null) {
-                            Text(
-                                text = status,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = chapter.ago.ifBlank { chapter.date },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (status != null) {
+                        Text(
+                            text = status,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
                     }
                 }
                 HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)

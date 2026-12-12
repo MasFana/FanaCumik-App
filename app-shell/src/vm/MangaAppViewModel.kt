@@ -250,7 +250,6 @@ internal class MangaAppViewModel(
     fun retryChapterManifest() = readerVm.retryChapterManifest()
 
     fun selectChapterInReader(chapter: Chapter) = readerVm.selectChapterInReader(chapter)
-    fun toggleReaderChapterRead(chapterId: String) = readerVm.toggleChapterRead(chapterId)
 
     fun goPreviousChapter() = readerVm.goPreviousChapter()
 

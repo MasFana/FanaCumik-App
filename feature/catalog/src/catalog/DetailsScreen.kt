@@ -58,8 +58,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -73,6 +76,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -498,6 +502,7 @@ fun DetailsScreen(
                                     onCacheChapterLocal = onCacheChapterLocal,
                                     onCancelChapterLocal = onCancelChapterLocal,
                                     onRequestDeleteLocalChapter = requestDeleteLocalChapter,
+                                    onToggleRead = { onSetChaptersRead(setOf(chapter.id), cp?.completed != true) },
                                 )
                                 HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
                             }
@@ -549,9 +554,19 @@ private fun DetailsChapterRow(
     onCacheChapterLocal: (Chapter) -> Unit,
     onCancelChapterLocal: (String) -> Unit,
     onRequestDeleteLocalChapter: (Chapter) -> Unit,
+    onToggleRead: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
     val label = remember(chapter) { formatChapterLabel(chapter) }
+    val isRead = cp?.completed == true
+    val dismissState = rememberSwipeToDismissBoxState()
+    // A swipe only flips the flag; the row springs back so the list stays put.
+    LaunchedEffect(dismissState.currentValue) {
+        if (dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
+            onToggleRead()
+            dismissState.reset()
+        }
+    }
     val statusText = remember(cp) {
         when {
             cp == null -> null
@@ -600,168 +615,200 @@ private fun DetailsChapterRow(
         } else {
             Modifier
         }
+        // Opaque, so the swipe hint drawn behind the row cannot show through.
         val rowBackground = if (selectionMode && selected) {
-            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+            lerp(MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.secondaryContainer, 0.55f)
         } else {
-            MaterialTheme.colorScheme.surface.copy(alpha = 0f)
+            MaterialTheme.colorScheme.background
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 56.dp)
-                .clip(MaterialTheme.shapes.small)
-                .background(rowBackground)
-                .then(focusModifier)
-                .focusable()
-                .combinedClickable(
-                    onClickLabel = if (selectionMode) "Toggle chapter selection" else "Read chapter",
-                    onLongClickLabel = if (selectionMode) "Toggle chapter selection" else "Select chapter",
-                    onLongClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        if (selectionMode) onToggleSelected(chapter.id) else onEnterSelection(chapter.id)
-                    },
-                    onClick = {
-                        if (selectionMode) onToggleSelected(chapter.id) else onOpenChapter(chapter)
-                    },
-                )
-                .semantics {
-                    contentDescription = a11y
-                    if (selectionMode) {
-                        role = Role.Checkbox
-                        this.selected = selected
-                    } else {
-                        customActions = listOf(
-                            CustomAccessibilityAction("Select chapter") {
-                                onEnterSelection(chapter.id)
-                                true
-                            },
-                        )
-                    }
-                }
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            if (selectionMode) {
-                Checkbox(
-                    checked = selected,
-                    onCheckedChange = null,
-                    modifier = Modifier.padding(end = 4.dp),
-                )
-            }
-            Column(modifier = Modifier.weight(1f).padding(end = 12.dp).then(sharedBoundsModifier)) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (cp?.completed == true) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = chapter.ago.ifBlank { chapter.date },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (statusText != null) {
+        SwipeToDismissBox(
+            state = dismissState,
+            enableDismissFromStartToEnd = !selectionMode,
+            backgroundContent = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = if (isRead) AppIcons.MarkUnread else AppIcons.CheckCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(18.dp),
+                    )
                     Text(
-                        text = statusText,
+                        text = if (isRead) "Mark unread" else "Mark read",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+            },
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 56.dp)
+                    .clip(MaterialTheme.shapes.small)
+                    .background(rowBackground)
+                    .then(focusModifier)
+                    .focusable()
+                    .combinedClickable(
+                        onClickLabel = if (selectionMode) "Toggle chapter selection" else "Read chapter",
+                        onLongClickLabel = if (selectionMode) "Toggle chapter selection" else "Select chapter",
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (selectionMode) onToggleSelected(chapter.id) else onEnterSelection(chapter.id)
+                        },
+                        onClick = {
+                            if (selectionMode) onToggleSelected(chapter.id) else onOpenChapter(chapter)
+                        },
+                    )
+                    .semantics {
+                        contentDescription = a11y
+                        if (selectionMode) {
+                            role = Role.Checkbox
+                            this.selected = selected
+                        } else {
+                            customActions = listOf(
+                                CustomAccessibilityAction("Select chapter") {
+                                    onEnterSelection(chapter.id)
+                                    true
+                                },
+                                CustomAccessibilityAction(if (isRead) "Mark unread" else "Mark read") {
+                                    onToggleRead()
+                                    true
+                                },
+                            )
+                        }
+                    }
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                if (selectionMode) {
+                    Checkbox(
+                        checked = selected,
+                        onCheckedChange = null,
                         modifier = Modifier.padding(end = 4.dp),
                     )
                 }
-                if (!selectionMode) when {
-                    prog?.isRunning == true -> {
-                        Row(
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                .clip(MaterialTheme.shapes.small)
-                                .clickable { onCancelChapterLocal(chapter.id) }
-                                .padding(horizontal = 6.dp)
-                                .semantics { contentDescription = "Cancel offline save" },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                            )
-                            if (prog.totalPages > 0) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp).then(sharedBoundsModifier)) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (cp?.completed == true) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = chapter.ago.ifBlank { chapter.date },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (statusText != null) {
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(end = 4.dp),
+                        )
+                    }
+                    if (!selectionMode) when {
+                        prog?.isRunning == true -> {
+                            Row(
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .clip(MaterialTheme.shapes.small)
+                                    .clickable { onCancelChapterLocal(chapter.id) }
+                                    .padding(horizontal = 6.dp)
+                                    .semantics { contentDescription = "Cancel offline save" },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                                if (prog.totalPages > 0) {
+                                    Text(
+                                        text = "${prog.downloadedPages}/${prog.totalPages}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                        }
+    
+                        prog?.isCompleted == true -> {
+                            Row(
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .clip(MaterialTheme.shapes.small)
+                                    .clickable { onRequestDeleteLocalChapter(chapter) }
+                                    .padding(horizontal = 6.dp)
+                                    .semantics { contentDescription = "Delete saved chapter" },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
                                 Text(
-                                    text = "${prog.downloadedPages}/${prog.totalPages}",
+                                    text = "Saved",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                 )
                             }
                         }
-                    }
-
-                    prog?.isCompleted == true -> {
-                        Row(
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                .clip(MaterialTheme.shapes.small)
-                                .clickable { onRequestDeleteLocalChapter(chapter) }
-                                .padding(horizontal = 6.dp)
-                                .semantics { contentDescription = "Delete saved chapter" },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.CheckCircle,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = "Saved",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
+    
+                        prog?.error != null -> {
+                            IconButton(
+                                onClick = { onCacheChapterLocal(chapter) },
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Refresh,
+                                    contentDescription = "Retry offline save",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
-                    }
-
-                    prog?.error != null -> {
-                        IconButton(
-                            onClick = { onCacheChapterLocal(chapter) },
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.Refresh,
-                                contentDescription = "Retry offline save",
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-
-                    else -> {
-                        IconButton(
-                            onClick = { onCacheChapterLocal(chapter) },
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.Download,
-                                contentDescription = "Save chapter offline",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
-                            )
+    
+                        else -> {
+                            IconButton(
+                                onClick = { onCacheChapterLocal(chapter) },
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Download,
+                                    contentDescription = "Save chapter offline",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
+            }
     }
 }
 

@@ -420,44 +420,6 @@ class ReaderViewModel(
         )
     }
 
-    /** Flips a chapter between read and unread from the chapters list; the row shows the result. */
-    fun toggleChapterRead(chapterId: String) {
-        val st = _reader.value
-        val key = st.mangaKey ?: return
-        val chapter = st.chapters.firstOrNull { it.id == chapterId } ?: return
-        val wasRead = st.historyByChapterId[chapterId]?.completed == true
-        env.scope.launch {
-            runCatching {
-                withHistoryWrite(
-                    bumpClearGeneration = false,
-                    // A pending position for this chapter would undo the unread it just set.
-                    shouldClearPending = { pending ->
-                        !wasRead && pending != null &&
-                            pending.sourceId == key.sourceId &&
-                            pending.mangaId == key.mangaId &&
-                            pending.chapterId == chapterId
-                    },
-                ) {
-                    if (wasRead) {
-                        env.history.markChaptersUnread(key.sourceId, key.mangaId, listOf(chapterId))
-                    } else {
-                        env.history.markChaptersRead(
-                            sourceId = key.sourceId,
-                            mangaId = key.mangaId,
-                            mangaTitle = st.mangaTitle,
-                            coverUrl = st.coverUrl,
-                            chapters = listOf(chapter),
-                            chapterTotal = st.chapters.size.takeIf { st.hasAuthoritativeChapterList },
-                            chaptersSyncedAtMs = 0L,
-                        )
-                    }
-                    val map = env.history.entriesForManga(key.sourceId, key.mangaId)
-                    _reader.update { it.copy(historyByChapterId = map) }
-                }
-            }
-        }
-    }
-
     fun goPreviousChapter() {
         val st = _reader.value
         if (!st.canManualPrevious) return
