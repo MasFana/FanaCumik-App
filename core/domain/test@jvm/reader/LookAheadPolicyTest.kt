@@ -13,12 +13,11 @@ class LookAheadPolicyTest {
     }
 
     @Test
-    fun `the next chapter is resolved for full, auto-next and neither`() {
-        assertFalse(shouldPrefetchNextChapter(prefetch = false, dataSaver = false, autoNext = true, hasNext = true))
-        assertTrue(shouldPrefetchNextChapter(prefetch = true, dataSaver = false, autoNext = false, hasNext = true))
-        assertTrue(shouldPrefetchNextChapter(prefetch = true, dataSaver = true, autoNext = true, hasNext = true))
-        assertFalse(shouldPrefetchNextChapter(prefetch = true, dataSaver = true, autoNext = false, hasNext = true))
-        assertFalse(shouldPrefetchNextChapter(prefetch = true, dataSaver = false, autoNext = true, hasNext = false))
+    fun `the next chapter is resolved for auto-next alone`() {
+        assertTrue(shouldPrefetchNextChapter(prefetch = true, autoNext = true, hasNext = true))
+        assertFalse(shouldPrefetchNextChapter(prefetch = false, autoNext = true, hasNext = true))
+        assertFalse(shouldPrefetchNextChapter(prefetch = true, autoNext = false, hasNext = true))
+        assertFalse(shouldPrefetchNextChapter(prefetch = true, autoNext = true, hasNext = false))
     }
 
     @Test

@@ -699,7 +699,6 @@ class ReaderViewModel(
         val isWebtoonMode = st.mode == ReaderMode.WEBTOON
         val followNext = shouldPrefetchNextChapter(
             prefetch = prefetchAllowed,
-            dataSaver = settingsNow.dataSaver,
             autoNext = settingsNow.autoNext,
             hasNext = strictNext != null,
         )
@@ -913,7 +912,6 @@ class ReaderViewModel(
         val strictNext = st.strictNewerIncompleteNext
         val followNext = shouldPrefetchNextChapter(
             prefetch = prefetchAllowed,
-            dataSaver = settingsNow.dataSaver,
             autoNext = settingsNow.autoNext,
             hasNext = strictNext != null,
         )
@@ -937,13 +935,9 @@ class ReaderViewModel(
                 webtoonWindow = webtoonWindow,
             )
         }
-        if (followNext) {
-            // Appending the next chapter costs one request and lets the crawl cover it from the first
-            // page; the segment sits below the viewport, so no visible index moves.
-            ensureNextWebtoonSegmentLoaded()
-        } else if (visibleFlatPageIndices.isNotEmpty() && visibleFlatPageIndices.max() >= (flatPages.lastIndex - 2)) {
-            ensureNextWebtoonSegmentLoaded()
-        }
+        // Auto-next alone appends the next chapter ahead; without it the segment arrives when the
+        // scroll hits the bottom, so nothing of that chapter is fetched before you reach it.
+        if (followNext) ensureNextWebtoonSegmentLoaded()
     }
 
     fun onWebtoonActivePositionChanged(

@@ -1244,9 +1244,12 @@ private fun WebtoonReaderViewport(
                         )
                         onUpdateWebtoonImagePlan(pagesNow, planPageIndices, center, targetSize, window)
                     }
-                    val triggerMargin = if (latestSettings.prefetch) 3 else 1
-                    if (key.lastVisibleFlatIndex >= 0 && items.isNotEmpty() && key.lastVisibleFlatIndex >= items.lastIndex - triggerMargin) {
-                        latestOnLoadNextWebtoonSegment()
+                    // Only auto-next appends the next chapter ahead of the bottom.
+                    if (latestSettings.autoNext) {
+                        val triggerMargin = if (latestSettings.prefetch) 3 else 1
+                        if (key.lastVisibleFlatIndex >= 0 && items.isNotEmpty() && key.lastVisibleFlatIndex >= items.lastIndex - triggerMargin) {
+                            latestOnLoadNextWebtoonSegment()
+                        }
                     }
                 }
                 if (key.leadingIndex >= 0 && key.leadingReady) {

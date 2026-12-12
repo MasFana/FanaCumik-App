@@ -394,7 +394,7 @@ fun SettingsSheet(
                         text = when (loadAhead) {
                             0 -> "Loads only the pages on screen."
                             1 -> "Loads one screen above and below; nothing else is downloaded."
-                            else -> "Loads two screens below, downloads the rest of the chapter, and knows the next chapter from its first page."
+                            else -> "Loads two screens below and downloads the rest of the chapter; with Auto-next chapter it does the same for the next one."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

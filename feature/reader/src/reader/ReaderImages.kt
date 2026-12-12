@@ -319,9 +319,12 @@ class ReaderImageController(
             }
         }
 
+        // Auto-next alone reaches past the chapter: the boundary decode and the crawl both stay inside it otherwise.
+        val crawlNextId = nextChapterId.takeIf { decodeNextChapter }
+        val crawlNextPages = nextChapterPages.takeIf { decodeNextChapter }
         val nextUrls = nextChapterPages.orEmpty()
         if (prefetchEnabled && nextChapterId != null && nextUrls.isNotEmpty()) {
-            // Auto-next keeps one screen of the boundary ready; Full alone keeps a single page warm.
+            // Auto-next keeps one screen of the boundary ready; without it the next chapter stays untouched.
             val nextCount = when {
                 decodeNextChapter && webtoonWindow != null -> withContext(Dispatchers.Default) {
                     pagesInOneScreen(
@@ -333,7 +336,6 @@ class ReaderImageController(
                     )
                 }
                 decodeNextChapter -> 1
-                !dataSaver -> 1
                 else -> 0
             }
             for (idx in 0 until nextCount) {
@@ -368,8 +370,8 @@ class ReaderImageController(
                 armDiskAheadLocked(
                     chapterId = chapterId,
                     pages = pages,
-                    nextChapterId = nextChapterId,
-                    nextChapterPages = nextChapterPages,
+                    nextChapterId = crawlNextId,
+                    nextChapterPages = crawlNextPages,
                     gen = generation,
                     deepPrefetch = prefetchEnabled && !dataSaver,
                 )
@@ -464,8 +466,8 @@ class ReaderImageController(
             armDiskAheadLocked(
                 chapterId = chapterId,
                 pages = pages,
-                nextChapterId = nextChapterId,
-                nextChapterPages = nextChapterPages,
+                nextChapterId = crawlNextId,
+                nextChapterPages = crawlNextPages,
                 gen = generation,
                 deepPrefetch = prefetchEnabled && !dataSaver,
             )

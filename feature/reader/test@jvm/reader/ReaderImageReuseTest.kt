@@ -114,6 +114,7 @@ class ReaderImageReuseTest {
                 prefetchEnabled = true,
                 nextChapterId = "ch2",
                 nextChapterPages = listOf(url1),
+                decodeNextChapter = true,
             )
             delay(60)
             // Promote ch2 page 1 to visible foreground before gate completes
@@ -1080,6 +1081,7 @@ class ReaderImageReuseTest {
                 nextChapterId = "ch2",
                 nextChapterPages = listOf(nextUrl),
                 dataSaver = false,
+                decodeNextChapter = true,
             )
             awaitCondition("the visible page becomes Ready") {
                 controller.pageStates.value[ReaderImageKey(urls[0], size.width, size.height)] is PageImageState.Ready
@@ -1336,6 +1338,7 @@ class ReaderImageReuseTest {
                 prefetchEnabled = true,
                 nextChapterId = "ch2",
                 nextChapterPages = next,
+                decodeNextChapter = true,
             )
             awaitCondition("every page of the next chapter reaches the disk") {
                 next.drop(1).all { diskCache.openSnapshot(it)?.use { true } == true }
@@ -1381,6 +1384,7 @@ class ReaderImageReuseTest {
                 prefetchEnabled = true,
                 nextChapterId = "ch2",
                 nextChapterPages = next,
+                decodeNextChapter = true,
             )
             awaitCondition("the far page of the next chapter reaches the disk") {
                 diskCache.openSnapshot(next[2])?.use { true } == true

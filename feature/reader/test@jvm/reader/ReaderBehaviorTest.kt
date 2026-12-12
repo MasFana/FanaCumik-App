@@ -222,7 +222,7 @@ class ReaderBehaviorTest {
             assertEquals(0, p2Hits.get())
             assertEquals(0, nextHits.get())
 
-            // When prefetch enabled, speculative p2 & next page 1 load
+            // Prefetch without auto-next: the page past the viewport loads, the next chapter stays untouched
             controller.updatePlan(
                 chapterId = "ch1",
                 sequence = 2,
@@ -234,11 +234,29 @@ class ReaderBehaviorTest {
                 nextChapterId = "ch2",
                 nextChapterPages = listOf(next),
             )
-            awaitCondition("speculative page 2 and next-chapter page 1 requested") {
-                p2Hits.get() >= 1 && nextHits.get() >= 1
+            awaitCondition("speculative page 2 requested") {
+                p2Hits.get() >= 1
             }
+            delay(80)
             assertTrue(p2Hits.get() >= 1)
-            assertTrue(nextHits.get() >= 1)
+            assertEquals(0, nextHits.get())
+
+            // Auto-next turns the next chapter on: its first page is requested too
+            controller.updatePlan(
+                chapterId = "ch1",
+                sequence = 3,
+                pages = listOf(p1, p2),
+                visibleIndices = listOf(0),
+                viewportCenterIndex = 0f,
+                targetSize = targetSize,
+                prefetchEnabled = true,
+                nextChapterId = "ch2",
+                nextChapterPages = listOf(next),
+                decodeNextChapter = true,
+            )
+            awaitCondition("next-chapter page 1 requested") {
+                nextHits.get() >= 1
+            }
         } finally {
             server.stop(0)
             scope.cancel()

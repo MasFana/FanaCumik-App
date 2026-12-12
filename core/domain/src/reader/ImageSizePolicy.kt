@@ -27,15 +27,14 @@ const val WEBTOON_PLACEHOLDER_RATIO = 2f / 3f
 /** Data saver keeps the window one screen below the viewport; otherwise the full look-ahead applies. */
 fun lookAheadScreens(dataSaver: Boolean): Int = if (dataSaver) 1 else WEBTOON_LOOK_AHEAD_SCREENS
 /**
- * Whether the next chapter is worth resolving from the first page on: Full needs its page list for
- * the disk crawl, auto-next needs its first screen decoded, and 1 screen fetches nothing extra.
+ * Whether the next chapter is worth resolving from the first page on: auto-next needs its page list
+ * for the disk crawl and its first screen decoded; without it no level touches the next chapter.
  */
 fun shouldPrefetchNextChapter(
     prefetch: Boolean,
-    dataSaver: Boolean,
     autoNext: Boolean,
     hasNext: Boolean,
-): Boolean = prefetch && hasNext && (!dataSaver || autoNext)
+): Boolean = prefetch && hasNext && autoNext
 
 /** Exclusive end of the pages loaded ahead of [maxVisible] in paged mode. */
 fun pagedAheadEnd(maxVisible: Int, pageCount: Int, dataSaver: Boolean): Int =
