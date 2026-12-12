@@ -560,9 +560,9 @@ private fun DetailsChapterRow(
     val label = remember(chapter) { formatChapterLabel(chapter) }
     val isRead = cp?.completed == true
     val dismissState = rememberSwipeToDismissBoxState()
-    // A swipe only flips the flag; the row springs back so the list stays put.
+    // A swipe left only flips the flag; the row springs back so the list stays put.
     LaunchedEffect(dismissState.currentValue) {
-        if (dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
+        if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) {
             onToggleRead()
             dismissState.reset()
         }
@@ -623,14 +623,15 @@ private fun DetailsChapterRow(
         }
         SwipeToDismissBox(
             state = dismissState,
-            enableDismissFromStartToEnd = !selectionMode,
+            enableDismissFromStartToEnd = false,
+            enableDismissFromEndToStart = !selectionMode,
             backgroundContent = {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.primaryContainer)
                         .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
