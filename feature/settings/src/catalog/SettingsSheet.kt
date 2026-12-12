@@ -54,7 +54,9 @@ import com.masfana.fanacumik.data.MAX_DNS_ENDPOINTS
 import com.masfana.fanacumik.data.parseDnsEndpoints
 import com.masfana.fanacumik.design.FanaBottomSheet
 import com.masfana.fanacumik.design.FanaConfirmDialog
+import com.masfana.fanacumik.design.FanaTheme
 import com.masfana.fanacumik.design.SettingChipRow
+import com.masfana.fanacumik.design.SettingStepperRow
 import com.masfana.fanacumik.design.SettingToggleRow
 import com.masfana.fanacumik.design.SettingsSection
 import com.masfana.fanacumik.reader.ImageScaleType
@@ -210,7 +212,6 @@ fun SettingsSheet(
             if (sheetState.showPerMangaMode) {
                 item(key = "reading_mode", contentType = "reading_mode") {
                     SettingsSection("Reading mode (this manga)") {
-                        Spacer(Modifier.height(6.dp))
                         SettingChipRow(
                             choices = ReaderMode.entries,
                             selected = readerMode,
@@ -262,42 +263,56 @@ fun SettingsSheet(
                             (parsedInput == null || parsedInput !in ReaderSettings.AUTO_SCROLL_MIN_SECONDS..ReaderSettings.AUTO_SCROLL_MAX_SECONDS)
                     if (speedCustomOpen) {
                         Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = speedInput,
-                            onValueChange = { raw ->
-                                val digits = raw.filter { it.isDigit() }
-                                speedInput = digits
-                                val parsed = digits.toIntOrNull()
-                                if (parsed != null && parsed in ReaderSettings.AUTO_SCROLL_MIN_SECONDS..ReaderSettings.AUTO_SCROLL_MAX_SECONDS) {
-                                    if (parsed != settings.autoScrollSeconds) {
-                                        onAutoScrollSecondsChange(parsed)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            SettingStepperRow(
+                                value = settings.autoScrollSeconds,
+                                valueRange = ReaderSettings.AUTO_SCROLL_MIN_SECONDS..ReaderSettings.AUTO_SCROLL_MAX_SECONDS,
+                                step = 1,
+                                onValueChange = onAutoScrollSecondsChange,
+                                decreaseDescription = "Decrease auto-scroll seconds",
+                                increaseDescription = "Increase auto-scroll seconds",
+                            )
+                            OutlinedTextField(
+                                value = speedInput,
+                                onValueChange = { raw ->
+                                    val digits = raw.filter { it.isDigit() }
+                                    speedInput = digits
+                                    val parsed = digits.toIntOrNull()
+                                    if (parsed != null && parsed in ReaderSettings.AUTO_SCROLL_MIN_SECONDS..ReaderSettings.AUTO_SCROLL_MAX_SECONDS) {
+                                        if (parsed != settings.autoScrollSeconds) {
+                                            onAutoScrollSecondsChange(parsed)
+                                        }
                                     }
-                                }
-                            },
-                            singleLine = true,
-                            isError = speedInputError,
-                            suffix = { Text("s") },
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Number,
-                                imeAction = ImeAction.Done,
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onDone = {
-                                    commitSpeedInput()
-                                    focusManager.clearFocus()
                                 },
-                            ),
-                            modifier = Modifier
-                                .width(84.dp)
-                                .focusRequester(speedFocus)
-                                .onFocusChanged { focusState ->
-                                    if (speedFieldFocused && !focusState.isFocused) {
+                                singleLine = true,
+                                isError = speedInputError,
+                                suffix = { Text("s") },
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Done,
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
                                         commitSpeedInput()
+                                        focusManager.clearFocus()
+                                    },
+                                ),
+                                modifier = Modifier
+                                    .width(84.dp)
+                                    .focusRequester(speedFocus)
+                                    .onFocusChanged { focusState ->
+                                        if (speedFieldFocused && !focusState.isFocused) {
+                                            commitSpeedInput()
+                                        }
+                                        speedFieldFocused = focusState.isFocused
                                     }
-                                    speedFieldFocused = focusState.isFocused
-                                }
-                                .semantics { contentDescription = "Custom auto-scroll seconds" },
-                        )
+                                    .semantics { contentDescription = "Custom auto-scroll seconds" },
+                            )
+                        }
                         if (speedInputError) {
                             Text(
                                 text = "Enter ${ReaderSettings.AUTO_SCROLL_MIN_SECONDS}–${ReaderSettings.AUTO_SCROLL_MAX_SECONDS}s",
@@ -447,43 +462,58 @@ fun SettingsSheet(
                             (parsedCacheInput == null || parsedCacheInput !in ReaderSettings.MAX_CACHE_SIZE_MIN_MB..ReaderSettings.MAX_CACHE_SIZE_MAX_MB)
                     if (cacheCustomOpen) {
                         Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = cacheSizeInput,
-                            onValueChange = { raw ->
-                                val digits = raw.filter { it.isDigit() }
-                                cacheSizeInput = digits
-                                val parsed = digits.toIntOrNull()
-                                if (parsed != null && parsed in ReaderSettings.MAX_CACHE_SIZE_MIN_MB..ReaderSettings.MAX_CACHE_SIZE_MAX_MB) {
-                                    if (parsed != settings.maxCacheSizeMb) {
-                                        onMaxCacheSizeMbChange(parsed)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            SettingStepperRow(
+                                value = settings.maxCacheSizeMb,
+                                valueRange = ReaderSettings.MAX_CACHE_SIZE_MIN_MB..ReaderSettings.MAX_CACHE_SIZE_MAX_MB,
+                                step = 32,
+                                onValueChange = onMaxCacheSizeMbChange,
+                                decreaseDescription = "Decrease max cache size",
+                                increaseDescription = "Increase max cache size",
+                                enabled = settings.cacheEnabled,
+                            )
+                            OutlinedTextField(
+                                value = cacheSizeInput,
+                                onValueChange = { raw ->
+                                    val digits = raw.filter { it.isDigit() }
+                                    cacheSizeInput = digits
+                                    val parsed = digits.toIntOrNull()
+                                    if (parsed != null && parsed in ReaderSettings.MAX_CACHE_SIZE_MIN_MB..ReaderSettings.MAX_CACHE_SIZE_MAX_MB) {
+                                        if (parsed != settings.maxCacheSizeMb) {
+                                            onMaxCacheSizeMbChange(parsed)
+                                        }
                                     }
-                                }
-                            },
-                            singleLine = true,
-                            enabled = settings.cacheEnabled,
-                            isError = cacheSizeInputError,
-                            suffix = { Text("MB") },
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Number,
-                                imeAction = ImeAction.Done,
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onDone = {
-                                    commitCacheSizeInput()
-                                    focusManager.clearFocus()
                                 },
-                            ),
-                            modifier = Modifier
-                                .width(96.dp)
-                                .focusRequester(cacheFocus)
-                                .onFocusChanged { focusState ->
-                                    if (cacheSizeFocused && !focusState.isFocused) {
+                                singleLine = true,
+                                enabled = settings.cacheEnabled,
+                                isError = cacheSizeInputError,
+                                suffix = { Text("MB") },
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Done,
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
                                         commitCacheSizeInput()
+                                        focusManager.clearFocus()
+                                    },
+                                ),
+                                modifier = Modifier
+                                    .width(96.dp)
+                                    .focusRequester(cacheFocus)
+                                    .onFocusChanged { focusState ->
+                                        if (cacheSizeFocused && !focusState.isFocused) {
+                                            commitCacheSizeInput()
+                                        }
+                                        cacheSizeFocused = focusState.isFocused
                                     }
-                                    cacheSizeFocused = focusState.isFocused
-                                }
-                                .semantics { contentDescription = "Custom max cache size in MB" },
-                        )
+                                    .semantics { contentDescription = "Custom max cache size in MB" },
+                            )
+                        }
                         if (cacheSizeInputError) {
                             Text(
                                 text = "Enter ${ReaderSettings.MAX_CACHE_SIZE_MIN_MB}–${ReaderSettings.MAX_CACHE_SIZE_MAX_MB} MB",
@@ -560,7 +590,6 @@ fun SettingsSheet(
                             modifier = Modifier.padding(top = 6.dp),
                         )
                     }
-                    Spacer(Modifier.height(16.dp))
                 }
             }
 
