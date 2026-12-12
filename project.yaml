@@ -1,5 +1,19 @@
 modules:
   - androidApp
+  - androidInstrumented
+  - app-shell
+  - build-plugins
+  - core/database
+  - core/designsystem
+  - core/domain
+  - core/model
+  - core/network
+  - core/ui
   - desktopApp
-  - shared
+  - feature/catalog
+  - feature/history
+  - feature/reader
+  - feature/settings
   - webApp
+plugins:
+  - ./build-plugins

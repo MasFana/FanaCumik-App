@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- The merged dependency manifests pull in App Startup; this APK has no resources for it. -->
+    <application android:label="Fana HD tiles (instrumentation)">
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            tools:node="remove" />
+    </application>
+
+    <instrumentation
+        android:name="com.masfana.fanacumik.hdtiles.test.HdTileInstrumentation"
+        android:targetPackage="com.masfana.fanacumik.hdtiles.test"
+        android:label="hd-tiles" />
+
+</manifest>

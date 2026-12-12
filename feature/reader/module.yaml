@@ -1,0 +1,34 @@
+product:
+  type: kmp/lib
+  platforms: [android, jvm, wasmJs]
+dependencies:
+  - //core/designsystem
+  - //core/domain
+  - //core/model
+  - //core/network
+  - $libs.androidx.lifecycle.viewmodel.compose
+  - $libs.androidx.lifecycle.runtime.compose
+  - $libs.coil.compose
+  # ReaderImages tells coil's 403/404 apart via coil3.network.HttpException.
+  - $libs.coil.network.ktor3
+  - $libs.kotlinx.coroutines.core
+  - $libs.ktor.client.core
+  - $compose.runtime
+  - $compose.foundation
+  - $compose.material3
+  - $compose.ui
+  - $compose.animation
+dependencies@wasmJs:
+  # ReaderTiles.wasm.kt slices strips with the Ktor JS engine.
+  - $libs.ktor.client.js
+test-dependencies@jvm:
+  # ReaderBehaviourTest writes through the real DataStore-backed preference store.
+  - //core/database
+  - $libs.androidx.datastore.preferences.core
+  # The image tests serve real bytes from a local OkHttp-backed client.
+  - $libs.ktor.client.okhttp
+settings:
+  compose:
+    enabled: true
+  jvm:
+    release: 21

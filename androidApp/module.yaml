@@ -1,7 +1,7 @@
 product: android/app
 
 dependencies:
-  - //shared
+  - //app-shell
   - $libs.androidx.activity.compose
   - $compose.preview
   - $compose.uiTooling

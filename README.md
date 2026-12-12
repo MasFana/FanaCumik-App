@@ -132,21 +132,24 @@ fana-cumik-windows-x64.exe
 
 ```
 MasFana/FanaCumik-App
-├── shared/                      # KMP shared UI, state, networking, cache & SQLite
-│   ├── src/
-│   │   ├── App.kt               # Theme, SharedTransitionLayout, LaunchSplashOverlay
-│   │   ├── MangaApi.kt          # Ktor HTTP client for the catalog service
-│   │   ├── MangaRepository.kt   # In-flight coalescing, RAM LRU, 16 MiB metadata cache
-│   │   ├── MangaAppViewModel.kt # Navigation stack, pagination, checkpoints, auto-next
-│   │   ├── ReaderImages.kt      # Single page image owner, 2-job scheduler, HD tile trigger
-│   │   ├── ReaderBehavior.kt    # Chrome tracker, Webtoon auto-scroll, chapter dividers
-│   │   ├── ReadingHistory.kt    # Bundled SQLite store (compacted listRecent + deleteManga)
-│   │   ├── ReaderPreferences.kt # DataStore settings persistence
-│   │   ├── CatalogScreen.kt     # Sources, Browse, Details & History screens
-│   │   └── ReaderScreen.kt      # Webtoon & Paged viewports, chrome, chapter sheet/dock
-│   ├── src@android/             # Connectivity callback, window insets, BitmapRegionDecoder
-│   ├── src@jvm/                 # DesktopApp window fullscreen/close & Skia tile decoder
-│   └── test@jvm/                # Unit & integration tests (API, cache, image reuse, SQLite)
+├── app-shell/                   # App(), back stack, DI graph, splash, transition host
+│   ├── src/app/App.kt           # Theme, SharedTransitionLayout, LaunchSplashOverlay
+│   ├── src/vm/                  # Navigation ViewModel + AppServices→AppEnvironment adapter
+│   ├── src/platform/            # AppServices graph (HTTP, Coil, SQLite, DataStore, cache)
+│   ├── src@android|@jvm|@wasmJs # Window, insets, back handling, storage actuals
+│   └── composeResources/        # Mascot & shared drawables
+├── core/                        # Never depends on feature:* or app-shell
+│   ├── model/                   # Manga/Chapter/History/cache/reader data, AppRoute, LoadPhase
+│   ├── domain/                  # Repository & platform contracts, policies, dropUnreadHistory
+│   ├── designsystem/            # 3-layer tokens, FanaTheme, atoms/molecules, UI wrappers
+│   ├── ui/                      # Coil-backed shared components (cover card, cover thumb)
+│   ├── network/                 # Ktor client & engines, MangaApi, MangaRepository, DoH
+│   └── database/                # SQLite/localStorage history, DataStore settings, cache manager
+├── feature/                     # One screen area per module, no feature↔feature deps
+│   ├── catalog/                 # Sources, Browse, Details screens + CatalogViewModel
+│   ├── reader/                  # Reader screen, image controller, HD tile decoders (per target)
+│   ├── history/                 # History screen + HistoryViewModel
+│   └── settings/                # Settings sheet, cache manager screen + their ViewModels
 ├── androidApp/                  # Android launcher, manifest, splash theme, R8 & signing
 ├── desktopApp/                  # Desktop JVM launcher, window/taskbar icon & Logback
 ├── webApp/                      # Wasm browser app (ComposeViewport + branded index.html)
@@ -164,8 +167,12 @@ MasFana/FanaCumik-App
 Built with the self-bootstrapping [Kotlin Toolchain](https://kotlin-toolchain.org/) (`./kotlin` / `kotlin.bat`, no separate Gradle install needed) and **Java 21+**.
 
 ```bash
-# Run shared unit & integration tests (JVM + Android)
-./kotlin test -m shared
+# Run every module's unit & integration tests (JVM + Android + Wasm)
+./kotlin test
+# Or a single module
+./kotlin test -m reader
+# Tests plus the device check (needs a connected emulator; skipped otherwise)
+./kotlin build && ./kotlin check
 
 # Run Desktop app (or with Compose Hot Reload)
 ./kotlin run -m desktopApp

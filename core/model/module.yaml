@@ -1,0 +1,14 @@
+product:
+  type: kmp/lib
+  platforms: [android, jvm, wasmJs]
+dependencies:
+  # @Immutable on domain models is a Compose stability hint; no Compose UI here.
+  - $compose.runtime
+  - $kotlin.serialization.json
+settings:
+  compose:
+    enabled: true
+  kotlin:
+    serialization: enabled
+  jvm:
+    release: 21

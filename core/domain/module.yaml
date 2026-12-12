@@ -1,0 +1,9 @@
+product:
+  type: kmp/lib
+  platforms: [android, jvm, wasmJs]
+dependencies:
+  - //core/model
+  - $libs.kotlinx.coroutines.core
+settings:
+  jvm:
+    release: 21

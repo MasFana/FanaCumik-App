@@ -1,0 +1,30 @@
+product:
+  type: kmp/lib
+  platforms: [android, jvm, wasmJs]
+aliases:
+  - jvmAndAndroid: [android, jvm]
+dependencies:
+  - //core/domain
+  - //core/model
+  - $kotlin.serialization.json
+  - $libs.kotlinx.coroutines.core
+  - $libs.androidx.datastore.preferences.core
+  # CacheManager reads/writes the coil disk cache and fetches remote bytes.
+  - $libs.coil.compose
+  - $libs.ktor.client.core
+dependencies@jvmAndAndroid:
+  - $libs.androidx.sqlite.bundled
+dependencies@wasmJs:
+  - $libs.kotlinx.browser
+test-dependencies@jvm:
+  # CacheManagerTest drives the real repository end to end over MockWebServer.
+  - //core/network
+  - $libs.okhttp.mockwebserver
+  - $libs.ktor.client.okhttp
+settings:
+  compose:
+    enabled: true
+  kotlin:
+    serialization: enabled
+  jvm:
+    release: 21

@@ -1,0 +1,17 @@
+tasks:
+  instrumentedTest:
+    action: !com.masfana.buildplugins.runInstrumentedTest
+      # Produced by './kotlin build'; Amper's Android build task declares no output, so this
+      # input cannot create a task dependency (hence inferTaskDependency = false in the action).
+      apk: ${project.rootDir}/build/tasks/_androidInstrumented_buildAndroidDebug/gradle-project-debug.apk
+      # Mtime of these vs the APK catches "edited the code, ran only ./kotlin check" false greens.
+      sources:
+        - ${module.rootDir}
+        - ${project.rootDir}/feature/reader
+
+checks:
+  - name: androidInstrumented
+    performedBy: instrumentedTest
+
+commands:
+  - instrumentedTest

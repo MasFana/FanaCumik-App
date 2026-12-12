@@ -1,0 +1,58 @@
+product:
+  type: kmp/lib
+  platforms: [android, jvm, wasmJs]
+aliases:
+  - jvmAndAndroid: [android, jvm]
+dependencies:
+  - //core/database
+  - //core/designsystem
+  - //core/domain
+  - //core/model
+  - //core/network
+  - //feature/catalog
+  - //feature/history
+  - //feature/reader
+  - //feature/settings
+  - $libs.androidx.lifecycle.viewmodel.compose
+  - $libs.androidx.lifecycle.runtime.compose
+  - $libs.coil.compose
+  - $libs.coil.network.ktor3
+  - $libs.coil.network.cache.control
+  - $libs.kotlinx.coroutines.core
+  - $libs.ktor.client.core
+  - $compose.runtime
+  - $compose.foundation
+  - $compose.material3
+  - $compose.ui
+  - $compose.animation
+  - $compose.components.resources
+  # App.kt keeps the hot-reload @DevelopmentEntryPoint/@Preview wrappers the hosts run under.
+  - $compose.preview
+  - $compose.hotReload.runtimeApi
+  - $libs.kotlinx.coroutines.core
+  - $libs.androidx.datastore.preferences.core
+  - $kotlin.serialization.json
+dependencies@jvmAndAndroid:
+  - $libs.ktor.client.okhttp
+  - $libs.androidx.sqlite.bundled
+dependencies@android:
+  - $compose.uiTooling
+  - $libs.androidx.activity.compose
+dependencies@jvm:
+  - $compose.desktop.currentOs
+dependencies@wasmJs:
+  - $libs.ktor.client.js
+  - $libs.kotlinx.browser
+settings:
+  compose:
+    enabled: true
+    resources:
+      packageName: com.masfana.fanacumik.resources
+      exposedAccessors: true
+  kotlin:
+    serialization: enabled
+  jvm:
+    release: 21
+test-dependencies@jvm:
+  # androidx.lifecycle's viewModelScope needs a Main dispatcher; on desktop JVM that is the swing one.
+  - $libs.kotlinx.coroutines.swing

@@ -1,7 +1,7 @@
 product: wasm-js/app
 
 dependencies:
-  - //shared
+  - //app-shell
   - $compose.runtime
   - $compose.ui
   - $libs.kotlinx.browser

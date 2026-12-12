@@ -1,0 +1,19 @@
+# Test-only APK: hosts an android.app.Instrumentation that drives device-only code. Amper 0.14 has no
+# instrumented-test task, so this module is built like an app and run with `adb shell am instrument`.
+product: android/app
+dependencies:
+  - //feature/reader
+  - $libs.kotlinx.coroutines.core
+  - $compose.ui
+  # The slicer takes an optional Ktor client; passing null still needs the type on the classpath.
+  - $libs.ktor.client.core
+settings:
+  compose:
+    enabled: true
+  android:
+    applicationId: com.masfana.fanacumik.hdtiles.test
+    namespace: com.masfana.fanacumik.hdtiles.test
+    versionCode: 1
+    versionName: "1.0"
+plugins:
+  build-plugins: enabled

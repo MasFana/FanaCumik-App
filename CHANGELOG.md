@@ -3,6 +3,12 @@
 All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented in this file.
 
 ## [Unreleased]
+### Settings
+- **One control per setting**: auto-scroll speed and max cache size are preset chips with a **Custom** chip that reveals the single exact-value field; the slider, the stepper, and the always-visible field are gone, and the chosen preset is always the one shown as selected.
+- **The settings sheet opens full height** instead of half, so the sections are one scroll away rather than behind a drag.
+- **Each control explains its own state**: **Load ahead** describes only the option that is selected, **Page fit** is disabled and labelled "Paged modes only" while a webtoon is open, and the DNS section lists host names instead of raw endpoint URLs.
+### Reader
+- **Load ahead replaces "auto-cache on Wi-Fi only"**: the old toggle only stopped the disk cache from being written — the pages were still downloaded — so it saved no data and cost the cache. One **Load ahead** control now sets how far the reader fetches: **Off** only the visible pages, **1 screen** a screen above and below, **Full** two screens below (it was three) plus the next chapter on any network, mobile data included. The default is **1 screen**. The next chapter's page list is now fetched when a chapter opens instead of in its last three pages, so **Full** starts its download from the first page, and **Auto-next chapter** also pre-decodes the start of the next one.
 
 ## [1.2.4] - 2026-12-11
 

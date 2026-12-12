@@ -1,7 +1,7 @@
 product: jvm/app
 
 dependencies:
-  - //shared
+  - //app-shell
   - $compose.desktop.currentOs
   - $compose.preview
   - $libs.kotlinx.coroutines.swing

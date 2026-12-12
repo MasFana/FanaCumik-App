@@ -1,0 +1,18 @@
+product:
+  type: kmp/lib
+  platforms: [android, jvm, wasmJs]
+dependencies:
+  - //core/model
+  - //core/network
+  - //core/designsystem
+  - $libs.coil.compose
+  - $libs.kotlinx.coroutines.core
+  - $compose.runtime
+  - $compose.foundation
+  - $compose.material3
+  - $compose.ui
+settings:
+  compose:
+    enabled: true
+  jvm:
+    release: 21

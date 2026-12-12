@@ -1,0 +1,26 @@
+product:
+  type: kmp/lib
+  platforms: [android, jvm, wasmJs]
+aliases:
+  - jvmAndAndroid: [android, jvm]
+dependencies:
+  - //core/domain
+  - //core/model
+  - $kotlin.serialization.json
+  - $libs.kotlinx.coroutines.core
+  - $libs.ktor.client.core
+  # MangaRepository takes a coil3 DiskCache for the metadata cache.
+  - $libs.coil.compose
+dependencies@jvmAndAndroid:
+  - $libs.ktor.client.okhttp
+dependencies@wasmJs:
+  - $libs.ktor.client.js
+test-dependencies@jvm:
+  - $libs.okhttp.mockwebserver
+settings:
+  compose:
+    enabled: true
+  kotlin:
+    serialization: enabled
+  jvm:
+    release: 21

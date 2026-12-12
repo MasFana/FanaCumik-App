@@ -1,0 +1,3 @@
+# Build plugin that registers the device-only (instrumented) test as an Amper check, so
+# `./kotlin check` runs it on a connected emulator/device after building its APK.
+product: jvm/amper-plugin
