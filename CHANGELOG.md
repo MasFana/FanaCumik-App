@@ -8,7 +8,7 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 
 ### Interface
 - **The home screen opens at the top**: the sources list no longer restores the offset it was last scrolled to and the **Continue reading** card is brought into view when it arrives, so it starts where it belongs instead of on the source list.
-- **A waiting screen shows its shape**: the source list, a title grid and the history list lay out placeholder rows and covers while they load instead of a spinner in an empty surface, and the two-pixel bar under the header runs for every load, a search on the first keystroke included.
+- **A waiting screen shows its shape**: the source list, a title grid and the history list lay out placeholder rows and covers while they load instead of a spinner in an empty surface, and the two-pixel bar under the header runs for every load, a search on the first keystroke included. Each placeholder is sized like the row or cover it stands in for, so a title grid waits with the columns and the cell size that grid will use on that screen.
 - **The reader sheets use the canvas colour**: the chapters sheet and the settings sheet are painted `#101115`, and their sections are closed by hairline dividers instead of cards.
 ### Settings
 - **Each numeric setting is one slider with its exact value**: auto-scroll speed and max auto-cache size are preset chips (speed `1, 2, 3, 5, 8, 12, 20, 30, 60` seconds, cache `128 / 256 / 512 / 1024 MB`), a slider that follows the current value, and an editable exact value at the end of the row. The preset chips only set that value.
@@ -30,6 +30,8 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 ### Sources & Offline
 - **The source list opens from the copy saved on the device**: no request is made on any app start, including after the cache ages out, and only the header refresh button fetches.
 - **The list survives auto-cache being off**: it is written to disk regardless, because the app cannot start without it.
+### Performance
+- **The app does less work to show the same screen**: a chapter page stays decoded when you scroll back to it, opening a series or a chapter no longer waits for the offline index to be written, the History list and the details chapter list do less work on every keystroke and download tick, the splash clears as soon as the home list has sources, and the startup cache pass runs after the window is up instead of in front of it.
 
 ### Release & Build
 - **The suite is one module per feature**: the old `shared` module is gone, replaced by `app-shell`, `core/{model,domain,designsystem,ui,network,database}`, `feature/{catalog,reader,history,settings}` and the `androidApp`, `desktopApp` and `webApp` hosts, so `./kotlin test` runs everything, `./kotlin test -m reader` runs one module, and `./kotlin check` runs every module's tests plus the Android device check.
