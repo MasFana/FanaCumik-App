@@ -4,32 +4,22 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 
 ## [Unreleased]
 
-### Interface
-- **The continue card stays on the home screen**: it sits above the sources list instead of scrolling away with it, so it is visible again as soon as the screen opens.
-
-### Settings
-- **Each numeric setting is one slider with its exact value**: the presets only set the value, the slider follows it, and the number at the end of the row is editable, so the **Custom** chip is gone.
-
-### Catalog & Details
-- **The chapter total is the newest chapter number**: a series whose latest chapter is 290 reads `Ch. 290/290`, where 1.3.0 counted the prologue at chapter 0 as one chapter more.
-- **A swipe hint is clipped to its row**: the hint behind a chapter row is painted inside the row's rounded shape instead of a square that stuck out of it.
-
 ## [1.3.0] - 2026-12-13
 
 ### Interface
+- **The Continue reading card stays on the home screen**: it sits above the sources list instead of scrolling away with it, so it is visible as soon as the screen opens.
 - **The reader sheets use the canvas colour**: the chapters sheet and the settings sheet are painted `#101115`, and their sections are closed by hairline dividers instead of cards.
 - **The settings sheet opens full height** instead of half, so the sections are one scroll away rather than behind a drag.
-
 ### Settings
-- **One control per setting**: auto-scroll speed and max auto-cache size are preset chips (speed `1, 2, 3, 5, 8, 12, 20, 30, 60` seconds, cache `128 / 256 / 512 / 1024 MB`), and a **Custom** chip reveals a single exact-value field next to a minus/slider/plus stepper. The field takes focus only when **Custom** is tapped.
+- **Each numeric setting is one slider with its exact value**: auto-scroll speed and max auto-cache size are preset chips (speed `1, 2, 3, 5, 8, 12, 20, 30, 60` seconds, cache `128 / 256 / 512 / 1024 MB`), a slider that follows the current value, and an editable exact value at the end of the row. The preset chips only set that value.
 - **Each control explains its own state**: **Load ahead** describes only the option that is selected, **Page fit** is disabled and labelled "Paged modes only" while a webtoon is open, and the DNS section lists host names instead of raw endpoint URLs.
 
 ### Reader
 - **Load ahead replaces "auto-cache on Wi-Fi only"**: the old toggle only stopped the disk cache from being written, the pages were still downloaded, so it saved no data and cost the cache. One **Load ahead** control now sets how far the reader fetches: **Off** only the visible pages, **1 screen** a screen above and below, **Full** two screens below (it was three). The default is **1 screen**. **Auto-next chapter** is what reaches past the chapter on screen: its page list is fetched when the chapter opens instead of in its last three pages, so both levels download and pre-decode the start of the next one from the first page. With Auto-next off, no level fetches the next chapter, and a webtoon appends it when the scroll reaches the bottom instead of ahead of you.
 
 ### Catalog & Details
-- **A chapter row toggles read state by swipe**: swipe the row leftwards (one direction only) to mark it read or unread, the row springs back, the hint names the action the row's current state implies ("Mark read" on an unread row, "Mark unread" on a read one), and the same toggle stays available to screen readers.
-- **Chapter totals count to the newest chapter**: the details heading still counts every entry a source publishes, so a series whose chapters are re-uploaded under a second id keeps its full list, while the reader and the history rows count to the newest chapter number, so that series reads `Ch. 290/291` instead of `Ch. 290/303`. A chapter 0 counts as the prologue it introduces, and a catalog of named chapters falls back to its chapter count.
+- **A chapter row toggles read state by swipe**: swipe the row leftwards (one direction only) to mark it read or unread, the row springs back, the hint names the action the row's current state implies ("Mark read" on an unread row, "Mark unread" on a read one), the hint is painted inside the row's rounded shape, and the same toggle stays available to screen readers.
+- **Chapter totals count to the newest chapter**: the details heading still counts every entry a source publishes, so a series whose chapters are re-uploaded under a second id keeps its full list, while the reader and the history rows count to the newest chapter number, so that series reads `Ch. 290/290` instead of `Ch. 290/303`. A catalog of named chapters falls back to its chapter count.
 
 ### History
 - **Swipe left replaces the delete button**: the per-row delete button is gone, and a screen-reader action is kept in its place.

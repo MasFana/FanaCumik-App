@@ -1252,12 +1252,13 @@ java -jar fana-cumik-desktop.jar</pre>
             <div class="release-group">
               <h4>Changes</h4>
               <ul class="mode-specs">
-                <li><strong>Settings take one control per setting</strong>: auto-scroll speed and max auto-cache size are preset chips (speed <em>1, 2, 3, 5, 8, 12, 20, 30, 60</em> seconds, cache <em>128, 256, 512, 1024 MB</em>) and a <em>Custom</em> chip reveals a single exact-value field beside a minus, slider and plus stepper.</li>
+                <li><strong>Each numeric setting is one slider with its exact value</strong>: auto-scroll speed and max auto-cache size are preset chips (speed <em>1, 2, 3, 5, 8, 12, 20, 30, 60</em> seconds, cache <em>128, 256, 512, 1024 MB</em>), a slider that follows the current value, and an editable exact value at the end of the row. The preset chips only set that value.</li>
                 <li><strong>Load ahead replaces "auto-cache on Wi-Fi only"</strong>: one control with three states, <em>Off</em> (only the visible pages), <em>1 screen</em> (a screen above and below) and <em>Full</em> (two screens below, where it used to be three).</li>
                 <li><strong>Auto-next chapter reaches past the chapter on screen</strong>: its page list is fetched when the chapter opens and a webtoon appends the next segment when the scroll reaches the bottom.</li>
+                <li><strong>The Continue reading card stays on the home screen</strong>: it sits above the sources list instead of scrolling away with it, so it is visible as soon as the screen opens.</li>
                 <li><strong>Both sheets share the canvas colour</strong>: the reader's chapters sheet and the settings sheet are painted <em>#101115</em> and their sections are closed by hairline dividers instead of cards.</li>
-                <li><strong>Catalog chapter rows mark read or unread on a left swipe</strong>: the row springs back and the hint names the action its state implies, <em>Mark read</em> on an unread row and <em>Mark unread</em> on a read one, and the same toggle stays available to screen readers.</li>
-                <li><strong>Chapter totals count to the newest chapter</strong>: a chapter a source re-uploads under a second id no longer inflates the total, the details heading keeps every entry, and the reader and the history rows read <em>Ch. 290/291</em> instead of <em>Ch. 290/303</em>.</li>
+                <li><strong>Catalog chapter rows mark read or unread on a left swipe</strong>: the row springs back, the hint names the action its state implies (<em>Mark read</em> on an unread row, <em>Mark unread</em> on a read one), it is painted inside the row's rounded shape, and the same toggle stays available to screen readers.</li>
+                <li><strong>Chapter totals count to the newest chapter</strong>: a chapter a source re-uploads under a second id no longer inflates the total, the details heading keeps every entry, and the reader and the history rows read <em>Ch. 290/290</em> instead of <em>Ch. 290/303</em>.</li>
                 <li><strong>History rows delete on a left swipe</strong>: the per-row delete button is gone and a screen-reader action keeps the removal in its place.</li>
               </ul>
             </div>
