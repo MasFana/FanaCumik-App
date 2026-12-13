@@ -150,7 +150,7 @@ fun SettingsSheet(
         }
     }
 
-    FanaBottomSheet(onDismiss = onDismiss, expand = true) {
+    FanaBottomSheet(onDismiss = onDismiss) {
         LazyColumn(
             modifier = Modifier.fillMaxWidth().widthIn(max = 600.dp),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),

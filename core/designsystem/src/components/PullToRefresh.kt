@@ -362,13 +362,14 @@ fun RefreshIconButton(
 @Composable
 fun PullableCenterBox(
     modifier: Modifier = Modifier,
+    alignment: Alignment = Alignment.Center,
     content: @Composable () -> Unit,
 ) {
     LazyColumn(modifier = modifier.fillMaxSize()) {
         item {
             Box(
                 modifier = Modifier.fillParentMaxSize(),
-                contentAlignment = Alignment.Center,
+                contentAlignment = alignment,
             ) { content() }
         }
     }

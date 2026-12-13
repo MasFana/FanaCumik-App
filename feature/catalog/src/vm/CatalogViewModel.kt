@@ -235,7 +235,12 @@ class CatalogViewModel(
     }
 
     fun onSearchQueryChanged(query: String) {
-        _browse.update { it.copy(searchQuery = query) }
+        _browse.update {
+            it.copy(
+                searchQuery = query,
+                phase = if (it.items.isEmpty()) LoadPhase.INITIAL else LoadPhase.REFRESHING,
+            )
+        }
         searchDebounceJob?.cancel()
         val trimmed = query.trim()
         searchDebounceJob = env.scope.launch {

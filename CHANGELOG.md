@@ -7,9 +7,9 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 ## [1.3.0] - 2026-12-13
 
 ### Interface
-- **The home screen opens at the top**: the sources list no longer restores the offset it was last scrolled to, so the **Continue reading** card is where it starts instead of the source list.
+- **The home screen opens at the top**: the sources list no longer restores the offset it was last scrolled to and the **Continue reading** card is brought into view when it arrives, so it starts where it belongs instead of on the source list.
+- **A waiting screen shows its shape**: the source list, a title grid and the history list lay out placeholder rows and covers while they load instead of a spinner in an empty surface, and the two-pixel bar under the header runs for every load, a search on the first keystroke included.
 - **The reader sheets use the canvas colour**: the chapters sheet and the settings sheet are painted `#101115`, and their sections are closed by hairline dividers instead of cards.
-- **The settings sheet opens full height** instead of half, so the sections are one scroll away rather than behind a drag.
 ### Settings
 - **Each numeric setting is one slider with its exact value**: auto-scroll speed and max auto-cache size are preset chips (speed `1, 2, 3, 5, 8, 12, 20, 30, 60` seconds, cache `128 / 256 / 512 / 1024 MB`), a slider that follows the current value, and an editable exact value at the end of the row. The preset chips only set that value.
 - **Each control explains its own state**: **Load ahead** describes only the option that is selected, **Page fit** is disabled and labelled "Paged modes only" while a webtoon is open, and the DNS section lists host names instead of raw endpoint URLs.
@@ -20,6 +20,8 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 ### Catalog & Details
 - **A chapter row toggles read state by swipe**: swipe the row leftwards (one direction only) to mark it read or unread, the row springs back, the hint names the action the row's current state implies ("Mark read" on an unread row, "Mark unread" on a read one), the hint is painted inside the row's rounded shape, and the same toggle stays available to screen readers.
 - **Chapter totals count to the newest chapter**: the details heading still counts every entry a source publishes, so a series whose chapters are re-uploaded under a second id keeps its full list, while the reader and the history rows count to the newest chapter number, so that series reads `Ch. 290/290` instead of `Ch. 290/303`. A catalog of named chapters falls back to its chapter count.
+- **A search starts at the top of its results**: the grid returns to the first item when the query or the source changes, instead of holding the offset of the list it was left at.
+- **A description names its series**: the details description opens with the series title in brackets, so the paragraph says what it describes.
 
 ### History
 - **Swipe left replaces the delete button**: the per-row delete button is gone, and a screen-reader action is kept in its place.

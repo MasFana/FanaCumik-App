@@ -61,6 +61,7 @@ import com.masfana.fanacumik.data.MangaKey
 import com.masfana.fanacumik.data.Source
 import com.masfana.fanacumik.design.FanaConfirmDialog
 import com.masfana.fanacumik.design.FanaLabelChip
+import com.masfana.fanacumik.design.FanaSkeletonRow
 import com.masfana.fanacumik.design.FanaStatusMessage
 import com.masfana.fanacumik.design.HeaderIconButton
 import com.masfana.fanacumik.design.MinimalHeaderBar
@@ -126,7 +127,7 @@ fun HistoryScreen(
             MinimalHeaderBar(
                 title = "History",
                 reduceMotion = reduceMotion,
-                isLoadingBarVisible = (state.isRefreshing || state.isSyncingChapters) && state.items.isNotEmpty(),
+                isLoadingBarVisible = state.isLoading || state.isRefreshing || state.isSyncingChapters,
                 onBack = onBack,
                 searchExpanded = state.searchExpanded,
                 searchQuery = state.searchQuery,
@@ -195,8 +196,16 @@ fun HistoryScreen(
             ) {
                 when {
                     state.isLoading && state.items.isEmpty() -> {
-                        PullableCenterBox(modifier = Modifier.fillMaxSize()) {
-                            FanaStatusMessage("Loading history…", loading = true)
+                        PullableCenterBox(modifier = Modifier.fillMaxSize(), alignment = Alignment.TopCenter) {
+                            Column(
+                                modifier = Modifier
+                                    .widthIn(max = 760.dp)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                repeat(6) { FanaSkeletonRow(reduceMotion = reduceMotion) }
+                            }
                         }
                     }
 

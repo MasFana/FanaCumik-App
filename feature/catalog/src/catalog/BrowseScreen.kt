@@ -51,6 +51,7 @@ import com.masfana.fanacumik.app.AppIcons
 import com.masfana.fanacumik.data.Manga
 import com.masfana.fanacumik.design.FanaInlineBanner
 import com.masfana.fanacumik.design.FanaLoadingRow
+import com.masfana.fanacumik.design.FanaSkeletonCard
 import com.masfana.fanacumik.design.FanaStatusMessage
 import com.masfana.fanacumik.design.HeaderIconButton
 import com.masfana.fanacumik.design.MinimalHeaderBar
@@ -176,8 +177,25 @@ fun BrowseScreen(
         ) {
             when {
                 state.isInitialLoading && state.items.isEmpty() -> {
-                    PullableCenterBox(modifier = Modifier.fillMaxSize().padding(top = headerHeightDp)) {
-                        FanaStatusMessage("Loading titles…", loading = true)
+                    PullableCenterBox(
+                        modifier = Modifier.fillMaxSize().padding(top = headerHeightDp),
+                        alignment = Alignment.TopCenter,
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            repeat(3) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                ) {
+                                    repeat(3) {
+                                        FanaSkeletonCard(reduceMotion = reduceMotion, modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -292,7 +310,7 @@ fun BrowseScreen(
             MinimalHeaderBar(
                 title = sourceName,
                 reduceMotion = reduceMotion,
-                isLoadingBarVisible = state.isRefreshing,
+                isLoadingBarVisible = state.isRefreshing || state.isInitialLoading,
                 onBack = onBackToSources,
                 searchExpanded = state.searchExpanded,
                 searchQuery = state.searchQuery,

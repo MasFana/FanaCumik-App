@@ -26,7 +26,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.key
@@ -40,6 +39,7 @@ import coil3.ImageLoader
 import com.masfana.fanacumik.app.AppIcons
 import com.masfana.fanacumik.data.Chapter
 import com.masfana.fanacumik.design.FanaLabelChip
+import com.masfana.fanacumik.design.FanaSkeletonRow
 import com.masfana.fanacumik.design.FanaStatusMessage
 import com.masfana.fanacumik.design.HeaderIconButton
 import com.masfana.fanacumik.design.MinimalHeaderBar
@@ -51,6 +51,7 @@ import com.masfana.fanacumik.vm.BrowseUiState
 @Composable
 fun SourcesScreen(
     state: BrowseUiState,
+    listState: LazyListState,
     imageLoader: ImageLoader,
     reduceMotion: Boolean,
     onSelectSource: (String) -> Unit,
@@ -66,7 +67,7 @@ fun SourcesScreen(
             MinimalHeaderBar(
                 title = "Fana Cumik",
                 reduceMotion = reduceMotion,
-                isLoadingBarVisible = state.sourcesLoading && state.sources.isNotEmpty(),
+                isLoadingBarVisible = state.sourcesLoading,
                 onBack = null,
             ) {
                 RefreshIconButton(
@@ -103,8 +104,16 @@ fun SourcesScreen(
             ) {
                 when {
                     state.sourcesLoading && state.sources.isEmpty() -> {
-                        PullableCenterBox(modifier = Modifier.fillMaxSize()) {
-                            FanaStatusMessage("Loading sources…", loading = true)
+                        PullableCenterBox(modifier = Modifier.fillMaxSize(), alignment = Alignment.TopCenter) {
+                            Column(
+                                modifier = Modifier
+                                    .widthIn(max = 720.dp)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                repeat(5) { FanaSkeletonRow(reduceMotion = reduceMotion) }
+                            }
                         }
                     }
 
@@ -130,9 +139,6 @@ fun SourcesScreen(
                     }
 
                     else -> {
-                        // Its own state, not the saveable one, so the screen opens at the top
-                        // instead of the offset the list was last left at.
-                        val listState = remember { LazyListState() }
                         LazyColumn(
                             state = listState,
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),

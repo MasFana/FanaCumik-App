@@ -100,6 +100,23 @@ fun App() {
 
     val browseGridState = rememberLazyGridState()
     val historyListState = rememberLazyListState()
+    val sourcesListState = rememberLazyListState()
+    // Only a new listing (another source, or a search) starts at its first item: coming back from
+    // details or the reader keeps the offset the list was left at.
+    val browseListingKey by remember(vm) {
+        vm.browse.map { it.selectedSourceId to it.searchQuery }.distinctUntilChanged()
+    }.collectAsState(initial = null)
+    LaunchedEffect(browseListingKey) {
+        if (browseListingKey != null) browseGridState.scrollToItem(0)
+    }
+    // The Continue reading card arrives with the local history read, and the list would anchor the
+    // first source row to hold its place, which leaves the card above the viewport.
+    val continueCardPresent by remember(vm) {
+        vm.browse.map { it.latestHistory != null }.distinctUntilChanged()
+    }.collectAsState(initial = false)
+    LaunchedEffect(continueCardPresent) {
+        if (continueCardPresent) sourcesListState.scrollToItem(0)
+    }
     FanaTheme {
         SharedTransitionLayout {
             AnimatedContent(
@@ -139,6 +156,7 @@ fun App() {
                         val browseState by vm.browse.collectAsState()
                         SourcesScreen(
                             state = browseState,
+                            listState = sourcesListState,
                             imageLoader = services.imageLoader,
                             reduceMotion = settings.reduceMotion,
                             onSelectSource = vm::openSource,

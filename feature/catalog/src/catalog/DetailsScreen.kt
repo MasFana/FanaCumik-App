@@ -111,7 +111,7 @@ import com.masfana.fanacumik.data.MangaKey
 import com.masfana.fanacumik.data.isValidHttpsImageUrl
 import com.masfana.fanacumik.design.FanaConfirmDialog
 import com.masfana.fanacumik.design.FanaInlineBanner
-import com.masfana.fanacumik.design.FanaLoadingRow
+import com.masfana.fanacumik.design.FanaSkeletonRow
 import com.masfana.fanacumik.design.HeaderIconButton
 import com.masfana.fanacumik.design.MinimalHeaderBar
 import com.masfana.fanacumik.design.PullToRefreshHost
@@ -237,7 +237,7 @@ fun DetailsScreen(
                             wide = wideTopBar,
                             supportsLocalDisk = supportsLocalDisk,
                             hasDownloadableSelection = hasDownloadableSelection,
-                            isLoadingBarVisible = state.isRefreshing,
+                            isLoadingBarVisible = state.isRefreshing || state.isLoading,
                             onExit = onClearChapterSelection,
                             onMarkRead = { onSetChaptersRead(selectedChapterIds, true) },
                             onMarkUnread = { onSetChaptersRead(selectedChapterIds, false) },
@@ -258,7 +258,7 @@ fun DetailsScreen(
                         MinimalHeaderBar(
                             title = title.ifBlank { "Details" },
                             reduceMotion = reduceMotion,
-                            isLoadingBarVisible = state.isRefreshing,
+                            isLoadingBarVisible = state.isRefreshing || state.isLoading,
                             onBack = onBack,
                         ) {
                             RefreshIconButton(
@@ -367,7 +367,9 @@ fun DetailsScreen(
                         item(key = "description", contentType = "details_description") {
                             Column(modifier = Modifier.padding(bottom = 12.dp)) {
                                 Text(
-                                    text = details.description,
+                                    // A source's description reads as its own text; lead it with the
+                                    // series title so the paragraph names what it describes.
+                                    text = if (title.isBlank()) details.description else "[$title] ${details.description}",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = if (descriptionExpanded) Int.MAX_VALUE else 4,
@@ -388,10 +390,12 @@ fun DetailsScreen(
 
                     if (state.isLoading && details == null) {
                         item(key = "details_loading", contentType = "details_loading") {
-                            FanaLoadingRow(
-                                text = "Loading details…",
-                                modifier = Modifier.padding(vertical = 24.dp),
-                            )
+                            Column(
+                                modifier = Modifier.padding(vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                repeat(5) { FanaSkeletonRow(reduceMotion = reduceMotion) }
+                            }
                         }
                     } else if (state.error != null && details == null) {
                         item(key = "details_error", contentType = "details_error") {
