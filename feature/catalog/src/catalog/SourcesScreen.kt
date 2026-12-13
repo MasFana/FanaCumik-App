@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -25,6 +26,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.key
@@ -128,162 +130,162 @@ fun SourcesScreen(
                     }
 
                     else -> {
-                        Column(
+                        // Its own state, not the saveable one, so the screen opens at the top
+                        // instead of the offset the list was last left at.
+                        val listState = remember { LazyListState() }
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
                             modifier = Modifier.widthIn(max = 720.dp).fillMaxSize(),
                         ) {
                             state.latestHistory?.let { latest ->
-                                Surface(
-                                    contentColor = MaterialTheme.colorScheme.onSurface,
-                                    tonalElevation = 1.dp,
-                                    shape = MaterialTheme.shapes.medium,
-                                    modifier = Modifier
-                                        .padding(start = 16.dp, top = 16.dp, end = 16.dp)
-                                        .fillMaxWidth(),
-                                ) {
-                                    val sourceName = state.sources.firstOrNull { it.id == latest.sourceId }?.name
-                                        ?: latest.sourceId
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable(onClick = onOpenContinueDetails)
-                                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                item(key = "continue_reading") {
+                                    Surface(
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                        tonalElevation = 1.dp,
+                                        shape = MaterialTheme.shapes.medium,
+                                        modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        SideCoverThumb(
-                                            coverUrl = latest.coverUrl,
-                                            title = latest.mangaTitle,
-                                            imageLoader = imageLoader,
-                                            modifier = Modifier.width(50.dp),
-                                        )
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        val sourceName = state.sources.firstOrNull { it.id == latest.sourceId }?.name
+                                            ?: latest.sourceId
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable(onClick = onOpenContinueDetails)
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
-                                            Row(
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
+                                            SideCoverThumb(
+                                                coverUrl = latest.coverUrl,
+                                                title = latest.mangaTitle,
+                                                imageLoader = imageLoader,
+                                                modifier = Modifier.width(50.dp),
+                                            )
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                            ) {
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    Text(
+                                                        text = "Continue reading",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                    )
+                                                    FanaLabelChip(text = sourceName)
+                                                }
+                                                Text(
+                                                    text = latest.mangaTitle,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                val chapterText = formatHistoryChapterProgress(latest)
+                                                val progress = if (latest.completed) {
+                                                    "$chapterText · Read"
+                                                } else {
+                                                    "$chapterText · Page ${latest.pageIndex + 1} of ${latest.pageCount}"
+                                                }
+                                                Text(
+                                                    text = progress,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            val num = latest.chapterNumber
+                                            val shortCh = if (num != null && num >= 0.0) {
+                                                "Ch. ${formatChapterNumber(num)}"
+                                            } else {
+                                                val trimmedCh = latest.chapterTitle.trim()
+                                                if (trimmedCh.startsWith("Chapter ", ignoreCase = true)) {
+                                                    "Ch. ${trimmedCh.substring(8)}"
+                                                } else {
+                                                    trimmedCh
+                                                }
+                                            }
+                                            val resumeVerb = if (latest.completed) "Continue" else "Resume"
+                                            val resumeLabel = when {
+                                                shortCh.isEmpty() -> resumeVerb
+                                                shortCh.startsWith("Ch.") -> "$resumeVerb $shortCh"
+                                                else -> "$resumeVerb · $shortCh"
+                                            }
+                                            Button(
+                                                onClick = onContinueReading,
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                                modifier = Modifier.widthIn(max = 124.dp).height(34.dp),
                                             ) {
                                                 Text(
-                                                    text = "Continue reading",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.primary,
+                                                    resumeLabel,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
                                                 )
-                                                FanaLabelChip(text = sourceName)
                                             }
-                                            Text(
-                                                text = latest.mangaTitle,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            val chapterText = formatHistoryChapterProgress(latest)
-                                            val progress = if (latest.completed) {
-                                                "$chapterText · Read"
-                                            } else {
-                                                "$chapterText · Page ${latest.pageIndex + 1} of ${latest.pageCount}"
-                                            }
-                                            Text(
-                                                text = progress,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        val num = latest.chapterNumber
-                                        val shortCh = if (num != null && num >= 0.0) {
-                                            "Ch. ${formatChapterNumber(num)}"
-                                        } else {
-                                            val trimmedCh = latest.chapterTitle.trim()
-                                            if (trimmedCh.startsWith("Chapter ", ignoreCase = true)) {
-                                                "Ch. ${trimmedCh.substring(8)}"
-                                            } else {
-                                                trimmedCh
-                                            }
-                                        }
-                                        val resumeVerb = if (latest.completed) "Continue" else "Resume"
-                                        val resumeLabel = when {
-                                            shortCh.isEmpty() -> resumeVerb
-                                            shortCh.startsWith("Ch.") -> "$resumeVerb $shortCh"
-                                            else -> "$resumeVerb · $shortCh"
-                                        }
-                                        Button(
-                                            onClick = onContinueReading,
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                            modifier = Modifier.widthIn(max = 124.dp).height(34.dp),
-                                        ) {
-                                            Text(
-                                                resumeLabel,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
                                         }
                                     }
                                 }
                             }
 
-                            LazyColumn(
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
-                                modifier = Modifier.weight(1f).fillMaxWidth(),
-                            ) {
-                                item(key = "sources_group") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(
-                                            text = "Sources",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 4.dp).semantics { heading() },
-                                        )
-                                        Surface(
-                                            contentColor = MaterialTheme.colorScheme.onSurface,
-                                            tonalElevation = 1.dp,
-                                            shape = MaterialTheme.shapes.medium,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Column(modifier = Modifier.fillMaxWidth()) {
-                                                state.sources.forEachIndexed { idx, source ->
-                                                    val isLastUsed = source.id == state.selectedSourceId
-                                                    Row(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .defaultMinSize(minHeight = 56.dp)
-                                                            .clickable { onSelectSource(source.id) }
-                                                            .focusable()
-                                                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                                    ) {
-                                                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            item(key = "sources_group") {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = "Sources",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 4.dp).semantics { heading() },
+                                    )
+                                    Surface(
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                        tonalElevation = 1.dp,
+                                        shape = MaterialTheme.shapes.medium,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            state.sources.forEachIndexed { idx, source ->
+                                                val isLastUsed = source.id == state.selectedSourceId
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .defaultMinSize(minHeight = 56.dp)
+                                                        .clickable { onSelectSource(source.id) }
+                                                        .focusable()
+                                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                                        Text(
+                                                            text = source.name,
+                                                            style = MaterialTheme.typography.bodyLarge,
+                                                            fontWeight = if (isLastUsed) FontWeight.SemiBold else FontWeight.Normal,
+                                                        )
+                                                        if (isLastUsed) {
                                                             Text(
-                                                                text = source.name,
-                                                                style = MaterialTheme.typography.bodyLarge,
-                                                                fontWeight = if (isLastUsed) FontWeight.SemiBold else FontWeight.Normal,
+                                                                text = "Recent",
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.primary,
                                                             )
-                                                            if (isLastUsed) {
-                                                                Text(
-                                                                    text = "Recent",
-                                                                    style = MaterialTheme.typography.bodySmall,
-                                                                    color = MaterialTheme.colorScheme.primary,
-                                                                )
-                                                            }
                                                         }
-                                                        Icon(
-                                                            imageVector = AppIcons.ChevronRight,
-                                                            contentDescription = null,
-                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            modifier = Modifier.size(18.dp),
-                                                        )
                                                     }
-                                                    if (idx < state.sources.lastIndex) {
-                                                        HorizontalDivider(
-                                                            thickness = 1.dp,
-                                                            color = MaterialTheme.colorScheme.outlineVariant,
-                                                            modifier = Modifier.padding(start = 16.dp),
-                                                        )
-                                                    }
+                                                    Icon(
+                                                        imageVector = AppIcons.ChevronRight,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                                if (idx < state.sources.lastIndex) {
+                                                    HorizontalDivider(
+                                                        thickness = 1.dp,
+                                                        color = MaterialTheme.colorScheme.outlineVariant,
+                                                        modifier = Modifier.padding(start = 16.dp),
+                                                    )
                                                 }
                                             }
                                         }

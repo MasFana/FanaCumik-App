@@ -7,7 +7,7 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 ## [1.3.0] - 2026-12-13
 
 ### Interface
-- **The Continue reading card stays on the home screen**: it sits above the sources list instead of scrolling away with it, so it is visible as soon as the screen opens.
+- **The home screen opens at the top**: the sources list no longer restores the offset it was last scrolled to, so the **Continue reading** card is where it starts instead of the source list.
 - **The reader sheets use the canvas colour**: the chapters sheet and the settings sheet are painted `#101115`, and their sections are closed by hairline dividers instead of cards.
 - **The settings sheet opens full height** instead of half, so the sections are one scroll away rather than behind a drag.
 ### Settings
