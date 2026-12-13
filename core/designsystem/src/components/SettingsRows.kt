@@ -77,7 +77,6 @@ fun <T> SettingChipRow(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    trailing: (@Composable () -> Unit)? = null,
 ) {
     FlowRow(
         modifier = modifier,
@@ -93,7 +92,6 @@ fun <T> SettingChipRow(
                 modifier = Modifier.height(48.dp),
             )
         }
-        trailing?.invoke()
     }
 }
 

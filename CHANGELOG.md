@@ -4,6 +4,16 @@ All notable changes to **Fana Cumik** (`MasFana/FanaCumik-App`) are documented i
 
 ## [Unreleased]
 
+### Interface
+- **The continue card stays on the home screen**: it sits above the sources list instead of scrolling away with it, so it is visible again as soon as the screen opens.
+
+### Settings
+- **Each numeric setting is one slider with its exact value**: the presets only set the value, the slider follows it, and the number at the end of the row is editable, so the **Custom** chip is gone.
+
+### Catalog & Details
+- **The chapter total is the newest chapter number**: a series whose latest chapter is 290 reads `Ch. 290/290`, where 1.3.0 counted the prologue at chapter 0 as one chapter more.
+- **A swipe hint is clipped to its row**: the hint behind a chapter row is painted inside the row's rounded shape instead of a square that stuck out of it.
+
 ## [1.3.0] - 2026-12-13
 
 ### Interface

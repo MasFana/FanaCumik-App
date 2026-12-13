@@ -25,7 +25,7 @@ class ChapterCountTest {
     }
 
     @Test
-    fun `a prologue at chapter 0 adds the chapter it introduces`() {
+    fun `a prologue at chapter 0 does not add a chapter`() {
         val chapters = listOf(
             chapter("canvas-0-1", 0.0),
             chapter("canvas-0", 0.0),
@@ -33,7 +33,7 @@ class ChapterCountTest {
             chapter("canvas-303", 303.0),
         )
 
-        assertEquals(304, chapterTotalFor(chapters))
+        assertEquals(303, chapterTotalFor(chapters))
     }
 
     @Test

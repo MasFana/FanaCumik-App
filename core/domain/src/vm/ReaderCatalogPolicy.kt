@@ -51,21 +51,19 @@ fun countDistinctChapters(chapters: List<Chapter>): Int {
 }
 
 /**
- * The chapter total a row counts to, for "Ch. 64/290": the latest chapter number a source lists,
- * which stays right while a listing is partial and needs no de-duplication. A catalog that also
- * lists a chapter 0 (a prologue) has one chapter more than its newest number. A catalog with no
- * numbered chapter (named chapters only) falls back to [countDistinctChapters], so it is never 0.
+ * The chapter total a row counts to, for "Ch. 64/290": the newest chapter number a source lists,
+ * which stays right while a listing is partial and needs no de-duplication. A catalog whose newest
+ * number is below 1 (named chapters, a lone chapter 0) falls back to [countDistinctChapters], so it
+ * is never 0.
  */
 fun chapterTotalFor(chapters: List<Chapter>): Int {
     var latest = 0.0
-    var prologue = false
     for (chapter in chapters) {
         val number = chapter.number
         if (number > latest) latest = number
-        if (number == 0.0) prologue = true
     }
     if (latest < 1.0) return countDistinctChapters(chapters)
-    return ceil(latest).toInt() + if (prologue) 1 else 0
+    return ceil(latest).toInt()
 }
 
 private fun formatChapterBadge(chapter: Chapter): String =

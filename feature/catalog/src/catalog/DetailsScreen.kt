@@ -629,6 +629,7 @@ private fun DetailsChapterRow(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
+                        .clip(MaterialTheme.shapes.small)
                         .background(MaterialTheme.colorScheme.primaryContainer)
                         .padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
