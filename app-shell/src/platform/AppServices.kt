@@ -469,12 +469,13 @@ internal class AppServices(
 
     companion object {
         const val IMAGE_MEMORY_CACHE_MAX_BYTES: Long = 48L * 1024L * 1024L
-        // Coil's hard cap only: the user budget (512 MB by default) is enforced by the periodic ledger,
-        // which would let Coil fill the disk between passes.
-        const val IMAGE_DISK_CACHE_MAX_BYTES: Long = 2L * 1024L * 1024L * 1024L
+        // Coil's hard cap only, and it must stay at the largest budget the settings allow so it can
+        // never contradict the user's choice: the ledger enforces the chosen budget.
+        const val IMAGE_DISK_CACHE_MAX_BYTES: Long =
+            ReaderSettings.MAX_CACHE_SIZE_MAX_MB.toLong() * 1024L * 1024L
         private const val INITIAL_MAINTENANCE_DELAY_MS: Long = 2000L
         private const val BUDGET_CHECK_DEBOUNCE_MS: Long = 2000L
-        private const val READER_PAGE_BUDGET_CHECK_DEBOUNCE_MS: Long = 30_000L
+        private const val READER_PAGE_BUDGET_CHECK_DEBOUNCE_MS: Long = 5_000L
         private const val COVER_RECORD_BATCH_WINDOW_MS: Long = 500L
         private const val COVER_RECORD_BATCH_MAX_SIZE: Int = 128
     }
