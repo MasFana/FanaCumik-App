@@ -16,6 +16,8 @@ import com.masfana.fanacumik.domain.AppEnvironment
 import com.masfana.fanacumik.platform.currentTimeMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -155,9 +157,13 @@ class CatalogViewModel(
             val startedAtMs = currentTimeMillis()
             _browse.update { it.copy(sourcesLoading = true, sourcesError = null) }
             try {
-                val res = env.catalog.sources(forceRefresh = forceRefresh)
+                // Independent calls: fetch sources and settings together instead of back to back.
+                val (res, savedSource) = coroutineScope {
+                    val sourcesDeferred = async { env.catalog.sources(forceRefresh = forceRefresh) }
+                    val settingsDeferred = async { env.settings.settings.first().lastSourceId }
+                    sourcesDeferred.await() to settingsDeferred.await()
+                }
                 val list = res.value
-                val savedSource = env.settings.settings.first().lastSourceId
                 val current = _browse.value.selectedSourceId
                 val chosen = when {
                     current != null && list.any { it.id == current } -> current
@@ -403,16 +409,21 @@ class CatalogViewModel(
                 )
             }
             try {
-                val res = env.catalog.details(key.sourceId, key.mangaId, forceRefresh)
+                // Independent calls: fetch details and history together instead of back to back.
+                val (res, historyMap) = coroutineScope {
+                    val detailsDeferred = async { env.catalog.details(key.sourceId, key.mangaId, forceRefresh) }
+                    val historyDeferred = async {
+                        runCatching { env.history.entriesForManga(key.sourceId, key.mangaId) }
+                            .getOrDefault(emptyMap())
+                    }
+                    detailsDeferred.await() to historyDeferred.await()
+                }
                 if (gen != detailsGeneration) return@launch
                 if (forceRefresh) {
                     awaitMinSpinnerFloor(startedAtMs)
                     if (gen != detailsGeneration) return@launch
                 }
                 val deduped = deduplicateChapters(res.value.chapters)
-                val historyMap = runCatching {
-                    env.history.entriesForManga(key.sourceId, key.mangaId)
-                }.getOrDefault(emptyMap())
                 val latest = historyMap.values.latestCheckpoint()
                 val (action, unavailable) = resolveDetailsPrimaryAction(deduped, historyMap, latest)
                 if (unavailable != null) catalogNotices.show(unavailable)

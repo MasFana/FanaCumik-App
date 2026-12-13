@@ -5,83 +5,67 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+private val STATIC_PULSE: () -> Float = { 1f }
 
 /**
- * A placeholder block for content that has not arrived yet, so a screen can lay out the shape of
- * what is coming instead of a spinner in the middle of an empty surface. The block pulses unless
- * [reduceMotion] is on.
+ * One pulse per loading section. The returned lambda reads the animated value in the draw phase,
+ * so the blocks it feeds repaint every frame instead of recomposing every frame.
  */
 @Composable
-fun FanaSkeleton(
-    modifier: Modifier = Modifier,
-    reduceMotion: Boolean = false,
-    shape: Shape = MaterialTheme.shapes.small,
-) {
-    val base = MaterialTheme.colorScheme.surfaceContainerHighest
-    val pulse = if (reduceMotion) 1f else rememberSkeletonPulse()
-    Box(modifier.clip(shape).background(base.copy(alpha = pulse)))
-}
-
-@Composable
-private fun rememberSkeletonPulse(): Float {
+fun rememberSkeletonPulse(reduceMotion: Boolean = false): () -> Float {
+    if (reduceMotion) return STATIC_PULSE
     val transition = rememberInfiniteTransition(label = "skeleton")
-    val pulse by transition.animateFloat(
+    val pulse = transition.animateFloat(
         initialValue = 0.45f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(durationMillis = 850), RepeatMode.Reverse),
         label = "skeleton_pulse",
     )
-    return pulse
+    return remember(transition) { { pulse.value } }
 }
 
-/** One cover card: the 2:3 cover art plus the title lines [MangaCoverCard] shows. */
+/**
+ * A placeholder block. Screens assemble the shape of the row or card they are standing in for from
+ * these blocks, sized against the real element.
+ */
 @Composable
-fun FanaSkeletonCard(
-    reduceMotion: Boolean = false,
+fun FanaSkeleton(
     modifier: Modifier = Modifier,
+    pulse: () -> Float = STATIC_PULSE,
+    shape: Shape = MaterialTheme.shapes.small,
 ) {
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        FanaSkeleton(
-            reduceMotion = reduceMotion,
-            modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f),
-        )
-        FanaSkeleton(reduceMotion = reduceMotion, modifier = Modifier.fillMaxWidth(0.9f).height(12.dp))
-        FanaSkeleton(reduceMotion = reduceMotion, modifier = Modifier.fillMaxWidth(0.55f).height(12.dp))
-    }
+    val base = MaterialTheme.colorScheme.surfaceContainerHighest
+    Box(modifier.clip(shape).drawBehind { drawRect(base.copy(alpha = pulse())) })
 }
 
-/** One row with a thumbnail and two lines, the shape the source and history rows use. */
+/** A text-shaped block: exactly one line of [style], so a placeholder row is as tall as the real one. */
 @Composable
-fun FanaSkeletonRow(
-    reduceMotion: Boolean = false,
+fun FanaSkeletonText(
+    style: TextStyle,
+    pulse: () -> Float = STATIC_PULSE,
+    widthFraction: Float = 1f,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        FanaSkeleton(reduceMotion = reduceMotion, modifier = Modifier.size(56.dp))
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            FanaSkeleton(reduceMotion = reduceMotion, modifier = Modifier.fillMaxWidth(0.7f).height(14.dp))
-            FanaSkeleton(reduceMotion = reduceMotion, modifier = Modifier.fillMaxWidth(0.4f).height(12.dp))
-        }
+    val lineHeight = with(LocalDensity.current) {
+        (if (style.lineHeight.isSp) style.lineHeight else 16.sp).toDp()
     }
+    FanaSkeleton(
+        modifier = modifier.fillMaxWidth(widthFraction).height(lineHeight),
+        pulse = pulse,
+    )
 }

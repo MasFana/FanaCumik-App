@@ -100,10 +100,15 @@ internal class ReadingHistory(
     }
 
     override suspend fun listRecent(limit: Int, offset: Int): List<HistoryCheckpoint> = mutex.withLock {
-        load()
-            .groupBy { it.sourceId to it.mangaId }
-            .values
-            .mapNotNull { group -> group.latestCheckpoint() }
+        val latestPerManga = LinkedHashMap<Pair<String, String>, HistoryCheckpoint>()
+        for (row in load()) {
+            val key = row.sourceId to row.mangaId
+            val current = latestPerManga[key]
+            if (current == null || LATEST_CHECKPOINT_COMPARATOR.compare(row, current) < 0) {
+                latestPerManga[key] = row
+            }
+        }
+        latestPerManga.values
             .sortedWith(
                 compareByDescending<HistoryCheckpoint> { it.updatedAtMs }
                     .thenBy { it.sourceId }

@@ -46,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -294,78 +295,76 @@ fun CacheManagerScreen(
                                                         val isExpanded = expandedSeries[seriesKey] == true
                                                         val sourceName = sourceNameById[series.sourceId] ?: series.sourceId
                                                         val isSyncing = state.workingKey == "sync_series|$seriesKey"
-                                                        CachedSeriesHeaderCard(
-                                                            series = series,
-                                                            sourceName = sourceName,
-                                                            imageLoader = imageLoader,
-                                                            expanded = isExpanded,
-                                                            isBusy = isBusy,
-                                                            isSyncing = isSyncing,
-                                                            onToggleExpand = {
-                                                                expandedSeries[seriesKey] = !(expandedSeries[seriesKey] == true)
-                                                            },
-                                                            onDeleteSeries = {
-                                                                pendingDelete = PendingCacheDelete.Series(series)
-                                                            },
-                                                            onSyncSeries = { onSyncSeries(series) },
-                                                        )
-                                                    }
-                                                    if (expandedSeries[seriesKey] == true) {
-                                                        if (series.chapters.isEmpty()) {
-                                                            item(
-                                                                key = "series_empty|$seriesKey",
-                                                                contentType = "series_empty",
-                                                            ) {
-                                                                Surface(
-                                                                    tonalElevation = 1.dp,
-                                                                    shape = MaterialTheme.shapes.small,
-                                                                    modifier = Modifier
-                                                                        .fillMaxWidth()
-                                                                        .padding(start = 16.dp),
-                                                                ) {
-                                                                    Text(
-                                                                        text = "API cache & cover only (${formatBytes(series.coverBytes + series.detailsMetadataBytes)})",
-                                                                        style = MaterialTheme.typography.bodySmall,
-                                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                                                                    )
-                                                                }
-                                                            }
-                                                        } else {
-                                                            items(
-                                                                items = series.chapters,
-                                                                key = { ch -> "series_ch|${ch.sourceId}|${ch.mangaId}|${ch.chapterId}" },
-                                                                contentType = { "cached_chapter" },
-                                                            ) { ch ->
-                                                                val chKey = "${ch.sourceId}|${ch.mangaId}|${ch.chapterId}"
-                                                                val chExpanded = expandedChapters[chKey] == true
-                                                                Surface(
-                                                                    tonalElevation = 1.dp,
-                                                                    shape = MaterialTheme.shapes.small,
-                                                                    modifier = Modifier
-                                                                        .fillMaxWidth()
-                                                                        .padding(start = 16.dp),
-                                                                ) {
-                                                                    CachedChapterRow(
-                                                                        chapter = ch,
-                                                                        expanded = chExpanded,
-                                                                        imageLoader = imageLoader,
-                                                                        isBusy = isBusy,
-                                                                        resolveLocalUri = resolveLocalUri,
-                                                                        onToggleExpand = {
-                                                                            expandedChapters[chKey] = !(expandedChapters[chKey] == true)
-                                                                        },
-                                                                        onOpen = { onOpenCachedChapter(series, ch, 0) },
-                                                                        onPreviewImage = { img ->
-                                                                            previewTarget = PreviewImageTarget(series, ch, img)
-                                                                        },
-                                                                        onDeleteChapter = {
-                                                                            pendingDelete = PendingCacheDelete.Chapter(series, ch)
-                                                                        },
-                                                                        onDeleteImage = { img ->
-                                                                            pendingDelete = PendingCacheDelete.Image(series, ch, img)
-                                                                        },
-                                                                    )
+                                                        // Chapter rows live inside the header item: the list builder then
+                                                        // reads no expansion state, so a toggle re-runs only this item.
+                                                        // Shortcut: an expanded series composes all its chapters at once.
+                                                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                            CachedSeriesHeaderCard(
+                                                                series = series,
+                                                                sourceName = sourceName,
+                                                                imageLoader = imageLoader,
+                                                                expanded = isExpanded,
+                                                                isBusy = isBusy,
+                                                                isSyncing = isSyncing,
+                                                                onToggleExpand = {
+                                                                    expandedSeries[seriesKey] = !(expandedSeries[seriesKey] == true)
+                                                                },
+                                                                onDeleteSeries = {
+                                                                    pendingDelete = PendingCacheDelete.Series(series)
+                                                                },
+                                                                onSyncSeries = { onSyncSeries(series) },
+                                                            )
+                                                            if (isExpanded) {
+                                                                if (series.chapters.isEmpty()) {
+                                                                    Surface(
+                                                                        tonalElevation = 1.dp,
+                                                                        shape = MaterialTheme.shapes.small,
+                                                                        modifier = Modifier
+                                                                            .fillMaxWidth()
+                                                                            .padding(start = 16.dp),
+                                                                    ) {
+                                                                        Text(
+                                                                            text = "API cache & cover only (${formatBytes(series.coverBytes + series.detailsMetadataBytes)})",
+                                                                            style = MaterialTheme.typography.bodySmall,
+                                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                                                        )
+                                                                    }
+                                                                } else {
+                                                                    series.chapters.forEach { ch ->
+                                                                        val chKey = "${ch.sourceId}|${ch.mangaId}|${ch.chapterId}"
+                                                                        key("series_ch|$chKey") {
+                                                                            val chExpanded = expandedChapters[chKey] == true
+                                                                            Surface(
+                                                                                tonalElevation = 1.dp,
+                                                                                shape = MaterialTheme.shapes.small,
+                                                                                modifier = Modifier
+                                                                                    .fillMaxWidth()
+                                                                                    .padding(start = 16.dp),
+                                                                            ) {
+                                                                                CachedChapterRow(
+                                                                                    chapter = ch,
+                                                                                    expanded = chExpanded,
+                                                                                    imageLoader = imageLoader,
+                                                                                    isBusy = isBusy,
+                                                                                    resolveLocalUri = resolveLocalUri,
+                                                                                    onToggleExpand = {
+                                                                                        expandedChapters[chKey] = !(expandedChapters[chKey] == true)
+                                                                                    },
+                                                                                    onOpen = { onOpenCachedChapter(series, ch, 0) },
+                                                                                    onPreviewImage = { img ->
+                                                                                        previewTarget = PreviewImageTarget(series, ch, img)
+                                                                                    },
+                                                                                    onDeleteChapter = {
+                                                                                        pendingDelete = PendingCacheDelete.Chapter(series, ch)
+                                                                                    },
+                                                                                    onDeleteImage = { img ->
+                                                                                        pendingDelete = PendingCacheDelete.Image(series, ch, img)
+                                                                                    },
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -814,6 +813,7 @@ private fun CachedSeriesHeaderCard(
     onDeleteSeries: () -> Unit,
     onSyncSeries: () -> Unit,
 ) {
+    val totalBytesLabel = remember(series.totalBytes) { formatBytes(series.totalBytes) }
     Surface(
         tonalElevation = 1.dp,
         shape = MaterialTheme.shapes.medium,
@@ -872,7 +872,7 @@ private fun CachedSeriesHeaderCard(
                         )
                     }
                     Text(
-                        text = formatBytes(series.totalBytes),
+                        text = totalBytesLabel,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -932,6 +932,7 @@ private fun CachedChapterRow(
     onDeleteChapter: () -> Unit,
     onDeleteImage: (CachedImageEntry) -> Unit,
 ) {
+    val totalBytesLabel = remember(chapter.totalBytes) { formatBytes(chapter.totalBytes) }
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -994,7 +995,7 @@ private fun CachedChapterRow(
                 ) {
                     val pagesLabel = if (chapter.isLocalComplete) "pages" else "pages auto-cached"
                     Text(
-                        text = "${chapter.cachedPages}/${maxOf(chapter.totalPages, chapter.cachedPages)} $pagesLabel · ${formatBytes(chapter.totalBytes)}",
+                        text = "${chapter.cachedPages}/${maxOf(chapter.totalPages, chapter.cachedPages)} $pagesLabel · $totalBytesLabel",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

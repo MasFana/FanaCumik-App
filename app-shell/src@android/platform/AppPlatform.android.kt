@@ -35,7 +35,9 @@ private class AndroidAppPlatform(
     override val cacheDirPath: String = appContext.cacheDir.absolutePath
     override val defaultFullscreen: Boolean = true
     override val defaultKeepScreenOn: Boolean = true
-    override val memoryCacheMaxBytes: Long = 96L * 1024L * 1024L
+    // A quarter of the heap, never above the old fixed cap: low-RAM devices get a smaller bitmap cache.
+    override val memoryCacheMaxBytes: Long =
+        (Runtime.getRuntime().maxMemory() / 4).coerceAtMost(96L * 1024L * 1024L)
 
     override fun ensureDirectories() {
         File(dataDirPath).mkdirs()

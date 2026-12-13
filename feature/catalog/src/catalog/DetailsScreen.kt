@@ -111,15 +111,46 @@ import com.masfana.fanacumik.data.MangaKey
 import com.masfana.fanacumik.data.isValidHttpsImageUrl
 import com.masfana.fanacumik.design.FanaConfirmDialog
 import com.masfana.fanacumik.design.FanaInlineBanner
-import com.masfana.fanacumik.design.FanaSkeletonRow
+import com.masfana.fanacumik.design.FanaSkeleton
+import com.masfana.fanacumik.design.FanaSkeletonText
 import com.masfana.fanacumik.design.HeaderIconButton
 import com.masfana.fanacumik.design.MinimalHeaderBar
 import com.masfana.fanacumik.design.PullToRefreshHost
 import com.masfana.fanacumik.design.RefreshIconButton
+import com.masfana.fanacumik.design.rememberSkeletonPulse
 import com.masfana.fanacumik.vm.DetailsPrimaryAction
 import com.masfana.fanacumik.vm.DetailsUiState
 import com.masfana.fanacumik.vm.chapterHeroKey
 import kotlinx.coroutines.flow.first
+
+private val CHAPTER_FILTERS = listOf("All", "Unread", "Saved")
+
+/** The shape a chapter row draws: a label line, a date line, and the trailing 48 dp action box. */
+@Composable
+private fun ChapterSkeletonRow(pulse: () -> Float) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 56.dp)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            FanaSkeletonText(
+                style = MaterialTheme.typography.bodyLarge,
+                pulse = pulse,
+                widthFraction = 0.5f,
+            )
+            FanaSkeletonText(
+                style = MaterialTheme.typography.bodySmall,
+                pulse = pulse,
+                widthFraction = 0.3f,
+            )
+        }
+        FanaSkeleton(modifier = Modifier.size(48.dp), pulse = pulse)
+    }
+}
 
 @OptIn(ExperimentalSharedTransitionApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -164,7 +195,13 @@ fun DetailsScreen(
     var chapterFilter by remember(mangaKey) { mutableStateOf("All") }
     val selectingChapters = state.selectingChapters
     val selectedChapterIds = state.selectedChapterIds
-    val visibleChapters = remember(state.chapters, chapterSortNewestFirst, chapterFilter, state.historyByChapterId) {
+    // "All" ignores the history map, so keep it out of the keys: a history-only change must not re-filter.
+    val visibleChapters = remember(
+        state.chapters,
+        chapterSortNewestFirst,
+        chapterFilter,
+        state.historyByChapterId.takeIf { chapterFilter != "All" },
+    ) {
         val filtered = when (chapterFilter) {
             "Unread" -> state.chapters.filter { state.historyByChapterId[it.id]?.completed != true }
             "Saved" -> state.chapters.filter { localProgressFor(it.id)?.isCompleted == true }
@@ -173,18 +210,22 @@ fun DetailsScreen(
         if (chapterSortNewestFirst) filtered else filtered.asReversed()
     }
     val latestLocalProgressFor by rememberUpdatedState(localProgressFor)
-    val runningDownloadCount by remember(state.chapters) {
+    // One pass over chapters: both counts share the same progress lookups.
+    val downloadCounts by remember(state.chapters) {
         derivedStateOf {
             val lookup = latestLocalProgressFor
-            state.chapters.count { lookup(it.id)?.isRunning == true }
+            var running = 0
+            var completed = 0
+            for (chapter in state.chapters) {
+                val progress = lookup(chapter.id)
+                if (progress?.isRunning == true) running++
+                if (progress?.isCompleted == true) completed++
+            }
+            running to completed
         }
     }
-    val completedDownloadCount by remember(state.chapters) {
-        derivedStateOf {
-            val lookup = latestLocalProgressFor
-            state.chapters.count { lookup(it.id)?.isCompleted == true }
-        }
-    }
+    val runningDownloadCount = downloadCounts.first
+    val completedDownloadCount = downloadCounts.second
     val hasDownloadableSelection by remember(selectingChapters, selectedChapterIds) {
         derivedStateOf {
             if (!selectingChapters || !supportsLocalDisk || selectedChapterIds.isEmpty()) {
@@ -390,11 +431,15 @@ fun DetailsScreen(
 
                     if (state.isLoading && details == null) {
                         item(key = "details_loading", contentType = "details_loading") {
-                            Column(
-                                modifier = Modifier.padding(vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                repeat(5) { FanaSkeletonRow(reduceMotion = reduceMotion) }
+                            val skeletonPulse = rememberSkeletonPulse(reduceMotion)
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                repeat(5) {
+                                    ChapterSkeletonRow(pulse = skeletonPulse)
+                                    HorizontalDivider(
+                                        thickness = 1.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant,
+                                    )
+                                }
                             }
                         }
                     } else if (state.error != null && details == null) {
@@ -439,7 +484,7 @@ fun DetailsScreen(
                                         style = MaterialTheme.typography.labelMedium,
                                     )
                                 }
-                                for (filterOption in listOf("All", "Unread", "Saved")) {
+                                for (filterOption in CHAPTER_FILTERS) {
                                     FilterChip(
                                         selected = chapterFilter == filterOption,
                                         onClick = { chapterFilter = filterOption },

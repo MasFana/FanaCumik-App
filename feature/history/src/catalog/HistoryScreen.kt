@@ -38,9 +38,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -61,16 +63,56 @@ import com.masfana.fanacumik.data.MangaKey
 import com.masfana.fanacumik.data.Source
 import com.masfana.fanacumik.design.FanaConfirmDialog
 import com.masfana.fanacumik.design.FanaLabelChip
-import com.masfana.fanacumik.design.FanaSkeletonRow
+import com.masfana.fanacumik.design.FanaSkeleton
+import com.masfana.fanacumik.design.FanaSkeletonText
 import com.masfana.fanacumik.design.FanaStatusMessage
 import com.masfana.fanacumik.design.HeaderIconButton
 import com.masfana.fanacumik.design.MinimalHeaderBar
 import com.masfana.fanacumik.design.PullToRefreshHost
 import com.masfana.fanacumik.design.PullableCenterBox
 import com.masfana.fanacumik.design.RefreshIconButton
+import com.masfana.fanacumik.design.rememberSkeletonPulse
 import com.masfana.fanacumik.platform.currentTimeMillis
 import com.masfana.fanacumik.vm.HistoryUiState
 import kotlinx.coroutines.flow.distinctUntilChanged
+
+/** The shape a history row draws: a 48 dp cover, the title block, and the Resume button. */
+@Composable
+private fun HistorySkeletonRow(pulse: () -> Float) {
+    Surface(
+        tonalElevation = 1.dp,
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shape = MaterialTheme.shapes.small,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 84.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            FanaSkeleton(modifier = Modifier.width(48.dp).height(72.dp), pulse = pulse)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FanaSkeletonText(
+                    style = MaterialTheme.typography.titleSmall,
+                    pulse = pulse,
+                    widthFraction = 0.7f,
+                )
+                FanaSkeletonText(
+                    style = MaterialTheme.typography.bodySmall,
+                    pulse = pulse,
+                    widthFraction = 0.45f,
+                )
+                FanaSkeleton(modifier = Modifier.fillMaxWidth(0.35f).height(20.dp), pulse = pulse)
+                FanaSkeleton(modifier = Modifier.fillMaxWidth().height(2.dp), pulse = pulse)
+            }
+            FanaSkeleton(modifier = Modifier.width(76.dp).height(36.dp), pulse = pulse)
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -97,14 +139,19 @@ fun HistoryScreen(
     var menuExpanded by remember { mutableStateOf(false) }
     val sourceNames = remember(sources) { sources.associate { it.id to it.name } }
 
-    val filteredItems = remember(state.items, state.searchQuery) {
-        val q = state.searchQuery.trim()
-        if (q.isEmpty()) {
-            state.items
-        } else {
-            state.items.filter { entry ->
-                entry.mangaTitle.contains(q, ignoreCase = true) ||
-                        entry.chapterTitle.contains(q, ignoreCase = true)
+    val searchQuery by rememberUpdatedState(state.searchQuery)
+    // Lowercased titles are rebuilt only when the list changes; a keystroke just rescans them.
+    val searchEntries = remember(state.items) {
+        state.items.map { Triple(it, it.mangaTitle.lowercase(), it.chapterTitle.lowercase()) }
+    }
+    val filteredItems by remember(searchEntries) {
+        derivedStateOf {
+            val q = searchQuery.trim().lowercase()
+            if (q.isEmpty()) {
+                searchEntries.map { it.first }
+            } else {
+                searchEntries.filter { (_, title, chapter) -> title.contains(q) || chapter.contains(q) }
+                    .map { it.first }
             }
         }
     }
@@ -196,15 +243,16 @@ fun HistoryScreen(
             ) {
                 when {
                     state.isLoading && state.items.isEmpty() -> {
+                        val skeletonPulse = rememberSkeletonPulse(reduceMotion)
                         PullableCenterBox(modifier = Modifier.fillMaxSize(), alignment = Alignment.TopCenter) {
                             Column(
                                 modifier = Modifier
                                     .widthIn(max = 760.dp)
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                repeat(6) { FanaSkeletonRow(reduceMotion = reduceMotion) }
+                                repeat(6) { HistorySkeletonRow(pulse = skeletonPulse) }
                             }
                         }
                     }
@@ -268,6 +316,10 @@ fun HistoryScreen(
                                     contentType = { "history_entry" },
                                 ) { entry ->
                                     val sourceName = sourceNames[entry.sourceId] ?: entry.sourceId
+                                    val chapterProgress = remember(entry) { formatHistoryChapterProgress(entry) }
+                                    val relativeTime = remember(entry.updatedAtMs, nowMs) {
+                                        formatRelativeTime(entry.updatedAtMs, nowMs)
+                                    }
                                     val dismissState = rememberSwipeToDismissBoxState()
                                     LaunchedEffect(dismissState.currentValue) {
                                         if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) {
@@ -338,7 +390,7 @@ fun HistoryScreen(
                                                         overflow = TextOverflow.Ellipsis,
                                                     )
                                                     Text(
-                                                        text = formatHistoryChapterProgress(entry),
+                                                        text = chapterProgress,
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                         maxLines = 1,
@@ -350,7 +402,7 @@ fun HistoryScreen(
                                                     ) {
                                                         FanaLabelChip(sourceName)
                                                         Text(
-                                                            text = formatRelativeTime(entry.updatedAtMs, nowMs),
+                                                            text = relativeTime,
                                                             style = MaterialTheme.typography.labelSmall,
                                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                         )

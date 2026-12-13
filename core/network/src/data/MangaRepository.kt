@@ -82,7 +82,10 @@ class MangaRepository(
                 @Suppress("UNCHECKED_CAST")
                 return RepoResult(cached.value as List<Source>, isStaleSavedData = true)
             }
-            val saved = when (val diskRead = readDiskEntry(key, call.decode, { false }, ignoreExpiry = true)) {
+            val diskRead = withContext(ioDispatcher) {
+                readDiskEntry(key, call.decode, { false }, ignoreExpiry = true)
+            }
+            val saved = when (diskRead) {
                 is DiskRead.Fresh -> diskRead.value
                 is DiskRead.Stale -> diskRead.value
                 DiskRead.Miss -> null
@@ -126,7 +129,8 @@ class MangaRepository(
                 ramCache.remove(key)
             }
         }
-        return when (val diskRead = readDiskEntry(key, call.decode, { false })) {
+        val diskRead = withContext(ioDispatcher) { readDiskEntry(key, call.decode, { false }) }
+        return when (diskRead) {
             is DiskRead.Fresh -> diskRead.value
             else -> null
         }

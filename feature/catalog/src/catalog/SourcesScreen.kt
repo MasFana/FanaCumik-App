@@ -39,14 +39,43 @@ import coil3.ImageLoader
 import com.masfana.fanacumik.app.AppIcons
 import com.masfana.fanacumik.data.Chapter
 import com.masfana.fanacumik.design.FanaLabelChip
-import com.masfana.fanacumik.design.FanaSkeletonRow
+import com.masfana.fanacumik.design.FanaSkeleton
+import com.masfana.fanacumik.design.FanaSkeletonText
 import com.masfana.fanacumik.design.FanaStatusMessage
 import com.masfana.fanacumik.design.HeaderIconButton
 import com.masfana.fanacumik.design.MinimalHeaderBar
 import com.masfana.fanacumik.design.PullToRefreshHost
 import com.masfana.fanacumik.design.PullableCenterBox
 import com.masfana.fanacumik.design.RefreshIconButton
+import com.masfana.fanacumik.design.rememberSkeletonPulse
 import com.masfana.fanacumik.vm.BrowseUiState
+
+/** The shape a source row draws: a name line, its secondary line, and the trailing chevron. */
+@Composable
+private fun SourceSkeletonRow(pulse: () -> Float) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 56.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            FanaSkeletonText(
+                style = MaterialTheme.typography.bodyLarge,
+                pulse = pulse,
+                widthFraction = 0.45f,
+            )
+            FanaSkeletonText(
+                style = MaterialTheme.typography.bodySmall,
+                pulse = pulse,
+                widthFraction = 0.2f,
+            )
+        }
+        FanaSkeleton(modifier = Modifier.size(18.dp), pulse = pulse)
+    }
+}
 
 @Composable
 fun SourcesScreen(
@@ -104,15 +133,40 @@ fun SourcesScreen(
             ) {
                 when {
                     state.sourcesLoading && state.sources.isEmpty() -> {
+                        val skeletonPulse = rememberSkeletonPulse(reduceMotion)
                         PullableCenterBox(modifier = Modifier.fillMaxSize(), alignment = Alignment.TopCenter) {
                             Column(
                                 modifier = Modifier
                                     .widthIn(max = 720.dp)
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                repeat(5) { FanaSkeletonRow(reduceMotion = reduceMotion) }
+                                Text(
+                                    text = "Sources",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 4.dp).semantics { heading() },
+                                )
+                                Surface(
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                    tonalElevation = 1.dp,
+                                    shape = MaterialTheme.shapes.medium,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        repeat(5) { idx ->
+                                            SourceSkeletonRow(pulse = skeletonPulse)
+                                            if (idx < 4) {
+                                                HorizontalDivider(
+                                                    thickness = 1.dp,
+                                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                                    modifier = Modifier.padding(start = 16.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

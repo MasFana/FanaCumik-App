@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.LocalPlatformContext
 import com.masfana.fanacumik.cache.CacheManager
@@ -87,8 +88,8 @@ fun App() {
     val platformContext = LocalPlatformContext.current
     val vm: MangaAppViewModel = viewModel { MangaAppViewModel(services, platformContext) }
 
-    val backStack by vm.backStack.collectAsState()
-    val settings by vm.settings.collectAsState()
+    val backStack by vm.backStack.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
 
     val currentRoute = backStack.lastOrNull() ?: AppRoute.Sources
 
@@ -105,7 +106,7 @@ fun App() {
     // details or the reader keeps the offset the list was left at.
     val browseListingKey by remember(vm) {
         vm.browse.map { it.selectedSourceId to it.searchQuery }.distinctUntilChanged()
-    }.collectAsState(initial = null)
+    }.collectAsStateWithLifecycle(initialValue = null)
     LaunchedEffect(browseListingKey) {
         if (browseListingKey != null) browseGridState.scrollToItem(0)
     }
@@ -113,7 +114,7 @@ fun App() {
     // first source row to hold its place, which leaves the card above the viewport.
     val continueCardPresent by remember(vm) {
         vm.browse.map { it.latestHistory != null }.distinctUntilChanged()
-    }.collectAsState(initial = false)
+    }.collectAsStateWithLifecycle(initialValue = false)
     LaunchedEffect(continueCardPresent) {
         if (continueCardPresent) sourcesListState.scrollToItem(0)
     }
@@ -153,7 +154,7 @@ fun App() {
             ) { route ->
                 when (route) {
                     AppRoute.Sources -> {
-                        val browseState by vm.browse.collectAsState()
+                        val browseState by vm.browse.collectAsStateWithLifecycle()
                         SourcesScreen(
                             state = browseState,
                             listState = sourcesListState,
@@ -168,7 +169,7 @@ fun App() {
                         )
                     }
                     is AppRoute.Browse -> {
-                        val browseState by vm.browse.collectAsState()
+                        val browseState by vm.browse.collectAsStateWithLifecycle()
                         BrowseScreen(
                             sourceId = route.sourceId,
                             state = browseState,
@@ -187,11 +188,11 @@ fun App() {
                         )
                     }
                     AppRoute.History -> {
-                        val historyState by vm.history.collectAsState()
+                        val historyState by vm.history.collectAsStateWithLifecycle()
                         val sources by remember(vm) {
                             vm.browse.map { it.sources }.distinctUntilChanged()
-                        }.collectAsState(initial = vm.browse.value.sources)
-                        val localCompletedState = vm.localCompletedDownloads.collectAsState()
+                        }.collectAsStateWithLifecycle(initialValue = vm.browse.value.sources)
+                        val localCompletedState = vm.localCompletedDownloads.collectAsStateWithLifecycle()
                         HistoryScreen(
                             state = historyState,
                             sources = sources,
@@ -213,9 +214,9 @@ fun App() {
                         )
                     }
                     is AppRoute.Details -> {
-                        val detailsState by vm.details.collectAsState()
-                        val localDownloadsState = vm.localDownloads.collectAsState()
-                        val localCompletedState = vm.localCompletedDownloads.collectAsState()
+                        val detailsState by vm.details.collectAsStateWithLifecycle()
+                        val localDownloadsState = vm.localDownloads.collectAsStateWithLifecycle()
+                        val localCompletedState = vm.localCompletedDownloads.collectAsStateWithLifecycle()
                         val listState = rememberSaveable(
                             route.mangaKey.sourceId,
                             route.mangaKey.mangaId,
@@ -263,11 +264,11 @@ fun App() {
                         )
                     }
                     AppRoute.CacheManager -> {
-                        val cacheState by vm.cacheManagerState.collectAsState()
+                        val cacheState by vm.cacheManagerState.collectAsStateWithLifecycle()
                         val sources by remember(vm) {
                             vm.browse.map { it.sources }.distinctUntilChanged()
-                        }.collectAsState(initial = vm.browse.value.sources)
-                        val liveTiles by vm.imageController.liveTiles.collectAsState()
+                        }.collectAsStateWithLifecycle(initialValue = vm.browse.value.sources)
+                        val liveTiles by vm.imageController.liveTiles.collectAsStateWithLifecycle()
                         CacheManagerScreen(
                             state = cacheState,
                             notices = vm.cacheNotices.messages,
@@ -292,10 +293,10 @@ fun App() {
                         )
                     }
                     is AppRoute.Reader -> {
-                        val readerState by vm.reader.collectAsState()
+                        val readerState by vm.reader.collectAsStateWithLifecycle()
                         val settingsOpen by remember(vm) {
                             vm.settingsSheet.map { it.open }.distinctUntilChanged()
-                        }.collectAsState(initial = vm.settingsSheet.value.open)
+                        }.collectAsStateWithLifecycle(initialValue = vm.settingsSheet.value.open)
                         ReaderScreen(
                             state = readerState,
                             notices = vm.readerNotices.messages,
@@ -344,7 +345,15 @@ fun App() {
             isAndroid = services.platform.isAndroid,
             supportsCustomDns = services.platform.supportsCustomDns,
         )
-        LaunchSplashOverlay(reduceMotion = settings.reduceMotion)
+        // Plain collectAsState: the cover has to clear on the first frames, before the lifecycle
+        // reaches STARTED.
+        val homeHasSources by remember(vm) {
+            vm.browse.map { it.sources.isNotEmpty() }.distinctUntilChanged()
+        }.collectAsState(initial = false)
+        LaunchSplashOverlay(
+            reduceMotion = settings.reduceMotion,
+            contentReady = homeHasSources,
+        )
     }
 }
 
@@ -356,11 +365,11 @@ private fun BackHandlerHost(
 ) {
     val settingsOpen by remember(vm) {
         vm.settingsSheet.map { it.open }.distinctUntilChanged()
-    }.collectAsState(initial = vm.settingsSheet.value.open)
+    }.collectAsStateWithLifecycle(initialValue = vm.settingsSheet.value.open)
     val browseSearchExpanded = if (currentRoute is AppRoute.Browse) {
         val expanded by remember(vm) {
             vm.browse.map { it.searchExpanded }.distinctUntilChanged()
-        }.collectAsState(initial = vm.browse.value.searchExpanded)
+        }.collectAsStateWithLifecycle(initialValue = vm.browse.value.searchExpanded)
         expanded
     } else {
         false
@@ -368,7 +377,7 @@ private fun BackHandlerHost(
     val historySearchExpanded = if (currentRoute == AppRoute.History) {
         val expanded by remember(vm) {
             vm.history.map { it.searchExpanded }.distinctUntilChanged()
-        }.collectAsState(initial = vm.history.value.searchExpanded)
+        }.collectAsStateWithLifecycle(initialValue = vm.history.value.searchExpanded)
         expanded
     } else {
         false
@@ -389,11 +398,11 @@ private fun SettingsSheetHost(
     isAndroid: Boolean,
     supportsCustomDns: Boolean,
 ) {
-    val settingsSheet by vm.settingsSheet.collectAsState()
+    val settingsSheet by vm.settingsSheet.collectAsStateWithLifecycle()
     if (!settingsSheet.open) return
     val readerMode by remember(vm) {
         vm.reader.map { it.mode }.distinctUntilChanged()
-    }.collectAsState(initial = vm.reader.value.mode)
+    }.collectAsStateWithLifecycle(initialValue = vm.reader.value.mode)
     SettingsSheet(
         sheetState = settingsSheet,
         notices = vm.settingsNotices.messages,
@@ -424,17 +433,19 @@ private fun SettingsSheetHost(
 }
 
 @Composable
-private fun LaunchSplashOverlay(reduceMotion: Boolean) {
+private fun LaunchSplashOverlay(reduceMotion: Boolean, contentReady: Boolean) {
     if (LocalInspectionMode.current) return
     var splashVisible by remember { mutableStateOf(!reduceMotion) }
     var visible by remember { mutableStateOf(!reduceMotion) }
     if (!splashVisible) return
-    LaunchedEffect(reduceMotion) {
+    LaunchedEffect(reduceMotion, contentReady) {
         if (reduceMotion) {
             visible = false
             splashVisible = false
         } else {
-            delay(450L)
+            // Hold the cover for the first frames only: with the home list on screen there is
+            // nothing left to hide, otherwise the 450 ms floor and 250 ms fade cap the wait.
+            if (!contentReady) delay(450L)
             visible = false
             delay(250L)
             splashVisible = false

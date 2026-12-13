@@ -883,7 +883,7 @@ private fun PagedReaderViewport(
                                 scaleType
                             }
                             if (baseImage == null && hdTiles.isNotEmpty()) {
-                                val aspect = hdTileStripAspectRatio(hdTiles)
+                                val aspect = remember(hdTiles) { hdTileStripAspectRatio(hdTiles) }
                                 if (effectiveScaleType == ImageScaleType.FIT_WIDTH) {
                                     val vScroll = remember(chapter.id, index) { ScrollState(0) }
                                     Box(
@@ -1605,11 +1605,12 @@ private fun WebtoonReaderViewport(
                         val imgState = collectPageImageState(imageController, key)
                         if (imgState is PageImageState.Ready) {
                             if (imgState.hdTiles.isNotEmpty()) {
+                                val stripAspect = remember(imgState.hdTiles) { hdTileStripAspectRatio(imgState.hdTiles) }
                                 HdTileStrip(
                                     tiles = imgState.hdTiles,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .aspectRatio(hdTileStripAspectRatio(imgState.hdTiles)),
+                                        .aspectRatio(stripAspect),
                                     contentDescription = "Page ${item.pageIndex + 1} of ${item.pageCount}",
                                 )
                             } else {
@@ -1899,6 +1900,16 @@ private fun ChapterEndPanel(
     }
 }
 
+private val readerChromeSlideSpring = spring<IntOffset>(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = Spring.StiffnessMediumLow,
+)
+
+private val readerChromeFadeSpring = spring<Float>(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = Spring.StiffnessMediumLow,
+)
+
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun ReaderChromeOverlay(
@@ -1924,29 +1935,32 @@ private fun ReaderChromeOverlay(
     onRetryManifest: () -> Unit,
     onControlFocusChange: (Boolean) -> Unit,
 ) {
-    val state = stateState.value
-    val visible = state.chromeVisible
+    val visible by remember(stateState) { derivedStateOf { stateState.value.chromeVisible } }
+    val currentPageIndex by remember(stateState) { derivedStateOf { stateState.value.currentPageIndex } }
+    val pageCount by remember(stateState) { derivedStateOf { stateState.value.pages.size } }
+    val mangaTitle by remember(stateState) { derivedStateOf { stateState.value.mangaTitle } }
+    val isStaleManifest by remember(stateState) { derivedStateOf { stateState.value.isStaleManifest } }
+    val canManualPrevious by remember(stateState) { derivedStateOf { stateState.value.canManualPrevious } }
+    val canManualNext by remember(stateState) { derivedStateOf { stateState.value.canManualNext } }
+    val mode by remember(stateState) { derivedStateOf { stateState.value.mode } }
+    val autoScrollPlaying by remember(stateState) { derivedStateOf { stateState.value.autoScrollPlaying } }
+    val zoomActive by remember(stateState) { derivedStateOf { stateState.value.zoomActive } }
+    val heroOriginKey by remember(stateState) { derivedStateOf { stateState.value.heroOriginKey } }
     LaunchedEffect(visible) {
         if (!visible) onControlFocusChange(false)
     }
-    val chapterTitle = currentChapter?.let { formatChapterLabel(it) } ?: "Chapter"
+    val chapterTitle = remember(currentChapter) {
+        currentChapter?.let { formatChapterLabel(it) } ?: "Chapter"
+    }
     val heroKey = currentChapter?.let { ch ->
-        state.heroOriginKey?.takeIf { it == chapterHeroKey(mangaKey.sourceId, mangaKey.mangaId, ch.id) }
+        heroOriginKey?.takeIf { it == chapterHeroKey(mangaKey.sourceId, mangaKey.mangaId, ch.id) }
     }
     val barColor = FanaTheme.colors.readerChrome
-    val slideSpring = spring<IntOffset>(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMediumLow,
-    )
-    val fadeSpring = spring<Float>(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMediumLow,
-    )
 
-    var draggingPageIndex by remember(state.currentPageIndex, state.pages.size) {
+    var draggingPageIndex by remember(currentPageIndex, pageCount) {
         mutableStateOf<Int?>(null)
     }
-    val displayedPageIndex = draggingPageIndex ?: state.currentPageIndex
+    val displayedPageIndex = draggingPageIndex ?: currentPageIndex
 
     Box(
         modifier = Modifier
@@ -1955,8 +1969,8 @@ private fun ReaderChromeOverlay(
     ) {
         androidx.compose.animation.AnimatedVisibility(
             visible = visible,
-            enter = if (reduceMotion) EnterTransition.None else slideInVertically(slideSpring) { -it } + fadeIn(fadeSpring),
-            exit = if (reduceMotion) ExitTransition.None else slideOutVertically(slideSpring) { -it } + fadeOut(fadeSpring),
+            enter = if (reduceMotion) EnterTransition.None else slideInVertically(readerChromeSlideSpring) { -it } + fadeIn(readerChromeFadeSpring),
+            exit = if (reduceMotion) ExitTransition.None else slideOutVertically(readerChromeSlideSpring) { -it } + fadeOut(readerChromeFadeSpring),
             modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
         ) {
             Surface(
@@ -1982,7 +1996,7 @@ private fun ReaderChromeOverlay(
                         with(sharedTransitionScope) {
                             Column(modifier = Modifier.weight(1f).padding(horizontal = 6.dp)) {
                                 Text(
-                                    text = state.mangaTitle.ifBlank { "Manga" },
+                                    text = mangaTitle.ifBlank { "Manga" },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface,
@@ -2027,7 +2041,7 @@ private fun ReaderChromeOverlay(
                             )
                         }
                     }
-                    if (state.isStaleManifest) {
+                    if (isStaleManifest) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -2057,8 +2071,8 @@ private fun ReaderChromeOverlay(
 
         androidx.compose.animation.AnimatedVisibility(
             visible = visible,
-            enter = if (reduceMotion) EnterTransition.None else slideInVertically(slideSpring) { it } + fadeIn(fadeSpring),
-            exit = if (reduceMotion) ExitTransition.None else slideOutVertically(slideSpring) { it } + fadeOut(fadeSpring),
+            enter = if (reduceMotion) EnterTransition.None else slideInVertically(readerChromeSlideSpring) { it } + fadeIn(readerChromeFadeSpring),
+            exit = if (reduceMotion) ExitTransition.None else slideOutVertically(readerChromeSlideSpring) { it } + fadeOut(readerChromeFadeSpring),
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
         ) {
             Column(
@@ -2082,21 +2096,21 @@ private fun ReaderChromeOverlay(
                     ) {
                         IconButton(
                             onClick = onPreviousChapter,
-                            enabled = state.canManualPrevious,
+                            enabled = canManualPrevious,
                             modifier = Modifier.size(48.dp),
                         ) {
                             Icon(
                                 imageVector = AppIcons.SkipPrevious,
                                 contentDescription = "Previous chapter",
                                 tint = MaterialTheme.colorScheme.onSurface.copy(
-                                    alpha = if (state.canManualPrevious) 1f else 0.38f,
+                                    alpha = if (canManualPrevious) 1f else 0.38f,
                                 ),
                             )
                         }
                     }
 
-                    if (state.pages.size > 1) {
-                        val sliderLayoutDir = if (state.mode == ReaderMode.PAGED_RTL) LayoutDirection.Rtl else LayoutDirection.Ltr
+                    if (pageCount > 1) {
+                        val sliderLayoutDir = if (mode == ReaderMode.PAGED_RTL) LayoutDirection.Rtl else LayoutDirection.Ltr
                         Surface(
                             color = barColor,
                             contentColor = MaterialTheme.colorScheme.onSurface,
@@ -2130,18 +2144,18 @@ private fun ReaderChromeOverlay(
                                     Slider(
                                         value = (displayedPageIndex + 1).toFloat(),
                                         onValueChange = { raw ->
-                                            draggingPageIndex = (raw.roundToInt() - 1).coerceIn(0, state.pages.lastIndex)
+                                            draggingPageIndex = (raw.roundToInt() - 1).coerceIn(0, pageCount - 1)
                                         },
                                         onValueChangeFinished = {
                                             draggingPageIndex?.let(onJumpToPage)
                                             draggingPageIndex = null
                                         },
-                                        valueRange = 1f..state.pages.size.toFloat(),
+                                        valueRange = 1f..pageCount.toFloat(),
                                         colors = sliderColors,
                                         modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
                                     )
                                     Text(
-                                        text = "${state.pages.size}",
+                                        text = "${pageCount}",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier
@@ -2151,7 +2165,7 @@ private fun ReaderChromeOverlay(
                                 }
                             }
                         }
-                    } else if (state.pages.size == 1) {
+                    } else if (pageCount == 1) {
                         Surface(
                             color = barColor,
                             contentColor = MaterialTheme.colorScheme.onSurface,
@@ -2182,21 +2196,21 @@ private fun ReaderChromeOverlay(
                     ) {
                         IconButton(
                             onClick = onNextChapter,
-                            enabled = state.canManualNext,
+                            enabled = canManualNext,
                             modifier = Modifier.size(48.dp),
                         ) {
                             Icon(
                                 imageVector = AppIcons.SkipNext,
                                 contentDescription = "Next chapter",
                                 tint = MaterialTheme.colorScheme.onSurface.copy(
-                                    alpha = if (state.canManualNext) 1f else 0.38f,
+                                    alpha = if (canManualNext) 1f else 0.38f,
                                 ),
                             )
                         }
                     }
                 }
 
-                if (state.pages.isNotEmpty()) {
+                if (pageCount > 0) {
                     Surface(
                         color = barColor,
                         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -2210,24 +2224,24 @@ private fun ReaderChromeOverlay(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             ReaderBarAction(
-                                icon = if (state.mode == ReaderMode.WEBTOON) AppIcons.ScrollMode else AppIcons.PagedMode,
-                                label = state.mode.shortLabel,
-                                contentDescription = "Reading mode: ${state.mode.label}",
+                                icon = if (mode == ReaderMode.WEBTOON) AppIcons.ScrollMode else AppIcons.PagedMode,
+                                label = mode.shortLabel,
+                                contentDescription = "Reading mode: ${mode.label}",
                                 onClick = onCycleMode,
                             )
                             ReaderBarAction(
-                                icon = if (state.autoScrollPlaying) AppIcons.Pause else AppIcons.Play,
-                                label = if (state.autoScrollPlaying) "Pause" else "Auto",
-                                contentDescription = if (state.autoScrollPlaying) "Pause auto-scroll" else "Play auto-scroll",
+                                icon = if (autoScrollPlaying) AppIcons.Pause else AppIcons.Play,
+                                label = if (autoScrollPlaying) "Pause" else "Auto",
+                                contentDescription = if (autoScrollPlaying) "Pause auto-scroll" else "Play auto-scroll",
                                 modifier = Modifier.semantics {
-                                    stateDescription = if (state.autoScrollPlaying) "Playing" else "Paused"
+                                    stateDescription = if (autoScrollPlaying) "Playing" else "Paused"
                                 },
                                 onClick = onToggleAutoScroll,
                             )
                             ReaderBarAction(
                                 icon = AppIcons.Zoom,
-                                label = if (state.zoomActive) "2x" else "Zoom",
-                                contentDescription = if (state.zoomActive) "Reset zoom" else "Zoom 2x",
+                                label = if (zoomActive) "2x" else "Zoom",
+                                contentDescription = if (zoomActive) "Reset zoom" else "Zoom 2x",
                                 onClick = onToggleZoom,
                             )
                             ReaderBarAction(
@@ -2429,9 +2443,10 @@ private fun ReaderProgressBar(
     reduceMotion: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val state = stateState.value
-    if (state.pages.isEmpty()) return
-    val targetFraction = ((state.currentPageIndex + 1).toFloat() / state.pages.size.toFloat()).coerceIn(0f, 1f)
+    val currentPageIndex by remember(stateState) { derivedStateOf { stateState.value.currentPageIndex } }
+    val pageCount by remember(stateState) { derivedStateOf { stateState.value.pages.size } }
+    if (pageCount == 0) return
+    val targetFraction = ((currentPageIndex + 1).toFloat() / pageCount.toFloat()).coerceIn(0f, 1f)
     val progressFractionState = animateFloatAsState(
         targetValue = targetFraction,
         animationSpec = if (reduceMotion) tween(0) else tween(150),

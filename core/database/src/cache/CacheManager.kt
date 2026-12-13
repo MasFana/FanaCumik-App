@@ -205,6 +205,12 @@ class CacheManager(
             withContext(ioDispatcher) {
                 flushPendingRecords()
                 val records = runCatching { bridge.scanLocalChapters() }.getOrDefault(emptyList())
+                if (records.isEmpty()) {
+                    // Nothing on disk to index: skip the three whole-table reads, which only feed
+                    // the per-record pass below.
+                    localWarmed = true
+                    return@withContext
+                }
                 val existingMangas = manifestStore.listAllMangaManifests()
                     .associateBy { it.sourceId to it.mangaId }
                 val existingChapters = manifestStore.listAllChapterManifests()
@@ -235,6 +241,9 @@ class CacheManager(
                 val newChapterDirs = HashMap<String, String>()
                 val completedByManga = LinkedHashMap<MangaKey, LinkedHashMap<String, ChapterDownloadProgress>>()
                 val recordsToUpsert = ArrayList<CachedImageRecord>()
+                // Group manifest writes per manga so each manga costs one syncSeriesChapters transaction.
+                val pendingManga = LinkedHashMap<MangaKey, MangaManifestRecord>()
+                val pendingChapters = LinkedHashMap<MangaKey, LinkedHashMap<String, ChapterManifestRecord>>()
 
                 for ((rec, manifest) in parsedManifests) {
                     if (manifest == null) continue
@@ -268,31 +277,31 @@ class CacheManager(
                         )
 
                         val updatedAt = rec.updatedAtMs.coerceAtLeast(manifest.updatedAtMs)
-                        val existingManga = existingMangas[manifest.sourceId to manifest.mangaId]
-                        if (existingManga == null) {
-                            manifestStore.upsertMangaManifest(
-                                MangaManifestRecord(
-                                    sourceId = manifest.sourceId,
-                                    mangaId = manifest.mangaId,
-                                    title = manifest.mangaTitle.ifBlank { manifest.mangaId },
-                                    coverUrl = manifest.coverUrl,
-                                    description = "",
-                                    updatedAtMs = updatedAt,
-                                ),
+                        if (existingMangas[manifest.sourceId to manifest.mangaId] == null) {
+                            pendingManga[mangaKey] = MangaManifestRecord(
+                                sourceId = manifest.sourceId,
+                                mangaId = manifest.mangaId,
+                                title = manifest.mangaTitle.ifBlank { manifest.mangaId },
+                                coverUrl = manifest.coverUrl,
+                                description = "",
+                                updatedAtMs = updatedAt,
                             )
                         }
                         val chapTriple = Triple(manifest.sourceId, manifest.mangaId, manifest.chapterId)
                         val existingChapter = existingChapters[chapTriple]
                         if (existingChapter == null || existingChapter.pageUrls.isEmpty()) {
-                            manifestStore.syncChapterPages(
-                                sourceId = manifest.sourceId,
-                                mangaId = manifest.mangaId,
-                                chapterId = manifest.chapterId,
-                                chapterTitle = manifest.chapterTitle,
-                                chapterNumber = manifest.chapterNumber,
-                                pageUrls = sortedPages.map { it.url },
-                                updatedAtMs = updatedAt,
-                            )
+                            pendingChapters.getOrPut(mangaKey) { LinkedHashMap() }[manifest.chapterId] =
+                                ChapterManifestRecord(
+                                    sourceId = manifest.sourceId,
+                                    mangaId = manifest.mangaId,
+                                    chapterId = manifest.chapterId,
+                                    chapterTitle = manifest.chapterTitle,
+                                    chapterNumber = manifest.chapterNumber,
+                                    sortOrder = existingChapter?.sortOrder ?: 0,
+                                    pageUrls = sortedPages.map { it.url },
+                                    pageCount = sortedPages.size,
+                                    updatedAtMs = updatedAt,
+                                )
                         }
 
                         for ((page, diskBytes) in validEntries) {
@@ -323,6 +332,36 @@ class CacheManager(
                             }
                         }
                     }
+                }
+
+                val flushedMangas = LinkedHashSet<MangaKey>(pendingManga.keys)
+                flushedMangas += pendingChapters.keys
+                val staleImageKeys = ArrayList<String>()
+                for (mangaKeyToFlush in flushedMangas) {
+                    val mangaRecord = existingMangas[mangaKeyToFlush.sourceId to mangaKeyToFlush.mangaId]
+                        ?: pendingManga[mangaKeyToFlush] ?: continue
+                    // Pass the manga's current chapters plus the recovered rows so the batch cannot
+                    // prune any of them; the recovered rows overwrite their own entries.
+                    val chapters = LinkedHashMap<String, ChapterManifestRecord>()
+                    for (chapter in manifestStore.listChaptersForManga(mangaKeyToFlush.sourceId, mangaKeyToFlush.mangaId)) {
+                        chapters[chapter.chapterId] = chapter
+                    }
+                    val pending = pendingChapters[mangaKeyToFlush]
+                    if (pending != null) chapters.putAll(pending)
+                    manifestStore.syncSeriesChapters(mangaRecord, chapters.values.toList())
+                    // Per-chapter syncChapterPages dropped a chapter's stale page images; keep that.
+                    for ((chapterId, chapter) in pending.orEmpty()) {
+                        for (image in manifestStore.listCachedImagesForChapter(mangaKeyToFlush.sourceId, mangaKeyToFlush.mangaId, chapterId)) {
+                            if (image.category == CachedImageCategory.PAGE &&
+                                (image.pageIndex < 0 || image.pageIndex >= chapter.pageUrls.size || image.url != chapter.pageUrls[image.pageIndex])
+                            ) {
+                                staleImageKeys += image.diskKey
+                            }
+                        }
+                    }
+                }
+                if (staleImageKeys.isNotEmpty()) {
+                    manifestStore.deleteCachedImagesByKeys(staleImageKeys)
                 }
 
                 if (recordsToUpsert.isNotEmpty()) {

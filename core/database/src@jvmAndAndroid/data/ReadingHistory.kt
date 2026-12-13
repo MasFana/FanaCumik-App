@@ -1,6 +1,7 @@
 package com.masfana.fanacumik.data
 
 import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.SQLiteStatement
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +23,8 @@ internal class ReadingHistory(
     private val readDispatcher = Dispatchers.IO.limitedParallelism(1)
     private var connection: SQLiteConnection? = null
     private var readConnection: SQLiteConnection? = null
+    private var upsertStatement: SQLiteStatement? = null
+    private var listRecentStatement: SQLiteStatement? = null
     @Volatile
     private var schemaReady = false
     @Volatile
@@ -31,7 +34,6 @@ internal class ReadingHistory(
     override val revision: StateFlow<Long> = _revision.asStateFlow()
 
     override suspend fun upsertCheckpoint(entry: HistoryCheckpoint, notify: Boolean): Unit = withContext(dbDispatcher) {
-        val conn = ensureConnection()
         val safeCount = entry.pageCount.coerceAtLeast(1)
         val safeIndex = entry.pageIndex.coerceIn(0, safeCount - 1)
         val safeFraction = if (entry.offsetFraction.isFinite()) {
@@ -39,7 +41,10 @@ internal class ReadingHistory(
         } else {
             0f
         }
-        conn.prepare(UPSERT_SQL).use { stmt ->
+        retryOnce({ resetWriteConnection() }) {
+            val stmt = upsertStatement ?: ensureConnection().prepare(UPSERT_SQL).also { upsertStatement = it }
+            stmt.reset()
+            stmt.clearBindings()
             stmt.bindText(1, entry.sourceId)
             stmt.bindText(2, entry.mangaId)
             stmt.bindText(3, entry.chapterId)
@@ -63,12 +68,13 @@ internal class ReadingHistory(
 
     override suspend fun listRecent(limit: Int, offset: Int): List<HistoryCheckpoint> = withReadConnection { conn ->
         buildList {
-            conn.prepare(LIST_RECENT_SQL).use { stmt ->
-                stmt.bindInt(1, limit.coerceAtLeast(1))
-                stmt.bindInt(2, offset.coerceAtLeast(0))
-                while (stmt.step()) {
-                    add(readRow(stmt))
-                }
+            val stmt = listRecentStatement ?: conn.prepare(LIST_RECENT_SQL).also { listRecentStatement = it }
+            stmt.reset()
+            stmt.clearBindings()
+            stmt.bindInt(1, limit.coerceAtLeast(1))
+            stmt.bindInt(2, offset.coerceAtLeast(0))
+            while (stmt.step()) {
+                add(readRow(stmt))
             }
         }
     }
@@ -642,29 +648,44 @@ internal class ReadingHistory(
             withContext(readDispatcher) {
                 runCatching { readConnection?.close() }
                 readConnection = null
+                listRecentStatement = null
             }
         }
         withTimeoutOrNull(2000L) {
             withContext(dbDispatcher) {
                 runCatching { connection?.close() }
                 connection = null
+                upsertStatement = null
             }
+        }
+    }
+
+    /** Drops the write connection so the next access reopens it; retried after a statement throws. */
+    private fun resetWriteConnection() {
+        upsertStatement = null
+        runCatching { connection?.close() }
+        connection = null
+    }
+
+    /** Drops the read connection so the next access reopens it; retried after a statement throws. */
+    private fun resetReadConnection() {
+        listRecentStatement = null
+        runCatching { readConnection?.close() }
+        readConnection = null
+    }
+
+    private inline fun <T> retryOnce(onRetry: () -> Unit, block: () -> T): T {
+        return try {
+            block()
+        } catch (t: Exception) {
+            onRetry()
+            block()
         }
     }
 
     private fun ensureConnection(): SQLiteConnection {
         check(!closed) { "ReadingHistory has been closed" }
-        val existing = connection
-        if (existing != null) {
-            val alive = try {
-                existing.prepare("SELECT 1").use { it.step() }
-            } catch (t: Exception) {
-                false
-            }
-            if (alive) return existing
-            runCatching { existing.close() }
-            connection = null
-        }
+        connection?.let { return it }
         val conn = driver.open(dbPath)
         try {
             conn.execSQL("PRAGMA journal_mode = WAL")
@@ -749,29 +770,24 @@ internal class ReadingHistory(
 
     private suspend fun <T> withReadConnection(block: (SQLiteConnection) -> T): T {
         if (dbPath == ":memory:" || dbPath.startsWith("file::memory:")) {
-            return withContext(dbDispatcher) { block(ensureConnection()) }
+            return withContext(dbDispatcher) {
+                retryOnce({
+                    resetWriteConnection()
+                    listRecentStatement = null
+                }) { block(ensureConnection()) }
+            }
         }
         if (!schemaReady) {
             withContext(dbDispatcher) { ensureConnection() }
         }
         return withContext(readDispatcher) {
-            block(ensureReadConnection())
+            retryOnce({ resetReadConnection() }) { block(ensureReadConnection()) }
         }
     }
 
     private fun ensureReadConnection(): SQLiteConnection {
         check(!closed) { "ReadingHistory has been closed" }
-        val existing = readConnection
-        if (existing != null) {
-            val alive = try {
-                existing.prepare("SELECT 1").use { it.step() }
-            } catch (t: Exception) {
-                false
-            }
-            if (alive) return existing
-            runCatching { existing.close() }
-            readConnection = null
-        }
+        readConnection?.let { return it }
         val conn = driver.open(dbPath)
         try {
             conn.execSQL("PRAGMA query_only = ON")

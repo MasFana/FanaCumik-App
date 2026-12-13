@@ -37,7 +37,9 @@ private class JvmAppPlatform : AppPlatform {
     override val cacheDirPath: String = File(baseDir, "cache").absolutePath
     override val defaultFullscreen: Boolean = false
     override val defaultKeepScreenOn: Boolean = false
-    override val memoryCacheMaxBytes: Long = 128L * 1024L * 1024L
+    // A quarter of the heap, never above the old fixed cap: a low-RAM machine gets a smaller bitmap cache.
+    override val memoryCacheMaxBytes: Long =
+        (Runtime.getRuntime().maxMemory() / 4).coerceAtMost(128L * 1024L * 1024L)
 
     override fun ensureDirectories() {
         File(dataDirPath).mkdirs()

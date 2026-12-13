@@ -12,6 +12,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.SamplingMode
@@ -44,8 +45,8 @@ actual suspend fun decodeHdWebtoonTiles(
     currentRenderedWidthPx: Int,
     maxSingleHeightPx: Int,
     httpClient: HttpClient?,
-): List<ImageBitmap> {
-    return decodeSemaphore.withPermit {
+): List<ImageBitmap> = withContext(ioDispatcher) {
+    decodeSemaphore.withPermit {
         val client = httpClient ?: bytesClient
         val resp = runCatching { client.get(source) }
             .getOrElse { if (it is CancellationException) throw it else null }

@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,7 +53,8 @@ import com.masfana.fanacumik.app.AppIcons
 import com.masfana.fanacumik.data.Manga
 import com.masfana.fanacumik.design.FanaInlineBanner
 import com.masfana.fanacumik.design.FanaLoadingRow
-import com.masfana.fanacumik.design.FanaSkeletonCard
+import com.masfana.fanacumik.design.FanaSkeleton
+import com.masfana.fanacumik.design.FanaSkeletonText
 import com.masfana.fanacumik.design.FanaStatusMessage
 import com.masfana.fanacumik.design.HeaderIconButton
 import com.masfana.fanacumik.design.MinimalHeaderBar
@@ -59,9 +62,32 @@ import com.masfana.fanacumik.design.PullToRefreshHost
 import com.masfana.fanacumik.design.PullableCenterBox
 import com.masfana.fanacumik.design.RefreshIconButton
 import com.masfana.fanacumik.design.rememberControlledPullToRefreshState
+import com.masfana.fanacumik.design.rememberSkeletonPulse
 import com.masfana.fanacumik.reader.ChromeVisibilityTracker
 import com.masfana.fanacumik.vm.BrowseUiState
 import kotlinx.coroutines.flow.distinctUntilChanged
+
+
+// One source of truth for the listing grid, shared with its placeholder so the column count and the
+// cell size can never disagree.
+private val BROWSE_GRID_CELLS = GridCells.Adaptive(136.dp)
+private val BROWSE_GRID_H_SPACING = 12.dp
+private val BROWSE_GRID_V_SPACING = 14.dp
+
+/** The shape the listing card draws: a 2:3 cover, a 6 dp gap, then two title lines. */
+@Composable
+private fun BrowseSkeletonCard(pulse: () -> Float) {
+    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+        FanaSkeleton(modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f), pulse = pulse)
+        Spacer(Modifier.height(6.dp))
+        FanaSkeletonText(style = MaterialTheme.typography.bodyMedium, pulse = pulse)
+        FanaSkeletonText(
+            style = MaterialTheme.typography.bodyMedium,
+            pulse = pulse,
+            widthFraction = 0.6f,
+        )
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -177,23 +203,21 @@ fun BrowseScreen(
         ) {
             when {
                 state.isInitialLoading && state.items.isEmpty() -> {
+                    val skeletonPulse = rememberSkeletonPulse(reduceMotion)
                     PullableCenterBox(
                         modifier = Modifier.fillMaxSize().padding(top = headerHeightDp),
                         alignment = Alignment.TopCenter,
                     ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        LazyVerticalGrid(
+                            columns = BROWSE_GRID_CELLS,
+                            horizontalArrangement = Arrangement.spacedBy(BROWSE_GRID_H_SPACING),
+                            verticalArrangement = Arrangement.spacedBy(BROWSE_GRID_V_SPACING),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                            userScrollEnabled = false,
+                            modifier = Modifier.fillMaxSize(),
                         ) {
-                            repeat(3) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                ) {
-                                    repeat(3) {
-                                        FanaSkeletonCard(reduceMotion = reduceMotion, modifier = Modifier.weight(1f))
-                                    }
-                                }
+                            items(count = 6, key = { "skeleton_$it" }, contentType = { "skeleton" }) {
+                                BrowseSkeletonCard(pulse = skeletonPulse)
                             }
                         }
                     }
@@ -226,9 +250,9 @@ fun BrowseScreen(
                 else -> {
                     LazyVerticalGrid(
                         state = gridState,
-                        columns = GridCells.Adaptive(136.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        columns = BROWSE_GRID_CELLS,
+                        horizontalArrangement = Arrangement.spacedBy(BROWSE_GRID_H_SPACING),
+                        verticalArrangement = Arrangement.spacedBy(BROWSE_GRID_V_SPACING),
                         contentPadding = PaddingValues(
                             start = 16.dp,
                             end = 16.dp,

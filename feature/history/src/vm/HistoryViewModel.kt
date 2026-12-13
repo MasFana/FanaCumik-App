@@ -315,8 +315,10 @@ class HistoryViewModel(
             _history.update { it.copy(isSyncingChapters = true) }
             try {
                 if (!explicitPull) delay(MIN_REFRESH_SPINNER_MS)
+                // Batches only gate the concurrent fetches; metadata is written once per pass.
+                val collected = ArrayList<MangaChapterMetaUpdate>(candidates.size)
                 for (batch in candidates.chunked(3)) {
-                    val batchUpdates = coroutineScope {
+                    collected += coroutineScope {
                         batch.map { entry ->
                             async {
                                 val key = MangaKey(entry.sourceId, entry.mangaId)
@@ -364,10 +366,10 @@ class HistoryViewModel(
                             }
                         }.awaitAll().filterNotNull()
                     }
-                    if (batchUpdates.isNotEmpty()) {
-                        runCatching { env.history.updateMangaMetadataBatch(batchUpdates, notify = false) }
-                        patchHistoryAndBrowseMetadata(batchUpdates)
-                    }
+                }
+                if (collected.isNotEmpty()) {
+                    runCatching { env.history.updateMangaMetadataBatch(collected, notify = false) }
+                    patchHistoryAndBrowseMetadata(collected)
                 }
             } finally {
                 // A newer sync may already have taken over the spinner.

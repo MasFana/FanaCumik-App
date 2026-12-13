@@ -536,7 +536,8 @@ class ReaderViewModel(
                     }
                 }
                 val pages = res.value.pages
-                syncChapterManifestIfFresh(key, chapter, res, forceRefresh)
+                // Fresh loads already sync via the repository hook; only a forced refresh awaits here.
+                if (forceRefresh) syncChapterManifestIfFresh(key, chapter, res, forceRefresh = true)
                 if (pages.isEmpty()) {
                     _reader.update { cur ->
                         if (cur.currentChapter?.id != chapter.id) return@update cur
