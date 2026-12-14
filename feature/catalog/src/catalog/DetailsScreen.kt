@@ -396,6 +396,7 @@ fun DetailsScreen(
                             completedDownloadCount = completedDownloadCount,
                             imageLoader = imageLoader,
                             wide = wide,
+                            reduceMotion = reduceMotion,
                             onPrimaryAction = onPrimaryAction,
                             onCacheSeriesLocal = onCacheSeriesLocal,
                             onCancelSeriesLocal = onCancelSeriesLocal,
@@ -432,7 +433,47 @@ fun DetailsScreen(
                     if (state.isLoading && details == null) {
                         item(key = "details_loading", contentType = "details_loading") {
                             val skeletonPulse = rememberSkeletonPulse(reduceMotion)
-                            Column(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .animateItem(
+                                        fadeInSpec = if (reduceMotion) null else tween(180),
+                                        placementSpec = null,
+                                        fadeOutSpec = if (reduceMotion) null else tween(180),
+                                    ),
+                            ) {
+                                // The loaded description block, clamped to the 4 lines it shows.
+                                Column(modifier = Modifier.padding(bottom = 12.dp)) {
+                                    repeat(4) { line ->
+                                        FanaSkeletonText(
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            pulse = skeletonPulse,
+                                            widthFraction = if (line == 3) 0.6f else 1f,
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(
+                                    thickness = 1.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                FanaSkeletonText(
+                                    style = MaterialTheme.typography.titleMedium,
+                                    pulse = skeletonPulse,
+                                    widthFraction = 0.4f,
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                ) {
+                                    FanaSkeleton(modifier = Modifier.height(34.dp).width(96.dp), pulse = skeletonPulse)
+                                    FanaSkeleton(modifier = Modifier.height(34.dp).width(44.dp), pulse = skeletonPulse)
+                                    FanaSkeleton(modifier = Modifier.height(34.dp).width(60.dp), pulse = skeletonPulse)
+                                    FanaSkeleton(modifier = Modifier.height(34.dp).width(56.dp), pulse = skeletonPulse)
+                                    FanaSkeleton(modifier = Modifier.height(34.dp).width(56.dp), pulse = skeletonPulse)
+                                }
                                 repeat(5) {
                                     ChapterSkeletonRow(pulse = skeletonPulse)
                                     HorizontalDivider(
@@ -534,6 +575,11 @@ fun DetailsScreen(
                                 val attachSharedBounds = isLastOpened ||
                                         (lastOpenedChapterId == null && chapter.id == firstChapterId)
                                 DetailsChapterRow(
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = if (reduceMotion) null else tween(180),
+                                        placementSpec = null,
+                                        fadeOutSpec = if (reduceMotion) null else tween(180),
+                                    ),
                                     chapter = chapter,
                                     mangaKey = mangaKey,
                                     cp = cp,
@@ -586,6 +632,7 @@ fun DetailsScreen(
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun DetailsChapterRow(
+    modifier: Modifier = Modifier,
     chapter: Chapter,
     mangaKey: MangaKey,
     cp: HistoryCheckpoint?,
@@ -671,6 +718,7 @@ private fun DetailsChapterRow(
             MaterialTheme.colorScheme.background
         }
         SwipeToDismissBox(
+            modifier = modifier,
             state = dismissState,
             enableDismissFromStartToEnd = false,
             enableDismissFromEndToStart = !selectionMode,
@@ -875,6 +923,7 @@ private fun DetailsHeader(
     completedDownloadCount: Int,
     imageLoader: ImageLoader,
     wide: Boolean,
+    reduceMotion: Boolean,
     onPrimaryAction: (DetailsPrimaryAction) -> Unit,
     onCacheSeriesLocal: () -> Unit,
     onCancelSeriesLocal: () -> Unit,
@@ -932,6 +981,25 @@ private fun DetailsHeader(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (details == null) {
+                        // Stand-ins for the metadata rows that only exist once details arrive,
+                        // in the same styles and gaps.
+                        val pulse = rememberSkeletonPulse(reduceMotion)
+                        FanaSkeletonText(
+                            style = MaterialTheme.typography.bodyMedium,
+                            pulse = pulse,
+                            widthFraction = 0.55f,
+                        )
+                        FanaSkeletonText(
+                            style = MaterialTheme.typography.labelMedium,
+                            pulse = pulse,
+                            widthFraction = 0.35f,
+                        )
+                        FanaSkeleton(
+                            modifier = Modifier.fillMaxWidth(0.5f).height(24.dp),
+                            pulse = pulse,
+                        )
+                    }
                     if (details != null && details.authors.isNotEmpty()) {
                         Text(
                             text = details.authors.joinToString(", "),

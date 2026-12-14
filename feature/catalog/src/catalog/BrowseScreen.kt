@@ -1,5 +1,6 @@
 package com.masfana.fanacumik.catalog
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -38,8 +39,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -74,17 +77,31 @@ private val BROWSE_GRID_CELLS = GridCells.Adaptive(136.dp)
 private val BROWSE_GRID_H_SPACING = 12.dp
 private val BROWSE_GRID_V_SPACING = 14.dp
 
-/** The shape the listing card draws: a 2:3 cover, a 6 dp gap, then two title lines. */
+/** The shape MangaCoverCard draws: the cover clipped to the card shape, a 6 dp gap, two title lines. */
 @Composable
 private fun BrowseSkeletonCard(pulse: () -> Float) {
-    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-        FanaSkeleton(modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f), pulse = pulse)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .padding(bottom = 4.dp),
+    ) {
+        FanaSkeleton(
+            modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f),
+            pulse = pulse,
+            shape = RectangleShape,
+        )
         Spacer(Modifier.height(6.dp))
-        FanaSkeletonText(style = MaterialTheme.typography.bodyMedium, pulse = pulse)
+        FanaSkeletonText(
+            style = MaterialTheme.typography.bodyMedium,
+            pulse = pulse,
+            modifier = Modifier.padding(horizontal = 2.dp),
+        )
         FanaSkeletonText(
             style = MaterialTheme.typography.bodyMedium,
             pulse = pulse,
             widthFraction = 0.6f,
+            modifier = Modifier.padding(horizontal = 2.dp),
         )
     }
 }
@@ -201,18 +218,27 @@ fun BrowseScreen(
                 )
             },
         ) {
-            when {
-                state.isInitialLoading && state.items.isEmpty() -> {
+            Crossfade(
+                targetState = state.isInitialLoading && state.items.isEmpty(),
+                animationSpec = if (reduceMotion) tween(0) else tween(durationMillis = 180),
+                label = "browse_loading",
+            ) { loading ->
+                if (loading) {
                     val skeletonPulse = rememberSkeletonPulse(reduceMotion)
                     PullableCenterBox(
-                        modifier = Modifier.fillMaxSize().padding(top = headerHeightDp),
+                        modifier = Modifier.fillMaxSize(),
                         alignment = Alignment.TopCenter,
                     ) {
                         LazyVerticalGrid(
                             columns = BROWSE_GRID_CELLS,
                             horizontalArrangement = Arrangement.spacedBy(BROWSE_GRID_H_SPACING),
                             verticalArrangement = Arrangement.spacedBy(BROWSE_GRID_V_SPACING),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = headerHeightDp + 14.dp,
+                                bottom = 14.dp,
+                            ),
                             userScrollEnabled = false,
                             modifier = Modifier.fillMaxSize(),
                         ) {
@@ -221,99 +247,101 @@ fun BrowseScreen(
                             }
                         }
                     }
-                }
-
-                state.initialError != null && state.items.isEmpty() -> {
-                    PullableCenterBox(modifier = Modifier.fillMaxSize().padding(top = headerHeightDp)) {
-                        FanaStatusMessage(
-                            text = state.initialError,
-                            modifier = Modifier.padding(24.dp),
-                            actionLabel = "Retry",
-                            onAction = onRefresh,
-                        )
-                    }
-                }
-
-                state.items.isEmpty() -> {
-                    PullableCenterBox(modifier = Modifier.fillMaxSize().padding(top = headerHeightDp)) {
-                        FanaStatusMessage(
-                            text = if (state.searchQuery.isNotBlank()) {
-                                "No titles matching \"${state.searchQuery.trim()}\""
-                            } else {
-                                "No titles found"
-                            },
-                            textColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                else -> {
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = BROWSE_GRID_CELLS,
-                        horizontalArrangement = Arrangement.spacedBy(BROWSE_GRID_H_SPACING),
-                        verticalArrangement = Arrangement.spacedBy(BROWSE_GRID_V_SPACING),
-                        contentPadding = PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = headerHeightDp + 14.dp,
-                            bottom = 14.dp
-                        ),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        if (state.initialError != null) {
-                            item(
-                                key = "refresh_error",
-                                span = { GridItemSpan(maxLineSpan) },
-                                contentType = "refresh_error",
-                            ) {
-                                FanaInlineBanner(
-                                    message = state.initialError,
+                } else {
+                    when {
+                        state.initialError != null && state.items.isEmpty() -> {
+                            PullableCenterBox(modifier = Modifier.fillMaxSize().padding(top = headerHeightDp)) {
+                                FanaStatusMessage(
+                                    text = state.initialError,
+                                    modifier = Modifier.padding(24.dp),
                                     actionLabel = "Retry",
                                     onAction = onRefresh,
-                                    modifier = Modifier.fillMaxWidth(),
                                 )
                             }
                         }
-                        items(
-                            items = state.items,
-                            key = { "${it.sourceId}|${it.id}" },
-                            contentType = { "manga_card" },
-                        ) { manga ->
-                            MangaCoverCard(
-                                manga = manga,
-                                imageLoader = imageLoader,
-                                onClick = { onOpenManga(manga) },
-                            )
-                        }
-                        if (state.isAppending) {
-                            item(
-                                key = "append_loading",
-                                span = { GridItemSpan(maxLineSpan) },
-                                contentType = "append_loading",
-                            ) {
-                                FanaLoadingRow(
-                                    text = "Loading more…",
-                                    modifier = Modifier.padding(vertical = 12.dp),
+
+                        state.items.isEmpty() -> {
+                            PullableCenterBox(modifier = Modifier.fillMaxSize().padding(top = headerHeightDp)) {
+                                FanaStatusMessage(
+                                    text = if (state.searchQuery.isNotBlank()) {
+                                        "No titles matching \"${state.searchQuery.trim()}\""
+                                    } else {
+                                        "No titles found"
+                                    },
+                                    textColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                        } else if (state.appendError != null) {
-                            item(
-                                key = "append_error",
-                                span = { GridItemSpan(maxLineSpan) },
-                                contentType = "append_error",
+                        }
+
+                        else -> {
+                            LazyVerticalGrid(
+                                state = gridState,
+                                columns = BROWSE_GRID_CELLS,
+                                horizontalArrangement = Arrangement.spacedBy(BROWSE_GRID_H_SPACING),
+                                verticalArrangement = Arrangement.spacedBy(BROWSE_GRID_V_SPACING),
+                                contentPadding = PaddingValues(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = headerHeightDp + 14.dp,
+                                    bottom = 14.dp
+                                ),
+                                modifier = Modifier.fillMaxSize(),
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = state.appendError,
-                                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                if (state.initialError != null) {
+                                    item(
+                                        key = "refresh_error",
+                                        span = { GridItemSpan(maxLineSpan) },
+                                        contentType = "refresh_error",
+                                    ) {
+                                        FanaInlineBanner(
+                                            message = state.initialError,
+                                            actionLabel = "Retry",
+                                            onAction = onRefresh,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
+                                items(
+                                    items = state.items,
+                                    key = { "${it.sourceId}|${it.id}" },
+                                    contentType = { "manga_card" },
+                                ) { manga ->
+                                    MangaCoverCard(
+                                        manga = manga,
+                                        imageLoader = imageLoader,
+                                        onClick = { onOpenManga(manga) },
                                     )
-                                    OutlinedButton(onClick = onRetryAppend, modifier = Modifier.height(48.dp)) {
-                                        Text("Retry")
+                                }
+                                if (state.isAppending) {
+                                    item(
+                                        key = "append_loading",
+                                        span = { GridItemSpan(maxLineSpan) },
+                                        contentType = "append_loading",
+                                    ) {
+                                        FanaLoadingRow(
+                                            text = "Loading more…",
+                                            modifier = Modifier.padding(vertical = 12.dp),
+                                        )
+                                    }
+                                } else if (state.appendError != null) {
+                                    item(
+                                        key = "append_error",
+                                        span = { GridItemSpan(maxLineSpan) },
+                                        contentType = "append_error",
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = state.appendError,
+                                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                            )
+                                            OutlinedButton(onClick = onRetryAppend, modifier = Modifier.height(48.dp)) {
+                                                Text("Retry")
+                                            }
+                                        }
                                     }
                                 }
                             }
